@@ -20,6 +20,15 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from backend.db import init_db, get_db
 from backend.api import routes_checkout, routes_webhook, routes_resolution, routes_recovery, routes_console, routes_growth, routes_ingest
+from backend.core.errors import PlatformError, platform_error_handler
+from backend.auth.routes import router as platform_auth_router
+from backend.tenancy.routes import router as platform_tenancy_router
+from backend.inventory.routes import router as platform_inventory_router
+from backend.catalog.routes import router as platform_catalog_router
+from backend.pos.routes import router as platform_pos_router
+from backend.marketplace.routes import router as platform_marketplace_router
+from backend.orders.routes_customer import router as platform_customer_orders_router
+from backend.orders.routes_store import router as platform_store_orders_router
 
 
 
@@ -34,6 +43,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.add_exception_handler(PlatformError, platform_error_handler)
 
 # Setup database and recommendation engines on startup
 @app.on_event("startup")
@@ -106,6 +117,14 @@ app.include_router(routes_recovery.router, prefix="/recovery", tags=["Recovery"]
 app.include_router(routes_console.router, prefix="/api/console", tags=["Merchant Console"])
 app.include_router(routes_growth.router, prefix="/api/growth", tags=["AI Growth Agent"])
 app.include_router(routes_ingest.router, tags=["Data Ingestion"])
+app.include_router(platform_auth_router)
+app.include_router(platform_tenancy_router)
+app.include_router(platform_inventory_router)
+app.include_router(platform_catalog_router)
+app.include_router(platform_pos_router)
+app.include_router(platform_marketplace_router)
+app.include_router(platform_customer_orders_router)
+app.include_router(platform_store_orders_router)
 
 # Mount Remote Model Context Protocol (MCP) Servers
 from backend.mcp_server import buyer_mcp, merchant_mcp

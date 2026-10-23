@@ -1,0 +1,63 @@
+import logging
+from typing import Optional
+
+from backend.core.db import transaction
+from backend.inventory.service import release_reservations
+
+logger = logging.getLogger("cartpilot.worker.reservation_expiry")
+
+
+def process_expired_reservations(batch_size: int = 200) -> int:
+    """
+    Releases active reservations whose expires_at deadline has passed.
+    Uses FOR UPDATE SKIP LOCKED to prevent duplicate processing.
+    """
+    expired_count = 0
+
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT order_id
+                FROM reservations
+                WHERE status = 'active' AND expires_at < now()
+                LIMIT %s
+                FOR UPDATE SKIP LOCKED;
+                """,
+                (batch_size,),
+            )
+            orders = [r["order_id"] for r in cur.fetchall()]
+
+    from backend.orders.state_machine import transition_order, ACTOR_SYSTEM, STATUS_EXPIRED
+
+    for order_id in orders:
+        try:
+            with transaction(bypass_rls=True) as conn:
+                # Check if order exists
+                with conn.cursor() as cur:
+                    cur.execute("SELECT id, status FROM orders WHERE id = %s;", (order_id,))
+                    order_row = cur.fetchone()
+
+                if order_row and order_row["status"] in ("PENDING_PAYMENT", "RESERVED"):
+                    transition_order(
+                        conn,
+                        order_id=order_id,
+                        to_status=STATUS_EXPIRED,
+                        actor_type=ACTOR_SYSTEM,
+                        note="Hold deadline reached; reservation expired",
+                    )
+                else:
+                    # Direct reservation release fallback
+                    release_reservations(
+                        conn,
+                        order_id=order_id,
+                        to_status="expired",
+                        reason="Hold deadline reached",
+                    )
+
+            expired_count += 1
+            logger.info(f"Released expired reservations for order {order_id}")
+        except Exception as e:
+            logger.error(f"Failed to release expired reservations for order {order_id}: {e}")
+
+    return expired_count

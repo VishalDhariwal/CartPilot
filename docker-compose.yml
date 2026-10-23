@@ -48,6 +48,24 @@ services:
       retries: 3
       start_period: 15s
 
+  # =========================================================================
+  # CartPilot Background Worker (Outbox, Reservation Expiry, Reconciliation)
+  # =========================================================================
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-worker
+    restart: unless-stopped
+    command: ["python", "-m", "backend.workers.run"]
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@db:5432/cartpilot
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   postgres_data:
     name: cartpilot_postgres_data

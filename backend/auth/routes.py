@@ -1,0 +1,340 @@
+from datetime import datetime, timedelta, timezone
+import hashlib
+import random
+from typing import Any, Dict, List, Optional
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, EmailStr, Field
+
+from backend.core.auth import (
+    StaffContext,
+    CustomerContext,
+    create_access_token,
+    decode_access_token,
+    get_sms_sender,
+    get_token_from_credentials,
+    hash_password,
+    verify_password,
+)
+from backend.core.config import get_settings
+from backend.core.db import transaction
+from backend.core.errors import ConflictError, NotFoundError, PlatformError, UnauthorizedError
+from backend.core.ids import new_id
+
+router = APIRouter(prefix="/api/auth", tags=["Platform Authentication"])
+
+
+# ---------------------------------------------------------------------------
+# Request & Response Schemas
+# ---------------------------------------------------------------------------
+
+class StaffSignupRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=6)
+    name: str
+    phone: Optional[str] = None
+    business_name: Optional[str] = None
+    legal_name: Optional[str] = None
+    gstin: Optional[str] = None
+
+
+class StaffLoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class OtpRequest(BaseModel):
+    phone: str = Field(..., pattern=r"^\+?[0-9]{10,14}$")
+
+
+class OtpVerifyRequest(BaseModel):
+    phone: str = Field(..., pattern=r"^\+?[0-9]{10,14}$")
+    code: str = Field(..., min_length=4, max_length=6)
+
+
+class AuthTokenResponse(BaseModel):
+    token: str
+    token_type: str = "Bearer"
+    user: Optional[Dict[str, Any]] = None
+    customer: Optional[Dict[str, Any]] = None
+    tenant: Optional[Dict[str, Any]] = None
+
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
+
+@router.post("/signup", response_model=AuthTokenResponse)
+def staff_signup(req: StaffSignupRequest):
+    """
+    Staff and Business Owner signup.
+    Creates user, tenant, and an owner membership in a single atomic transaction.
+    """
+    settings = get_settings()
+    user_id = new_id("usr")
+    tenant_id = new_id("ten")
+    membership_id = new_id("mem")
+    
+    tenant_status = "active" if settings.auto_approve_tenants else "pending"
+    biz_name = req.business_name or f"{req.name}'s Business"
+    leg_name = req.legal_name or biz_name
+    pw_hash = hash_password(req.password)
+
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            # Check for existing email
+            cur.execute("SELECT id FROM users WHERE email = %s;", (req.email.lower(),))
+            if cur.fetchone():
+                raise ConflictError("An account with this email already exists", code="EMAIL_ALREADY_EXISTS")
+
+            # Insert tenant
+            cur.execute(
+                """
+                INSERT INTO tenants (id, name, legal_name, gstin, status)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id, name, legal_name, status, created_at;
+                """,
+                (tenant_id, biz_name, leg_name, req.gstin, tenant_status),
+            )
+            tenant_row = cur.fetchone()
+
+            # Insert user
+            cur.execute(
+                """
+                INSERT INTO users (id, email, phone, password_hash, name, is_platform_admin)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING id, email, phone, name, is_platform_admin, created_at;
+                """,
+                (user_id, req.email.lower(), req.phone, pw_hash, req.name, False),
+            )
+            user_row = cur.fetchone()
+
+            # Insert owner membership (store_id NULL applies to all stores of the tenant)
+            cur.execute(
+                """
+                INSERT INTO memberships (id, user_id, tenant_id, store_id, role)
+                VALUES (%s, %s, %s, NULL, 'owner');
+                """,
+                (membership_id, user_id, tenant_id),
+            )
+
+    token = create_access_token(subject=user_id, kind="staff")
+    return AuthTokenResponse(
+        token=token,
+        user=dict(user_row),
+        tenant=dict(tenant_row),
+    )
+
+
+@router.post("/login", response_model=AuthTokenResponse)
+def staff_login(req: StaffLoginRequest):
+    """
+    Staff / Owner login with email and password.
+    Returns staff JWT token.
+    """
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, email, phone, password_hash, name, is_platform_admin
+                FROM users WHERE email = %s;
+                """,
+                (req.email.lower(),),
+            )
+            user = cur.fetchone()
+
+    if not user or not verify_password(req.password, user["password_hash"]):
+        raise UnauthorizedError("Invalid email or password", code="INVALID_CREDENTIALS")
+
+    token = create_access_token(subject=user["id"], kind="staff")
+    user_info = {
+        "id": user["id"],
+        "email": user["email"],
+        "phone": user["phone"],
+        "name": user["name"],
+        "is_platform_admin": bool(user["is_platform_admin"]),
+    }
+    return AuthTokenResponse(token=token, user=user_info)
+
+
+@router.post("/otp/request")
+def request_customer_otp(req: OtpRequest):
+    """
+    Customer phone OTP generation.
+    Enforces rate-limiting: max 5 requests per phone per hour.
+    In OTP_DEV_MODE=true, generates '123456' and logs it.
+    """
+    settings = get_settings()
+    phone = req.phone.strip()
+
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            # Check rate limit (last 1 hour)
+            cur.execute(
+                """
+                SELECT COUNT(*) FROM otp_codes
+                WHERE phone = %s AND created_at > (now() - INTERVAL '1 hour');
+                """,
+                (phone,),
+            )
+            count = cur.fetchone()["count"]
+            if count >= 5:
+                raise PlatformError(
+                    code="RATE_LIMIT_EXCEEDED",
+                    message="Too many OTP requests for this phone number. Please wait an hour.",
+                    status_code=429,
+                )
+
+            # Generate OTP code
+            if settings.otp_dev_mode:
+                code = "123456"
+            else:
+                code = f"{random.randint(100000, 999999)}"
+
+            code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+            expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+
+            cur.execute(
+                """
+                INSERT INTO otp_codes (phone, code_hash, expires_at, attempts)
+                VALUES (%s, %s, %s, 0);
+                """,
+                (phone, code_hash, expires_at),
+            )
+
+    get_sms_sender().send_otp(phone, code)
+    return {"message": "OTP sent successfully", "phone": phone}
+
+
+@router.post("/otp/verify", response_model=AuthTokenResponse)
+def verify_customer_otp(req: OtpVerifyRequest):
+    """
+    Verify customer OTP and issue customer JWT.
+    Creates or retrieves the customer profile.
+    Allows at most 5 verify attempts per code.
+    """
+    settings = get_settings()
+    phone = req.phone.strip()
+    code = req.code.strip()
+
+    customer_id = new_id("cus")
+
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            # In dev mode, '123456' is unconditionally accepted
+            is_valid = False
+            if settings.otp_dev_mode and code == "123456":
+                is_valid = True
+            else:
+                # Find latest active unexpired OTP for this phone
+                cur.execute(
+                    """
+                    SELECT phone, code_hash, expires_at, attempts, created_at
+                    FROM otp_codes
+                    WHERE phone = %s AND expires_at > now()
+                    ORDER BY created_at DESC
+                    LIMIT 1
+                    FOR UPDATE;
+                    """,
+                    (phone,),
+                )
+                otp_row = cur.fetchone()
+                if not otp_row:
+                    raise UnauthorizedError("No active OTP found. Please request a new code.", code="OTP_NOT_FOUND")
+
+                if otp_row["attempts"] >= 5:
+                    raise UnauthorizedError("Maximum OTP attempts exceeded. Please request a new code.", code="MAX_ATTEMPTS_EXCEEDED")
+
+                submitted_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+                if submitted_hash == otp_row["code_hash"]:
+                    is_valid = True
+                else:
+                    cur.execute(
+                        """
+                        UPDATE otp_codes
+                        SET attempts = attempts + 1
+                        WHERE phone = %s AND created_at = %s;
+                        """,
+                        (phone, otp_row["created_at"]),
+                    )
+
+            if not is_valid:
+                raise UnauthorizedError("Incorrect verification code", code="INVALID_OTP")
+
+            # Upsert customer record
+            cur.execute(
+                """
+                INSERT INTO customers (id, phone)
+                VALUES (%s, %s)
+                ON CONFLICT (phone) DO UPDATE SET updated_at = now()
+                RETURNING id, phone, name, email, default_address;
+                """,
+                (customer_id, phone),
+            )
+            customer_row = cur.fetchone()
+
+    token = create_access_token(subject=customer_row["id"], kind="customer")
+    return AuthTokenResponse(token=token, customer=dict(customer_row))
+
+
+@router.get("/me")
+def get_current_user_profile(token: str = Depends(get_token_from_credentials)):
+    """
+    Returns current authenticated profile:
+    - Staff: user info, memberships, and tenant/store list
+    - Customer: customer profile and default address
+    """
+    payload = decode_access_token(token)
+    kind = payload.get("kind")
+    subject_id = payload.get("sub")
+
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            if kind == "staff":
+                cur.execute(
+                    """
+                    SELECT id, email, phone, name, is_platform_admin, created_at
+                    FROM users WHERE id = %s;
+                    """,
+                    (subject_id,),
+                )
+                user = cur.fetchone()
+                if not user:
+                    raise NotFoundError("User not found")
+
+                cur.execute(
+                    """
+                    SELECT m.id, m.tenant_id, m.store_id, m.role, t.name as tenant_name, s.name as store_name
+                    FROM memberships m
+                    JOIN tenants t ON t.id = m.tenant_id
+                    LEFT JOIN stores s ON s.id = m.store_id
+                    WHERE m.user_id = %s;
+                    """,
+                    (subject_id,),
+                )
+                memberships = [dict(r) for r in cur.fetchall()]
+
+                return {
+                    "kind": "staff",
+                    "user": dict(user),
+                    "memberships": memberships,
+                }
+
+            elif kind == "customer":
+                cur.execute(
+                    """
+                    SELECT id, phone, name, email, default_address, created_at
+                    FROM customers WHERE id = %s;
+                    """,
+                    (subject_id,),
+                )
+                customer = cur.fetchone()
+                if not customer:
+                    raise NotFoundError("Customer not found")
+
+                return {
+                    "kind": "customer",
+                    "customer": dict(customer),
+                }
+
+            else:
+                raise UnauthorizedError("Unknown token kind")
