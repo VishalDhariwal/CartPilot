@@ -359,21 +359,185 @@ def compute_lift_pairs(min_co_occurrence: int = 8, min_lift: float = 1.2) -> int
     return verified_rules_count
 
 
-def find_cross_sell(cart_items: list, top_k: int = 3) -> list[dict]:
+def find_cross_sell(cart_items: list, top_k: int = 3, store_id: Optional[str] = None) -> list[dict]:
     """
     Live-Computed 3-Tier Recommendation Merge Logic:
-
-    Candidate sources blended in priority order:
-      1. Tier 1 (Highest Trust): data_verified rows from basket_pairs (mined exact-pair statistical evidence >= 8 real orders)
-      2. Tier 2 (Empirical Sequences): Layer 2 co-purchase embeddings (item2vec nearest neighbors from >= 50 real orders)
-      3. Tier 3 (Live Cold-Start): find_live_category_candidates (live-computed category graph + semantic dense embeddings)
-
-    Per-SKU static ai_suggested priors are completely retired and excluded (bp.retired = 0).
-    Boost multiplier (1.35x) applies uniformly across all candidates.
-    No fake or fabricated numeric lift values for non-empirical layers.
+    - If store_id is provided: scopes recommendations strictly to items active and in-stock at that store,
+      mining real store order co-purchases and falling back to in-stock category affinities.
+    - If store_id is None: blends Tier 1 (data_verified), Tier 2 (Item2Vec), and Tier 3 (live category).
     """
     if not cart_items:
         return []
+
+    # Store-scoped path
+    if store_id:
+        try:
+            from backend.core.db import transaction
+            with transaction(bypass_rls=True) as conn:
+                with conn.cursor() as cur:
+                    cart_ids = [it.get("product_id") or it.get("sku") for it in cart_items if it.get("product_id") or it.get("sku")]
+                    if not cart_ids:
+                        return []
+
+                    # 1. Co-purchase mining from orders and POS sales in this store (C15)
+                    # Query min_copurchase_count from store policy
+                    cur.execute(
+                        "SELECT min_copurchase_count FROM ops_policies WHERE store_id = %s;",
+                        (store_id,),
+                    )
+                    pol_row = cur.fetchone()
+                    min_co_count = int(pol_row["min_copurchase_count"]) if pol_row and pol_row.get("min_copurchase_count") else 3
+
+                    # Reconstruct total transactions (orders + POS sales)
+                    cur.execute(
+                        """
+                        WITH txs AS (
+                            SELECT id as tx_id FROM orders WHERE store_id = %s
+                            UNION
+                            SELECT id as tx_id FROM pos_sales WHERE store_id = %s
+                        )
+                        SELECT COUNT(*) as total_txs FROM txs;
+                        """,
+                        (store_id, store_id),
+                    )
+                    t_row = cur.fetchone()
+                    total_txs = int(t_row["total_txs"]) if t_row else 0
+
+                    cur.execute(
+                        """
+                        WITH all_tx_items AS (
+                            SELECT o.id as tx_id, oi.product_id
+                            FROM order_items oi
+                            JOIN orders o ON o.id = oi.order_id
+                            WHERE o.store_id = %s
+                            UNION ALL
+                            SELECT ps.id as tx_id, psi.product_id
+                            FROM pos_sale_items psi
+                            JOIN pos_sales ps ON ps.id = psi.pos_sale_id
+                            WHERE ps.store_id = %s
+                        ),
+                        cart_txs AS (
+                            SELECT DISTINCT tx_id
+                            FROM all_tx_items
+                            WHERE product_id = ANY(%s)
+                        )
+                        SELECT
+                            ls.product_id AS sku,
+                            ls.product_name AS name,
+                            ls.price_paise,
+                            ls.category_name AS category,
+                            ls.image_url,
+                            COUNT(DISTINCT ati.tx_id) FILTER (WHERE ati.tx_id IN (SELECT tx_id FROM cart_txs)) AS co_count,
+                            COUNT(DISTINCT ati.tx_id) AS count_b,
+                            (SELECT COUNT(*) FROM cart_txs) AS count_a
+                        FROM all_tx_items ati
+                        JOIN listing_search ls ON ls.product_id = ati.product_id AND ls.store_id = %s
+                        WHERE ls.visible = true
+                          AND ls.availability != 'out_of_stock'
+                          AND NOT (ati.product_id = ANY(%s))
+                        GROUP BY ls.product_id, ls.product_name, ls.price_paise, ls.category_name, ls.image_url
+                        HAVING COUNT(DISTINCT ati.tx_id) FILTER (WHERE ati.tx_id IN (SELECT tx_id FROM cart_txs)) > 0
+                        ORDER BY co_count DESC, ls.price_paise ASC
+                        LIMIT %s;
+                        """,
+                        (store_id, store_id, cart_ids, store_id, cart_ids, top_k),
+                    )
+                    store_co_rows = cur.fetchall()
+                    results = []
+                    for r in (store_co_rows or []):
+                        co_count = int(r["co_count"])
+                        count_a = int(r["count_a"] or 0)
+                        count_b = int(r["count_b"] or 0)
+
+                        # Statistical lift computation (C15):
+                        # lift = P(A & B) / (P(A) * P(B)) = (co_count * N) / (count_a * count_b)
+                        real_lift = None
+                        if total_txs > 0 and count_a > 0 and count_b > 0 and co_count > 0:
+                            calc_lift = (co_count * float(total_txs)) / (float(count_a) * float(count_b))
+                            real_lift = round(calc_lift, 2)
+
+                        # Only label "Frequently bought together" when co_count >= min_co_count AND lift > 1.0 (C15)
+                        if real_lift is not None and real_lift > 1.0 and co_count >= min_co_count:
+                            reason_text = f"Frequently bought together ({co_count} orders, {real_lift}x lift)"
+                        elif co_count >= 1:
+                            reason_text = f"Popular with this item ({co_count} co-purchases)"
+                        else:
+                            reason_text = "Recommended for your basket"
+
+                        item_rec: Dict[str, Any] = {
+                            "sku": r["sku"],
+                            "name": r["name"],
+                            "price_paise": r["price_paise"],
+                            "category": r["category"],
+                            "image_url": r["image_url"] or "",
+                            "source": "store_copurchase_mining",
+                            "tier": "tier_1_store_copurchase",
+                            "tier_label": "Tier 1: Store Order Co-Purchase",
+                            "reason": reason_text,
+                            "boosted": False,
+                            "final_score": real_lift or 1.0,
+                        }
+                        if real_lift is not None:
+                            item_rec["lift"] = real_lift
+                        results.append(item_rec)
+
+                    if len(results) >= top_k:
+                        return results[:top_k]
+
+                    # 2. Augment with category fallback ranked by 28-day store sales (C15)
+                    # Category fallback gets NO lift field. Reason is "Popular in <category> at this store".
+                    already_skus = set(cart_ids) | {r["sku"] for r in results}
+                    cur.execute(
+                        """
+                        SELECT 
+                            ls.product_id AS sku,
+                            ls.product_name AS name,
+                            ls.price_paise,
+                            ls.category_name AS category,
+                            ls.image_url,
+                            COALESCE(sales.sold_units, 0) as sales_units_28d
+                        FROM listing_search ls
+                        LEFT JOIN (
+                            SELECT sm.product_id, ABS(SUM(sm.qty_delta)) as sold_units
+                            FROM stock_movements sm
+                            WHERE sm.store_id = %s
+                              AND sm.type IN ('SALE_POS', 'SALE_ONLINE')
+                              AND sm.created_at >= (now() - interval '28 days')
+                            GROUP BY sm.product_id
+                        ) sales ON sales.product_id = ls.product_id
+                        WHERE ls.store_id = %s 
+                          AND ls.visible = true 
+                          AND ls.availability != 'out_of_stock'
+                          AND NOT (ls.product_id = ANY(%s))
+                        ORDER BY 
+                            sales.sold_units DESC NULLS LAST,
+                            CASE ls.availability WHEN 'in_stock' THEN 1 ELSE 2 END,
+                            ls.price_paise ASC
+                        LIMIT %s;
+                        """,
+                        (store_id, store_id, list(already_skus), top_k - len(results)),
+                    )
+                    more_rows = cur.fetchall()
+                    for r in (more_rows or []):
+                        results.append({
+                            "sku": r["sku"],
+                            "name": r["name"],
+                            "price_paise": r["price_paise"],
+                            "category": r["category"],
+                            "image_url": r["image_url"] or "",
+                            "source": "store_catalog_affinity",
+                            "tier": "tier_3_store_catalog",
+                            "tier_label": "Store Recommended Complementary Item",
+                            "reason": f"Popular in {r['category']} at this store",
+                            "boosted": False,
+                            "final_score": float(r.get("sales_units_28d") or 1.0),
+                        })
+
+                    if results:
+                        return results[:top_k]
+        except Exception as e:
+            print(f"⚠️ Store-aware recommendation fallback: {e}")
+
 
     conn = get_db()
     cursor = conn.cursor()

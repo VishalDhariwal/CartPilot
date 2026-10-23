@@ -77,11 +77,13 @@ def compute_availability(
 
     available = max(raw_available, 0)
 
-    # Threshold for few_left badge
-    few_left_thresh = int(
-        _get_val(category, "few_left_threshold")
-        or _get_val(settings, "few_left_threshold", 5)
-    )
+    # Threshold for few_left badge (C20: explicit is not None check)
+    cat_thresh = _get_val(category, "few_left_threshold")
+    if cat_thresh is not None:
+        few_left_thresh = int(cat_thresh)
+    else:
+        st_thresh = _get_val(settings, "few_left_threshold")
+        few_left_thresh = int(st_thresh) if st_thresh is not None else 5
 
     if available == 0:
         state = "out_of_stock"

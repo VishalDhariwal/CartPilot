@@ -8,6 +8,7 @@ export interface CartItem {
   qty: number;
   availability: string;
   imageUrl?: string;
+  unavailableReason?: string;
 }
 
 export interface StoreCart {
@@ -31,9 +32,20 @@ interface CartContextType {
     item: Omit<CartItem, "qty">,
     qty?: number
   ) => void;
+  replaceItems: (
+    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number; minOrderPaise?: number },
+    items: CartItem[]
+  ) => { conflict: boolean; currentStore?: string; newStore?: string };
+  clearAndReplaceItems: (
+    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number; minOrderPaise?: number },
+    items: CartItem[]
+  ) => void;
   updateQty: (productId: string, qty: number) => void;
   removeFromCart: (productId: string) => void;
+  setItemUnavailable: (productId: string, reason?: string) => void;
   clearCart: () => void;
+  lastValidatedAt: number | null;
+  setLastValidatedAt: (time: number) => void;
   itemCount: number;
   subtotalPaise: number;
 }
@@ -51,6 +63,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       return null;
     }
   });
+
+  const [lastValidatedAt, setLastValidatedAt] = useState<number | null>(null);
 
   useEffect(() => {
     if (cart && cart.items.length > 0) {
@@ -79,7 +93,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       const idx = currentItems.findIndex((it) => it.productId === item.productId);
 
       if (idx >= 0) {
-        currentItems[idx].qty += qty;
+        currentItems[idx] = {
+          ...currentItems[idx],
+          qty: currentItems[idx].qty + qty,
+          availability: item.availability || currentItems[idx].availability,
+          pricePaise: item.pricePaise || currentItems[idx].pricePaise,
+        };
       } else {
         currentItems.push({ ...item, qty });
       }
@@ -88,7 +107,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         storeSlug: store.slug,
         storeName: store.name,
         storeId: store.id || prev?.storeId,
-        deliveryFeePaise: store.deliveryFeePaise ?? prev?.deliveryFeePaise ?? 4000,
+        deliveryFeePaise: store.deliveryFeePaise ?? prev?.deliveryFeePaise ?? 0,
         minOrderPaise: store.minOrderPaise ?? prev?.minOrderPaise ?? 0,
         items: currentItems,
       };
@@ -106,9 +125,46 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       storeSlug: store.slug,
       storeName: store.name,
       storeId: store.id,
-      deliveryFeePaise: store.deliveryFeePaise ?? 4000,
+      deliveryFeePaise: store.deliveryFeePaise ?? 0,
       minOrderPaise: store.minOrderPaise ?? 0,
       items: [{ ...item, qty }],
+    });
+  };
+
+  const replaceItems = (
+    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number; minOrderPaise?: number },
+    items: CartItem[]
+  ) => {
+    if (cart && cart.items.length > 0 && cart.storeSlug !== store.slug) {
+      return {
+        conflict: true,
+        currentStore: cart.storeName,
+        newStore: store.name,
+      };
+    }
+
+    setCart({
+      storeSlug: store.slug,
+      storeName: store.name,
+      storeId: store.id || cart?.storeId,
+      deliveryFeePaise: store.deliveryFeePaise ?? cart?.deliveryFeePaise ?? 0,
+      minOrderPaise: store.minOrderPaise ?? cart?.minOrderPaise ?? 0,
+      items,
+    });
+    return { conflict: false };
+  };
+
+  const clearAndReplaceItems = (
+    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number; minOrderPaise?: number },
+    items: CartItem[]
+  ) => {
+    setCart({
+      storeSlug: store.slug,
+      storeName: store.name,
+      storeId: store.id,
+      deliveryFeePaise: store.deliveryFeePaise ?? 0,
+      minOrderPaise: store.minOrderPaise ?? 0,
+      items,
     });
   };
 
@@ -132,6 +188,20 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     updateQty(productId, 0);
   };
 
+  const setItemUnavailable = (productId: string, reason?: string) => {
+    setCart((prev) => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        items: prev.items.map((it) =>
+          it.productId === productId
+            ? { ...it, availability: "out_of_stock", unavailableReason: reason || "Out of stock" }
+            : it
+        ),
+      };
+    });
+  };
+
   const clearCart = () => {
     setCart(null);
   };
@@ -146,9 +216,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         cart,
         addToCart,
         clearAndAddToCart,
+        replaceItems,
+        clearAndReplaceItems,
         updateQty,
         removeFromCart,
+        setItemUnavailable,
         clearCart,
+        lastValidatedAt,
+        setLastValidatedAt,
         itemCount,
         subtotalPaise,
       }}

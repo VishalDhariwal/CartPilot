@@ -73,7 +73,7 @@ export default function CheckoutPage() {
     );
   }
 
-  const deliveryFeePaise = fulfillment === "delivery" ? cart.deliveryFeePaise || 4000 : 0;
+  const deliveryFeePaise = fulfillment === "delivery" ? (cart.deliveryFeePaise ?? 0) : 0;
   const totalPaise = subtotalPaise + deliveryFeePaise;
   const minOrderMet = subtotalPaise >= (cart.minOrderPaise || 0);
 
@@ -239,7 +239,7 @@ export default function CheckoutPage() {
                       <div className="text-[11px] text-slate-500 mt-1">Direct from store to your door</div>
                     </div>
                     <div className="font-extrabold text-xs text-emerald-600 mt-2">
-                      ₹{((cart.deliveryFeePaise || 4000) / 100).toFixed(2)}
+                      {cart.deliveryFeePaise === 0 ? "FREE" : `₹${((cart.deliveryFeePaise ?? 0) / 100).toFixed(2)}`}
                     </div>
                   </Label>
                 </div>

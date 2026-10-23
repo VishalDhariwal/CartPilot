@@ -264,4 +264,83 @@ export const platformApi = {
       body: JSON.stringify(data),
     });
   },
+
+  // Procurement
+  async getSuppliers(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/procurement/suppliers`);
+  },
+  async createSupplier(storeId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/procurement/suppliers`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async getSupplierProducts(storeId: string, supplierId: string) {
+    return apiRequest(`/api/stores/${storeId}/procurement/suppliers/${supplierId}/products`);
+  },
+  async mapSupplierProduct(storeId: string, supplierId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/procurement/suppliers/${supplierId}/products`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async getPurchaseOrders(storeId: string, status?: string) {
+    const qs = status ? `?status=${status}` : "";
+    return apiRequest(`/api/stores/${storeId}/procurement/purchase-orders${qs}`);
+  },
+  async createPurchaseOrder(storeId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/procurement/purchase-orders`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async issuePurchaseOrder(storeId: string, poId: string) {
+    return apiRequest(`/api/stores/${storeId}/procurement/purchase-orders/${poId}/issue`, {
+      method: "POST",
+    });
+  },
+  async receiveGoods(storeId: string, poId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/procurement/purchase-orders/${poId}/receive`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async getBatches(storeId: string, productId?: string) {
+    const qs = productId ? `?product_id=${productId}` : "";
+    return apiRequest(`/api/stores/${storeId}/procurement/batches${qs}`);
+  },
+
+  // Ops Agent
+  async getOpsHealth(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/ops/health`);
+  },
+  async triggerOpsDetect(storeId: string, autoExecute: boolean = true) {
+    return apiRequest(`/api/stores/${storeId}/ops/detect?auto_execute=${autoExecute}`, {
+      method: "POST",
+    });
+  },
+  async getOpsActions(storeId: string, status?: string) {
+    const qs = status ? `?status=${status}` : "";
+    return apiRequest(`/api/stores/${storeId}/ops/actions${qs}`);
+  },
+  async approveOpsAction(storeId: string, actionId: string) {
+    return apiRequest(`/api/stores/${storeId}/ops/actions/${actionId}/approve`, {
+      method: "POST",
+    });
+  },
+  async rejectOpsAction(storeId: string, actionId: string, reason: string) {
+    return apiRequest(`/api/stores/${storeId}/ops/actions/${actionId}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  },
+  async getOpsPolicy(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/ops/policy`);
+  },
+  async updateOpsPolicy(storeId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/ops/policy`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    });
+  },
 };

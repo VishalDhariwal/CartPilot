@@ -245,6 +245,11 @@ export default defineConfig({
       "/checkout": {
         target: "http://localhost:8000",
         changeOrigin: true,
+        bypass: (req) => {
+          if (req.headers.accept?.includes("text/html")) {
+            return "/index.html";
+          }
+        },
       },
       "/catalog": {
         target: "http://localhost:8000",

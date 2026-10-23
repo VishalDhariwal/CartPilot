@@ -31,15 +31,85 @@ def get_catalog_str(
     query: str,
     spend_cap_paise: int,
     current_cart: Optional[list] = None,
-    conversation_history: Optional[list] = None
+    conversation_history: Optional[list] = None,
+    store_id: Optional[str] = None
 ) -> tuple[str, dict]:
     """
-    Returns (catalog_str, {sku: item_dict}) using Hybrid Search:
-      1. Dense Semantic Vector Search (SentenceTransformer all-MiniLM-L6-v2)
-      2. Tokenized keyword search across user query, current cart, and conversation context.
+    Returns (catalog_str, {sku: item_dict}) using Store Platform Inventory:
+    Reads directly from listing_search for the physical store (or default live store)
     Sorted cheapest-first so the LLM naturally picks lower-priced in-stock items.
     """
     sku_map = {}
+
+    # Store Platform Query Path
+    try:
+        from backend.core.db import transaction
+        with transaction(bypass_rls=True) as conn:
+            with conn.cursor() as cur:
+                target_store_id = store_id
+                if not target_store_id:
+                    cur.execute("SELECT id FROM stores WHERE status = 'live' ORDER BY id ASC LIMIT 1;")
+                    srow = cur.fetchone()
+                    if srow:
+                        target_store_id = srow["id"]
+
+                if target_store_id:
+                    # Build search tokens
+                    tokens = [w.strip(".,!?'\"").lower() for w in query.split() if len(w.strip(".,!?'\"")) >= 3]
+                    stop_words = {"want", "need", "like", "order", "purchase", "item", "some", "with", "have", "please"}
+                    keywords = [w for w in tokens if w not in stop_words]
+
+                    clauses = ["store_id = %s", "visible = true", "availability != 'out_of_stock'"]
+                    params: list = [target_store_id]
+
+                    if keywords:
+                        kw_conditions = []
+                        for kw in keywords[:4]:
+                            kw_conditions.append("(product_name ILIKE %s OR brand ILIKE %s OR category_name ILIKE %s)")
+                            params.extend([f"%{kw}%", f"%{kw}%", f"%{kw}%"])
+                        if kw_conditions:
+                            clauses.append("(" + " OR ".join(kw_conditions) + ")")
+
+                    cur.execute(
+                        f"""
+                        SELECT 
+                            product_id AS sku,
+                            product_name AS name,
+                            price_paise,
+                            category_name AS category,
+                            brand,
+                            image_url,
+                            availability
+                        FROM listing_search
+                        WHERE {" AND ".join(clauses)}
+                        ORDER BY price_paise ASC
+                        LIMIT 35;
+                        """,
+                        tuple(params)
+                    )
+                    rows = cur.fetchall()
+                    for r in rows:
+                        sku_map[r["sku"]] = {
+                            "sku": r["sku"],
+                            "name": r["name"],
+                            "price_paise": r["price_paise"],
+                            "stock": 50 if r["availability"] == "in_stock" else 5,
+                            "category": r["category"],
+                            "brand": r["brand"],
+                            "image_url": r["image_url"] or "",
+                            "store_id": target_store_id,
+                        }
+
+                    if sku_map:
+                        items_sorted = sorted(sku_map.values(), key=lambda x: x["price_paise"])
+                        lines = [
+                            f"- SKU: {it['sku']} | {it['name']} ({it.get('brand', '')}) | Category: {it['category']} | Price: ₹{it['price_paise']/100:.0f}"
+                            for it in items_sorted
+                        ]
+                        return "\n".join(lines), sku_map
+    except Exception as e:
+        print(f"⚠️ Store catalog lookup note in buyer_agent: {e}")
+
     conn = get_db()
     cursor = conn.cursor()
 
@@ -161,7 +231,8 @@ def generate_cart_proposal(
     natural_language_request: str,
     custom_spend_cap_paise: Optional[int] = None,
     conversation_history: Optional[list] = None,
-    current_cart: Optional[list] = None
+    current_cart: Optional[list] = None,
+    store_id: Optional[str] = None
 ) -> dict:
     """
     Calls the LLM to parse natural language requests with multi-turn conversation memory and active cart state.
@@ -180,7 +251,8 @@ def generate_cart_proposal(
         query=natural_language_request,
         spend_cap_paise=spend_cap_paise,
         current_cart=current_cart,
-        conversation_history=conversation_history
+        conversation_history=conversation_history,
+        store_id=store_id
     )
 
     if not sku_map or catalog_str == "No items found matching your request.":

@@ -40,8 +40,9 @@ export default function StoreSettingsPage() {
   const [reserveEnabled, setReserveEnabled] = useState(true);
 
   useEffect(() => {
-    const sId = localStorage.getItem("cartpilot_active_store") || "sto_indiranagar";
+    const sId = localStorage.getItem("cartpilot_active_store") || "";
     setStoreId(sId);
+    if (!sId) return;
 
     platformApi
       .getStore(sId)

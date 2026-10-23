@@ -129,30 +129,41 @@ def create_pos_sale(
                     "items": items,
                 }
 
-            # 2. Query product pricing and validate
+            # 2. Query product pricing, MRP, and taxes (C5 & C18)
             product_ids = [item.product_id for item in req.items]
             cur.execute(
                 """
-                SELECT sp.product_id, sp.price_paise, sp.cost_paise, p.name
+                SELECT sp.product_id, sp.price_paise, sp.mrp_paise, sp.cost_paise, sp.tax_rate_bps, p.name
                 FROM store_products sp
                 JOIN products p ON p.id = sp.product_id
                 WHERE sp.store_id = %s AND sp.product_id = ANY(%s);
                 """,
                 (store_id, product_ids),
             )
-            price_map = {r["product_id"]: r for r in cur.fetchall()}
+            price_map = {r["product_id"]: dict(r) for r in cur.fetchall()}
 
             for item in req.items:
                 if item.product_id not in price_map:
                     raise NotFoundError(f"Product {item.product_id} is not configured in this store")
 
-            # 3. Calculate line totals
+            # 3. Calculate line totals and taxes (C18)
             total_paise = 0
+            total_tax_paise = 0
+            total_cgst_paise = 0
+            total_sgst_paise = 0
             computed_lines = []
 
             for item in req.items:
                 meta = price_map[item.product_id]
                 unit_price = item.unit_price_paise if item.unit_price_paise is not None else meta["price_paise"]
+
+                # Selling Above MRP Check (C5)
+                mrp_paise = meta.get("mrp_paise")
+                if mrp_paise and unit_price > mrp_paise:
+                    raise ConflictError(
+                        f"Selling price ₹{unit_price/100:.2f} cannot exceed Maximum Retail Price (MRP) ₹{mrp_paise/100:.2f}",
+                        code="PRICE_ABOVE_MRP",
+                    )
 
                 # Price override requires manager+
                 if unit_price != meta["price_paise"] and store_ctx.role == "staff":
@@ -160,6 +171,22 @@ def create_pos_sale(
 
                 line_total = unit_price * item.qty
                 total_paise += line_total
+
+                r_bps = int(meta.get("tax_rate_bps") or 0)
+                if r_bps > 0:
+                    base_paise = int(round((line_total * 10000.0) / (10000.0 + r_bps)))
+                    tax_paise = line_total - base_paise
+                else:
+                    base_paise = line_total
+                    tax_paise = 0
+
+                cgst_paise = tax_paise // 2
+                sgst_paise = tax_paise - cgst_paise
+
+                total_tax_paise += tax_paise
+                total_cgst_paise += cgst_paise
+                total_sgst_paise += sgst_paise
+
                 computed_lines.append({
                     "product_id": item.product_id,
                     "qty": item.qty,
@@ -167,6 +194,11 @@ def create_pos_sale(
                     "line_total_paise": line_total,
                     "cost_paise": meta["cost_paise"],
                     "name": meta["name"],
+                    "tax_rate_bps": r_bps,
+                    "taxable_amount_paise": base_paise,
+                    "cgst_paise": cgst_paise,
+                    "sgst_paise": sgst_paise,
+                    "tax_paise": tax_paise,
                 })
 
             # 4. Insert POS sale record
@@ -198,9 +230,9 @@ def create_pos_sale(
                 cur.execute(
                     """
                     INSERT INTO pos_sale_items (
-                        id, pos_sale_id, tenant_id, product_id, qty, unit_price_paise, line_total_paise
+                        id, pos_sale_id, tenant_id, product_id, qty, unit_price_paise, line_total_paise, tax_paise
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s);
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
                     """,
                     (
                         new_id("positem"),
@@ -210,6 +242,7 @@ def create_pos_sale(
                         line["qty"],
                         line["unit_price_paise"],
                         line["line_total_paise"],
+                        line["tax_paise"],
                     ),
                 )
 
@@ -261,4 +294,9 @@ def create_pos_sale(
         "message": "Sale completed successfully",
         "sale": dict(sale_record),
         "items": computed_lines,
+        "tax_summary": {
+            "total_tax_paise": total_tax_paise,
+            "cgst_paise": total_cgst_paise,
+            "sgst_paise": total_sgst_paise,
+        },
     }

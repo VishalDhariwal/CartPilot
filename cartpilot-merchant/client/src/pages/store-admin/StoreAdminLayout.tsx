@@ -13,6 +13,8 @@ import {
   RefreshCw,
   LogOut,
   ChevronDown,
+  Bot,
+  Truck,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -82,6 +84,8 @@ export default function StoreAdminLayout({ children }: StoreAdminLayoutProps) {
   const navItems = [
     { label: "POS / Register", path: "/store-admin/pos", icon: ShoppingCart },
     { label: "Incoming Orders", path: "/store-admin/orders", icon: ClipboardList },
+    { label: "Ops Agent Inbox", path: "/store-admin/ops", icon: Bot },
+    { label: "Procurement & POs", path: "/store-admin/procurement", icon: Truck },
     { label: "Products & Listings", path: "/store-admin/products", icon: Package },
     { label: "Inventory & Ledger", path: "/store-admin/inventory", icon: Layers },
     { label: "Stock Counts", path: "/store-admin/counts", icon: Sparkles },

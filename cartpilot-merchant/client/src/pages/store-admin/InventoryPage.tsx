@@ -52,8 +52,13 @@ export default function InventoryPage() {
   const [submittingAdj, setSubmittingAdj] = useState(false);
 
   const loadStock = async () => {
-    const sId = localStorage.getItem("cartpilot_active_store") || "sto_indiranagar";
+    const sId = localStorage.getItem("cartpilot_active_store") || "";
     setStoreId(sId);
+    if (!sId) {
+      setStock([]);
+      setTotal(0);
+      return;
+    }
     setLoading(true);
     try {
       const res = await platformApi.getStock(sId, { q: search });

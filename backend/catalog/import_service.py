@@ -103,12 +103,22 @@ def parse_and_match_csv(
                 error_msg = f"Category '{raw_row.get('category')}' not found. Please map to standard category."
 
             price_str = raw_row.get("price_rupees") or "0"
+            price_paise = 0
             try:
                 price_paise = rupees_to_paise(price_str)
                 if price_paise <= 0:
                     error_msg = "price_rupees must be greater than 0"
             except Exception:
                 error_msg = f"Invalid price_rupees '{price_str}'"
+
+            mrp_str = raw_row.get("mrp_rupees")
+            if mrp_str and not error_msg:
+                try:
+                    mrp_paise = rupees_to_paise(mrp_str)
+                    if mrp_paise > 0 and price_paise > mrp_paise:
+                        error_msg = f"price_rupees (₹{price_paise/100:.2f}) cannot exceed Maximum Retail Price mrp_rupees (₹{mrp_paise/100:.2f})"
+                except Exception:
+                    error_msg = f"Invalid mrp_rupees '{mrp_str}'"
 
             stock_str = raw_row.get("stock") or "0"
             try:
@@ -278,7 +288,21 @@ def commit_import_job(
             cost_paise = rupees_to_paise(raw["cost_rupees"]) if raw.get("cost_rupees") else None
             stock_qty = int(raw.get("stock") or 0)
             store_sku = (raw.get("store_sku") or "").strip() or None
-            tax_rate_pct = int(float(raw.get("tax_rate_percent") or 0) * 100) # bps
+            tax_str = str(raw.get("tax_rate_percent") or "0").strip()
+            try:
+                dec_tax = Decimal(tax_str)
+                if 0 < dec_tax <= 1:
+                    tax_rate_bps = int((dec_tax * Decimal(10000)).quantize(Decimal("1")))
+                else:
+                    tax_rate_bps = int((dec_tax * Decimal(100)).quantize(Decimal("1")))
+            except Exception:
+                tax_rate_bps = 0
+
+            if mrp_paise and price_paise > mrp_paise:
+                raise PlatformError(
+                    f"Product price ₹{price_paise/100:.2f} cannot exceed MRP ₹{mrp_paise/100:.2f}",
+                    code="PRICE_ABOVE_MRP",
+                )
 
             product_id = r["matched_product_id"]
 
@@ -330,7 +354,7 @@ def commit_import_job(
                     tax_rate_bps = EXCLUDED.tax_rate_bps,
                     updated_at = now();
                 """,
-                (tenant_id, store_id, product_id, store_sku, price_paise, mrp_paise, cost_paise, tax_rate_pct, listed),
+                (tenant_id, store_id, product_id, store_sku, price_paise, mrp_paise, cost_paise, tax_rate_bps, listed),
             )
 
             # Check existing stock level for re-import logic (§10.2)

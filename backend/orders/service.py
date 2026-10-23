@@ -12,7 +12,8 @@ from backend.inventory.service import (
     release_reservations,
     reserve_items,
 )
-from backend.marketplace.search import haversine_distance_km, is_store_currently_open
+import json
+from backend.marketplace.search import haversine_distance_km, is_open_at, is_store_currently_open
 from backend.orders.payments import create_payment_order, refund_payment
 from backend.orders.state_machine import (
     ACTOR_CUSTOMER,
@@ -70,10 +71,13 @@ def create_customer_order(
         if existing:
             return {"order": dict(existing), "idempotent": True}
 
-        # 2. Store validation
+        # 2. Store validation reading strictly from store columns (C3 & C4)
         cur.execute(
             """
-            SELECT id, tenant_id, name, lat, lng, status, settings
+            SELECT
+                id, tenant_id, name, lat, lng, status, settings,
+                timezone, opening_hours, fulfillment_modes,
+                delivery_radius_km, delivery_fee_paise, min_order_paise
             FROM stores
             WHERE slug = %s AND status = 'live';
             """,
@@ -87,16 +91,25 @@ def create_customer_order(
         tenant_id = store["tenant_id"]
         settings = store.get("settings") or {}
 
-        # Operating hours check
-        if not is_store_currently_open(settings) and not slot_start:
-            raise ConflictError(f"Store '{store['name']}' is currently closed for instant orders")
+        # Operating hours check (C4)
+        is_open, hours_status = is_open_at(store.get("opening_hours"), store.get("timezone", "Asia/Kolkata"))
+        if not is_open and not slot_start:
+            raise ConflictError(f"Store '{store['name']}' is currently closed for instant orders ({hours_status})")
 
         # Fulfillment mode allowed?
-        allowed_modes = settings.get("fulfillment_modes", ["pickup", "delivery"])
-        if fulfillment not in allowed_modes:
+        modes = store.get("fulfillment_modes")
+        if isinstance(modes, str):
+            try:
+                modes = json.loads(modes)
+            except Exception:
+                modes = ["pickup"]
+        elif not isinstance(modes, list):
+            modes = ["pickup"]
+
+        if fulfillment not in modes:
             raise ConflictError(f"Store does not support '{fulfillment}' fulfillment")
 
-        # Delivery radius check
+        # Delivery validation and fee strictly from store columns (C3)
         delivery_fee_paise = 0
         if fulfillment == "delivery":
             if not delivery_address or "lat" not in delivery_address or "lng" not in delivery_address:
@@ -105,16 +118,20 @@ def create_customer_order(
             cust_lng = float(delivery_address["lng"])
             store_lat = store.get("lat")
             store_lng = store.get("lng")
-            if store_lat is not None and store_lng is not None:
-                dist = haversine_distance_km(cust_lat, cust_lng, store_lat, store_lng)
-                max_radius = float(settings.get("delivery_radius_km", 10.0))
-                if dist > max_radius:
-                    raise ConflictError(
-                        f"Delivery address is {dist:.1f} km away, exceeding store delivery radius of {max_radius:.1f} km"
-                    )
-            delivery_fee_paise = int(settings.get("delivery_fee_paise", 4000))
+            if store_lat is None or store_lng is None:
+                raise ConflictError("Store has no delivery location configured")
 
-        # 3. Load Store Products & Recalculate Authoritative Pricing
+            dist = haversine_distance_km(cust_lat, cust_lng, store_lat, store_lng)
+            max_radius = float(store["delivery_radius_km"]) if store.get("delivery_radius_km") is not None else None
+            if max_radius is None:
+                raise ConflictError("Store has no delivery radius configured")
+            if dist > max_radius:
+                raise ConflictError(
+                    f"Delivery address is {dist:.1f} km away, exceeding store delivery radius of {max_radius:.1f} km"
+                )
+            delivery_fee_paise = int(store.get("delivery_fee_paise") or 0)
+
+        # 3. Load Store Products & Recalculate Authoritative Pricing & Taxes (C18)
         product_ids = [it["product_id"] for it in items]
         cur.execute(
             """
@@ -122,6 +139,7 @@ def create_customer_order(
                 sp.product_id,
                 sp.price_paise,
                 sp.online_price_paise,
+                sp.tax_rate_bps,
                 sp.listed,
                 sp.active,
                 p.name,
@@ -136,6 +154,9 @@ def create_customer_order(
 
         order_items_data = []
         subtotal_paise = 0
+        total_tax_paise = 0
+        total_cgst_paise = 0
+        total_sgst_paise = 0
         reserve_requests = []
 
         for it in items:
@@ -153,6 +174,22 @@ def create_customer_order(
             line_total = unit_price * qty
             subtotal_paise += line_total
 
+            # GST inclusive calculation (C18): base = round(line_total * 10000 / (10000 + r_bps))
+            r_bps = int(sp.get("tax_rate_bps") or 0)
+            if r_bps > 0:
+                base_paise = int(round((line_total * 10000.0) / (10000.0 + r_bps)))
+                tax_paise = line_total - base_paise
+            else:
+                base_paise = line_total
+                tax_paise = 0
+
+            cgst_paise = tax_paise // 2
+            sgst_paise = tax_paise - cgst_paise
+
+            total_tax_paise += tax_paise
+            total_cgst_paise += cgst_paise
+            total_sgst_paise += sgst_paise
+
             order_items_data.append({
                 "id": new_id("itm"),
                 "product_id": pid,
@@ -160,14 +197,19 @@ def create_customer_order(
                 "qty": qty,
                 "unit_price_paise": unit_price,
                 "line_total_paise": line_total,
+                "tax_rate_bps": r_bps,
+                "taxable_amount_paise": base_paise,
+                "cgst_paise": cgst_paise,
+                "sgst_paise": sgst_paise,
+                "tax_paise": tax_paise,
             })
             reserve_requests.append({"product_id": pid, "qty": qty})
 
-        # Minimum order check
-        min_order = int(settings.get("min_order_paise", 0))
+        # Minimum order check strictly from stores column (C3)
+        min_order = int(store.get("min_order_paise") or 0)
         if subtotal_paise < min_order:
             raise ConflictError(
-                f"Order subtotal (₹{subtotal_paise/100:.2f}) does not meet store minimum order requirement (₹{min_order/100:.2f})"
+                f"Minimum order amount for this store is ₹{min_order/100:.2f}. Current subtotal is ₹{subtotal_paise/100:.2f}."
             )
 
         total_paise = subtotal_paise + delivery_fee_paise
@@ -241,10 +283,10 @@ def create_customer_order(
         for itm in order_items_data:
             cur.execute(
                 """
-                INSERT INTO order_items (id, order_id, tenant_id, product_id, name_snapshot, qty, unit_price_paise, line_total_paise)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
+                INSERT INTO order_items (id, order_id, tenant_id, product_id, name_snapshot, qty, unit_price_paise, line_total_paise, tax_paise)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
-                (itm["id"], order_id, tenant_id, itm["product_id"], itm["name_snapshot"], itm["qty"], itm["unit_price_paise"], itm["line_total_paise"]),
+                (itm["id"], order_id, tenant_id, itm["product_id"], itm["name_snapshot"], itm["qty"], itm["unit_price_paise"], itm["line_total_paise"], itm["tax_paise"]),
             )
 
         # 8. Insert Initial Order Event
@@ -304,6 +346,9 @@ def create_customer_order(
             "subtotal_paise": subtotal_paise,
             "delivery_fee_paise": delivery_fee_paise,
             "total_paise": total_paise,
+            "total_tax_paise": total_tax_paise,
+            "cgst_paise": total_cgst_paise,
+            "sgst_paise": total_sgst_paise,
             "payment_status": payment_status,
             "pickup_code": pickup_code,
             "expires_at": expires_at.isoformat() if expires_at else None,

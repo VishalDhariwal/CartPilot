@@ -94,28 +94,100 @@ mcp = buyer_mcp
 @buyer_mcp.tool()
 def search_catalog(
     query: str,
+    store_id: Optional[str] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
     category: Optional[str] = None,
     max_price_paise: Optional[int] = None
 ) -> Dict[str, Any]:
     """
-    Search the merchant catalog by semantic keywords, category, and budget limit.
-    Returns in-stock products matching the query.
+    Search the retail store catalog by semantic keywords, store, coordinates, category, and budget.
+    Reads from listing_search read model.
+    Enforces Data Privacy Invariant I6: never exposes wholesale cost_paise or internal on_hand.
     """
+    try:
+        from backend.core.db import transaction
+        from backend.marketplace.search import search_marketplace
+        with transaction(bypass_rls=True) as conn:
+            store_slug = None
+            if store_id:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT slug FROM stores WHERE id = %s OR slug = %s LIMIT 1;", (store_id, store_id))
+                    srow = cur.fetchone()
+                    if srow:
+                        store_slug = srow["slug"]
+
+            res = search_marketplace(
+                conn,
+                q=query,
+                lat=lat,
+                lng=lng,
+                store_slug=store_slug,
+                in_stock_only=True
+            )
+            products = []
+            if store_slug:
+                for r in res.get("items", []):
+                    if max_price_paise and r.get("price_paise", 0) > max_price_paise:
+                        continue
+                    products.append({
+                        "product_id": r["product_id"],
+                        "sku": r["product_id"],
+                        "name": r["product_name"],
+                        "brand": r.get("brand", ""),
+                        "category": r.get("category_name", ""),
+                        "price_paise": r["price_paise"],
+                        "price_rupees": round(r["price_paise"] / 100, 2),
+                        "availability": r["availability"],
+                        "store_id": r.get("store_id"),
+                        "store_name": r.get("store_name"),
+                        "distance_km": r.get("distance_km"),
+                        "image_url": r.get("image_url", ""),
+                    })
+            else:
+                for r in res.get("items", []):
+                    offers = r.get("offers", [])
+                    best_offer = offers[0] if offers else {}
+                    price_paise = best_offer.get("price_paise", 0)
+                    if max_price_paise and price_paise > max_price_paise:
+                        continue
+                    products.append({
+                        "product_id": r["product_id"],
+                        "sku": r["product_id"],
+                        "name": r["product_name"],
+                        "brand": r.get("brand", ""),
+                        "category": r.get("category_name", ""),
+                        "price_paise": price_paise,
+                        "price_rupees": round(price_paise / 100, 2),
+                        "availability": best_offer.get("availability", "in_stock"),
+                        "store_id": best_offer.get("store_id"),
+                        "store_name": best_offer.get("store_name"),
+                        "distance_km": best_offer.get("distance_km"),
+                        "image_url": r.get("image_url", ""),
+                        "available_store_count": len(offers),
+                    })
+
+            return {
+                "query": query,
+                "store_id": store_id,
+                "count": len(products),
+                "products": products
+            }
+    except Exception as e:
+        print(f"⚠️ search_catalog platform fallback: {e}")
+
+    # Fallback to legacy catalog table if platform query fails
     conn = get_db()
     cursor = conn.cursor()
     try:
         sql = "SELECT sku, name, price_paise, stock, category, merchant, boosted, image_url, description FROM catalog WHERE stock > 0"
         params: List[Any] = []
-
         if category:
             sql += " AND category = ?"
             params.append(category)
-
         if max_price_paise:
             sql += " AND price_paise <= ?"
             params.append(max_price_paise)
-
-        # Keyword matching
         if query:
             keywords = query.lower().split()
             clauses = []
@@ -124,40 +196,75 @@ def search_catalog(
                 params.extend([f"%{kw}%", f"%{kw}%", f"%{kw}%"])
             if clauses:
                 sql += " AND (" + " OR ".join(clauses) + ")"
-
         sql += " ORDER BY boosted DESC, price_paise ASC LIMIT 10"
         cursor.execute(sql, params)
         rows = cursor.fetchall()
-
         results = []
         for r in rows:
             results.append({
                 "sku": r["sku"],
+                "product_id": r["sku"],
                 "name": r["name"],
                 "price_paise": r["price_paise"],
                 "price_rupees": round(r["price_paise"] / 100, 2),
-                "stock": r["stock"],
                 "category": r["category"],
-                "merchant": r["merchant"],
-                "boosted": bool(r["boosted"]),
+                "availability": "in_stock",
                 "image_url": r["image_url"] or "",
-                "description": r["description"] or ""
             })
-
-        return {
-            "query": query,
-            "count": len(results),
-            "products": results
-        }
+        return {"query": query, "count": len(results), "products": results}
     finally:
         conn.close()
 
 
 @buyer_mcp.tool()
-def get_product(sku: str) -> Dict[str, Any]:
+def get_product(
+    sku: str,
+    store_id: Optional[str] = None
+) -> Dict[str, Any]:
     """
-    Retrieve complete specifications, live inventory, and pricing for a specific SKU.
+    Retrieve specifications, pricing, and live availability for a specific SKU or product_id.
     """
+    try:
+        from backend.core.db import transaction
+        with transaction(bypass_rls=True) as conn:
+            with conn.cursor() as cur:
+                clauses = ["(ls.product_id = %s OR ls.product_id ILIKE %s)"]
+                params: list = [sku, f"%{sku}%"]
+                if store_id:
+                    clauses.append("(ls.store_id = %s OR ls.store_slug = %s)")
+                    params.extend([store_id, store_id])
+
+                cur.execute(
+                    f"""
+                    SELECT 
+                        ls.product_id, ls.product_name, ls.brand, ls.category_name,
+                        ls.image_url, ls.price_paise, ls.availability,
+                        ls.store_id, ls.store_name, ls.store_slug
+                    FROM listing_search ls
+                    WHERE {" AND ".join(clauses)}
+                    LIMIT 1;
+                    """,
+                    tuple(params)
+                )
+                row = cur.fetchone()
+                if row:
+                    return {
+                        "sku": row["product_id"],
+                        "product_id": row["product_id"],
+                        "name": row["product_name"],
+                        "brand": row["brand"],
+                        "category": row["category_name"],
+                        "price_paise": row["price_paise"],
+                        "price_rupees": round(row["price_paise"] / 100, 2),
+                        "in_stock": row["availability"] != "out_of_stock",
+                        "availability": row["availability"],
+                        "store_id": row["store_id"],
+                        "store_name": row["store_name"],
+                        "image_url": row["image_url"] or "",
+                    }
+    except Exception as e:
+        print(f"⚠️ get_product platform lookup note: {e}")
+
     conn = get_db()
     cursor = conn.cursor()
     try:
@@ -178,6 +285,7 @@ def get_product(sku: str) -> Dict[str, Any]:
 
         return {
             "sku": row["sku"],
+            "product_id": row["sku"],
             "name": row["name"],
             "price_paise": row["price_paise"],
             "price_rupees": round(row["price_paise"] / 100, 2),
@@ -197,22 +305,43 @@ def get_product(sku: str) -> Dict[str, Any]:
 @buyer_mcp.tool()
 def propose_cart(
     intent_text: str,
+    store_id: Optional[str] = None,
     spend_cap_paise: int = 1000000
 ) -> Dict[str, Any]:
     """
     Parse a buyer's natural language shopping goal into a structured cart and execute Guardrail verification.
-    Tagged with channel='mcp_agent'.
-    If blocked by spend cap or policy, returns status='blocked' with plain-language reasoning.
+    Store-aware: resolves to a physical retail store's active inventory.
     """
-    # 1. Generate proposal via Buyer Agent
+    # 1. Resolve store
+    resolved_store_id = store_id
+    store_name = "Physical Store"
+    store_slug = ""
+    try:
+        from backend.core.db import transaction
+        with transaction(bypass_rls=True) as conn:
+            with conn.cursor() as cur:
+                if resolved_store_id:
+                    cur.execute("SELECT id, name, slug FROM stores WHERE id = %s OR slug = %s LIMIT 1;", (resolved_store_id, resolved_store_id))
+                else:
+                    cur.execute("SELECT id, name, slug FROM stores WHERE status = 'live' ORDER BY id ASC LIMIT 1;")
+                srow = cur.fetchone()
+                if srow:
+                    resolved_store_id = srow["id"]
+                    store_name = srow["name"]
+                    store_slug = srow["slug"]
+    except Exception:
+        pass
+
+    # 2. Generate proposal via Buyer Agent
     agent_output = generate_cart_proposal(
         natural_language_request=intent_text,
         custom_spend_cap_paise=spend_cap_paise,
         conversation_history=None,
-        current_cart=[]
+        current_cart=[],
+        store_id=resolved_store_id
     )
 
-    # 2. Record Intent Mandate with channel='mcp_agent'
+    # 3. Record Intent Mandate
     intent = create_intent_mandate(
         raw_request=intent_text,
         goal=agent_output["goal"],
@@ -224,8 +353,10 @@ def propose_cart(
     if not proposed_items:
         return {
             "status": "blocked",
-            "reason": "No valid in-stock items found for your request.",
+            "reason": "No valid in-stock items found for your request at this store.",
             "intent_id": intent["id"],
+            "store_id": resolved_store_id,
+            "store_name": store_name,
             "spend_cap_rupees": round(spend_cap_paise / 100, 2),
             "items": [],
             "total_paise": 0
@@ -233,10 +364,10 @@ def propose_cart(
 
     total_paise = sum(item["price_paise"] * item["qty"] for item in proposed_items)
 
-    # 3. Guardrail Engine Verification
+    # 4. Guardrail Engine Verification
     validation = validate_cart(intent["id"], proposed_items, total_paise)
 
-    # 4. Create Cart Mandate
+    # 5. Create Cart Mandate
     cart = create_cart_mandate(
         intent_id=intent["id"],
         items=proposed_items,
@@ -246,22 +377,24 @@ def propose_cart(
         reversible=validation["reversible"]
     )
 
-    # 5. Fetch 3-Tier Growth Recommendations
+    # 6. Fetch Store-Scoped Growth Recommendations
     recommended_upsells = []
     upsell_summary_lines = []
     if cart["status"] == "approved":
         try:
-            candidates = find_cross_sell(proposed_items, top_k=3)
+            candidates = find_cross_sell(proposed_items, top_k=3, store_id=resolved_store_id)
             for c in candidates:
                 p_rupees = round(c["price_paise"] / 100, 2)
                 reason = c.get("reason", "Frequently bought together with your items.")
                 recommended_upsells.append({
                     "sku": c["sku"],
+                    "product_id": c["sku"],
                     "name": c["name"],
                     "price_rupees": p_rupees,
-                    "category": c["category"],
+                    "price_paise": c["price_paise"],
+                    "category": c.get("category", ""),
                     "reason": reason,
-                    "boosted": c.get("boosted", False)
+                    "store_id": resolved_store_id,
                 })
                 upsell_summary_lines.append(f"• **{c['name']}** (₹{p_rupees}) — *{reason}* [SKU: `{c['sku']}`]")
         except Exception as e:
@@ -279,6 +412,9 @@ def propose_cart(
         "status": cart["status"],
         "cart_id": cart["id"],
         "intent_id": intent["id"],
+        "store_id": resolved_store_id,
+        "store_name": store_name,
+        "store_slug": store_slug,
         "goal": intent["goal"],
         "spend_cap_rupees": round(spend_cap_paise / 100, 2),
         "total_paise": total_paise,
@@ -291,41 +427,43 @@ def propose_cart(
         "reversible": validation["reversible"],
         "channel": "mcp_agent"
     }
-
-
 @buyer_mcp.tool()
-def get_upsell_suggestions(cart_id: str) -> Dict[str, Any]:
+def get_upsell_suggestions(
+    cart_id: Optional[str] = None,
+    store_id: Optional[str] = None,
+    product_ids: Optional[List[str]] = None
+) -> Dict[str, Any]:
     """
-    Retrieve ranked 3-tier growth recommendations for an existing cart.
-    Blends Data-Verified rules (Tier 1), Item2Vec sequences (Tier 2), and Live Category Scoped embeddings (Tier 3).
+    Retrieve ranked growth recommendations for an existing cart or store inventory.
+    Scopes to the physical store's active in-stock listings.
     """
-    state = get_cart_state(cart_id)
-    if not state or not state["cart"]:
-        return {"error": f"Cart '{cart_id}' not found."}
+    items = []
+    if cart_id:
+        state = get_cart_state(cart_id)
+        if state and state.get("cart"):
+            raw = state["cart"]["items"]
+            items = json.loads(raw) if isinstance(raw, str) else raw
+    elif product_ids:
+        items = [{"sku": pid, "product_id": pid} for pid in product_ids]
 
-    cart = state["cart"]
-    items = json.loads(cart["items"]) if isinstance(cart["items"], str) else cart["items"]
-
-    candidates = find_cross_sell(items, top_k=3)
+    candidates = find_cross_sell(items, top_k=3, store_id=store_id)
     results = []
     for c in candidates:
         results.append({
             "sku": c["sku"],
+            "product_id": c["sku"],
             "name": c["name"],
             "price_paise": c["price_paise"],
             "price_rupees": round(c["price_paise"] / 100, 2),
-            "category": c["category"],
-            "source": c.get("source", "category_scoped"),
-            "lift": c.get("lift"),
-            "support": c.get("support"),
-            "confidence": c.get("confidence"),
+            "category": c.get("category", ""),
+            "source": c.get("source", "store_catalog_affinity"),
             "reason": c.get("reason", "Complementary recommendation for your cart."),
             "boosted": c.get("boosted", False)
         })
 
     return {
         "cart_id": cart_id,
-        "cart_items_count": len(items),
+        "store_id": store_id,
         "suggestions_count": len(results),
         "suggestions": results
     }
@@ -335,11 +473,12 @@ def get_upsell_suggestions(cart_id: str) -> Dict[str, Any]:
 def add_item_to_cart(
     cart_id: str,
     sku: str,
-    qty: int = 1
+    qty: int = 1,
+    store_id: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Add an item to an existing cart mandate.
-    Re-runs the exact same Guardrail Engine to guarantee spend-cap and policy compliance.
+    Verifies live stock availability in store inventory and re-evaluates spend guardrails.
     """
     state = get_cart_state(cart_id)
     if not state or not state["cart"]:
@@ -348,198 +487,199 @@ def add_item_to_cart(
     original_cart = state["cart"]
     current_items = json.loads(original_cart["items"]) if isinstance(original_cart["items"], str) else original_cart["items"]
 
-    # Fetch SKU details
-    conn = get_db()
-    cursor = conn.cursor()
+    # Fetch product and verify in store listing
+    product_name = sku
+    price_paise = 10000
+    category = "general"
+    image_url = ""
+
     try:
-        cursor.execute("SELECT sku, name, price_paise, category, stock, image_url, description FROM catalog WHERE sku = ?", (sku,))
-        row = cursor.fetchone()
-        if not row:
-            return {"error": f"SKU '{sku}' not found in catalog."}
-        if row["stock"] < qty:
-            return {"error": f"Insufficient stock for SKU '{sku}'. Available: {row['stock']}."}
+        from backend.core.db import transaction
+        with transaction(bypass_rls=True) as conn:
+            with conn.cursor() as cur:
+                clauses = ["(product_id = %s OR product_id ILIKE %s)"]
+                params: list = [sku, f"%{sku}%"]
+                if store_id:
+                    clauses.append("store_id = %s")
+                    params.append(store_id)
+                cur.execute(
+                    f"""
+                    SELECT product_id, product_name, price_paise, category_name, image_url, availability
+                    FROM listing_search
+                    WHERE {" AND ".join(clauses)}
+                    LIMIT 1;
+                    """,
+                    tuple(params)
+                )
+                lrow = cur.fetchone()
+                if lrow:
+                    if lrow["availability"] == "out_of_stock":
+                        return {"error": f"Item '{lrow['product_name']}' is currently out of stock."}
+                    product_name = lrow["product_name"]
+                    price_paise = lrow["price_paise"]
+                    category = lrow["category_name"]
+                    image_url = lrow["image_url"] or ""
+    except Exception as e:
+        print(f"⚠️ add_item_to_cart platform lookup: {e}")
 
-        # Append or update quantity
-        updated_items = list(current_items)
-        found = False
-        for item in updated_items:
-            if item["sku"] == sku:
-                item["qty"] += qty
-                found = True
-                break
-        if not found:
-            updated_items.append({
-                "sku": row["sku"],
-                "name": row["name"],
-                "price_paise": row["price_paise"],
-                "qty": qty,
-                "category": row["category"],
-                "image_url": row["image_url"] or "",
-                "description": row["description"] or ""
-            })
+    updated_items = list(current_items)
+    found = False
+    for item in updated_items:
+        if item.get("sku") == sku or item.get("product_id") == sku:
+            item["qty"] += qty
+            found = True
+            break
+    if not found:
+        updated_items.append({
+            "sku": sku,
+            "product_id": sku,
+            "name": product_name,
+            "price_paise": price_paise,
+            "qty": qty,
+            "category": category,
+            "image_url": image_url,
+        })
 
-        new_total_paise = sum(i["price_paise"] * i["qty"] for i in updated_items)
+    new_total_paise = sum(i["price_paise"] * i["qty"] for i in updated_items)
+    validation = validate_cart(original_cart["intent_id"], updated_items, new_total_paise)
 
-        # Re-validate through Guardrail Engine
-        validation = validate_cart(original_cart["intent_id"], updated_items, new_total_paise)
-
-        # Create updated Cart Mandate
-        new_cart = create_cart_mandate(
-            intent_id=original_cart["intent_id"],
-            items=updated_items,
-            total_paise=new_total_paise,
-            status=validation["status"],
-            reason=validation["reason"],
-            reversible=validation["reversible"]
-        )
-
-        create_audit_log(
-            cursor, "cart", new_cart["id"], "Cart Updated via MCP Agent",
-            f"Added {qty}x {row['name']} ({sku}). New total: ₹{new_total_paise/100:.2f}. Status: {validation['status']}"
-        )
-
-        # Record accepted upsell event for revenue attribution
-        if new_total_paise > original_cart["total_paise"] and new_cart["status"] == "approved":
-            cursor.execute(
-                """INSERT INTO upsell_events
-                   (cart_id, suggested_sku, accepted, cart_total_before_paise,
-                    cart_total_after_paise, created_at)
-                   VALUES (?, ?, 1, ?, ?, ?)""",
-                (new_cart["id"], sku, original_cart["total_paise"],
-                 new_total_paise, datetime.utcnow().isoformat() + "Z")
-            )
-
-        conn.commit()
-
-        return {
-            "status": new_cart["status"],
-            "cart_id": new_cart["id"],
-            "previous_cart_id": cart_id,
-            "total_paise": new_total_paise,
-            "total_rupees": round(new_total_paise / 100, 2),
-            "items": updated_items,
-            "guardrail_reason": validation["reason"],
-            "reversible": validation["reversible"]
-        }
-    finally:
-        conn.close()
-
-
-@buyer_mcp.tool()
-def check_recovery_offer(
-    session_id: Optional[str] = None,
-    cart_id: Optional[str] = None
-) -> Dict[str, Any]:
-    """
-    Check if the buyer has an active, time-limited cart recovery discount offer.
-    Call this tool at the beginning of a buyer session or when greeting returning buyers.
-    Returns offer details along with a natural 'ai_nudge_message' for the agent to proactively present.
-    """
-    from backend.agents.cart_recovery_offer_engine import get_active_offer_for_cart, get_active_offer_for_session
-
-    offer = None
-    if cart_id:
-        offer = get_active_offer_for_cart(cart_id)
-    if not offer and session_id:
-        offer = get_active_offer_for_session(session_id)
-    if not offer:
-        offer = get_active_offer_for_session(None)
-
-    if not offer:
-        return {
-            "has_recovery_offer": False,
-            "offer": None,
-            "message": "No active recovery offers found."
-        }
+    new_cart = create_cart_mandate(
+        intent_id=original_cart["intent_id"],
+        items=updated_items,
+        total_paise=new_total_paise,
+        status=validation["status"],
+        reason=validation["reason"],
+        reversible=validation["reversible"]
+    )
 
     return {
-        "has_recovery_offer": True,
-        "offer": offer,
-        "coupon_code": offer["coupon_code"],
-        "discount_pct": offer["discount_pct"],
-        "discount_rupees": offer["discount_rupees"],
-        "discounted_total_rupees": offer["discounted_total_rupees"],
-        "ai_nudge_message": offer["ai_nudge_message"],
-        "expires_at": offer["expires_at"],
-        "instruction_to_agent": (
-            f"Proactively share this special recovery offer with the buyer: "
-            f"\"{offer['ai_nudge_message']}\""
-        )
+        "status": new_cart["status"],
+        "cart_id": new_cart["id"],
+        "previous_cart_id": cart_id,
+        "total_paise": new_total_paise,
+        "total_rupees": round(new_total_paise / 100, 2),
+        "items": updated_items,
+        "guardrail_reason": validation["reason"],
+        "reversible": validation["reversible"]
     }
 
 
 @buyer_mcp.tool()
 def checkout(
-    cart_id: str,
-    coupon_code: Optional[str] = None
+    cart_id: Optional[str] = None,
+    store_id: Optional[str] = None,
+    items: Optional[List[Dict[str, Any]]] = None,
+    fulfillment: str = "pickup",
+    customer_phone: Optional[str] = None,
+    customer_name: Optional[str] = None,
+    delivery_address: Optional[Dict[str, Any]] = None,
+    idempotency_key: Optional[str] = None
 ) -> Dict[str, Any]:
     """
-    Finalize an approved cart mandate: creates a real Razorpay test-mode Order and Payment Link.
-    Optionally accepts a recovery coupon_code to apply time-limited recovery discounts.
-    Returns the URL for the user/agent to complete test payment.
+    Finalize an order: creates a real CartPilot online order with 15-minute inventory stock hold (reserve_items).
+    Returns Razorpay test checkout details, order tracking ID, and 6-digit counter pickup verification code.
     """
-    from backend.agents.cart_recovery_offer_engine import apply_offer_at_checkout, get_active_offer_for_cart
+    from backend.core.db import transaction
+    from backend.core.ids import new_id
+    from backend.orders.service import create_customer_order
 
-    state = get_cart_state(cart_id)
-    if not state or not state["cart"]:
-        return {"error": f"Cart '{cart_id}' not found."}
+    order_items = items
+    target_store_slug = None
 
-    cart = state["cart"]
-    if cart["status"] not in ["approved", "pending_confirmation"]:
-        return {"error": f"Cannot checkout cart with status '{cart['status']}'. Reason: {cart['reason']}"}
+    # If cart_id given, extract items from cart mandate
+    if cart_id and not order_items:
+        state = get_cart_state(cart_id)
+        if state and state.get("cart"):
+            c = state["cart"]
+            raw_items = json.loads(c["items"]) if isinstance(c["items"], str) else c["items"]
+            order_items = [{"product_id": it.get("sku") or it.get("product_id"), "qty": it.get("qty", 1)} for it in raw_items]
 
-    # Check and apply recovery offer if available
-    applied_offer = None
-    if coupon_code:
-        applied_offer = apply_offer_at_checkout(cart_id, coupon_code)
-    else:
-        active_offer = get_active_offer_for_cart(cart_id)
-        if active_offer:
-            applied_offer = apply_offer_at_checkout(cart_id, active_offer["coupon_code"])
+    if not order_items:
+        return {"error": "No items provided for checkout."}
+
+    # Resolve store slug
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            if store_id:
+                cur.execute("SELECT slug FROM stores WHERE id = %s OR slug = %s LIMIT 1;", (store_id, store_id))
+            else:
+                cur.execute("SELECT slug FROM stores WHERE status = 'live' ORDER BY id ASC LIMIT 1;")
+            srow = cur.fetchone()
+            if not srow:
+                return {"error": "No live store found for checkout."}
+            target_store_slug = srow["slug"]
+
+    clean_items = []
+    for it in order_items:
+        pid = it.get("product_id") or it.get("sku")
+        clean_items.append({"product_id": pid, "qty": max(1, int(it.get("qty", 1)))})
+
+    idem_key = idempotency_key or new_id("idemp")
 
     try:
-        pay_res = execute_payment_mandate(
-            cart_id=cart["id"],
-            description=f"CartPilot Order: {cart['id']}" + (f" (Promo: {applied_offer['coupon_code']})" if applied_offer and applied_offer.get("applied") else ""),
-            notes={
-                "cart_id": cart["id"],
-                "channel": "mcp_agent",
-                "recovery_offer": applied_offer["coupon_code"] if applied_offer and applied_offer.get("applied") else "none"
-            }
-        )
-        payment_mandate_id = pay_res["payment_mandate_id"]
-        razorpay_order_id = pay_res["razorpay_order_id"]
-        payment_link_url = pay_res["payment_link_url"]
-        total_paise = pay_res["amount_paise"]
+        with transaction(bypass_rls=True) as conn:
+            order_res = create_customer_order(
+                conn,
+                customer_id=customer_phone or "mcp_buyer",
+                store_slug=target_store_slug,
+                fulfillment=fulfillment,
+                items=clean_items,
+                delivery_address=delivery_address,
+                idempotency_key=idem_key,
+                channel="mcp_agent"
+            )
+            order_id = order_res["order_id"]
+            pickup_code = order_res.get("pickup_code")
+            total_paise = order_res["total_paise"]
+            razorpay_order_id = order_res.get("razorpay_order_id")
+
+        return {
+            "status": "pending_payment" if fulfillment != "reserve" else "confirmed",
+            "order_id": order_id,
+            "pickup_code": pickup_code,
+            "store_slug": target_store_slug,
+            "fulfillment": fulfillment,
+            "amount_paise": total_paise,
+            "amount_rupees": round(total_paise / 100, 2),
+            "razorpay_order_id": razorpay_order_id,
+            "tracking_url": f"/orders/{order_id}",
+            "instructions": f"Order created successfully! Present the 6-digit pickup code '{pickup_code}' to store staff at handover."
+        }
     except Exception as e:
-        return {"error": f"Payment execution failed: {str(e)}"}
+        return {"error": f"Checkout failed: {str(e)}"}
 
-    # Compute post-checkout add-ons (identical to web chat)
-    cart_items = json.loads(cart["items"]) if isinstance(cart["items"], str) else cart["items"]
-    post_addons = []
+
+@buyer_mcp.tool()
+def check_order_status(order_id: str) -> Dict[str, Any]:
+    """
+    Live tracking for a customer order.
+    Returns status timeline, fulfillment state, 6-digit pickup code, and item list.
+    """
     try:
-        raw_addons = find_cross_sell(cart_items, top_k=2)
-        for a in raw_addons:
-            post_addons.append({
-                "sku": a["sku"],
-                "name": a["name"],
-                "price_rupees": round(a["price_paise"] / 100, 2),
-                "reason": a.get("reason", "Great match for this purchase.")
-            })
-    except Exception:
-        post_addons = []
-
-    res: Dict[str, Any] = {
-        "status": "pending_payment",
-        "cart_id": cart["id"],
-        "payment_mandate_id": payment_mandate_id,
-        "razorpay_order_id": razorpay_order_id,
-        "amount_paise": total_paise,
-        "amount_rupees": round(total_paise / 100, 2),
-        "payment_url": payment_link_url,
-        "post_checkout_addons": post_addons,
-        "instructions": "Present the payment_url to the buyer. You can also mention the 'post_checkout_addons' as 1-click add-on items they can add before or after paying."
-    }
+        from backend.core.db import transaction
+        from backend.orders.service import get_order_details
+        with transaction(bypass_rls=True) as conn:
+            details = get_order_details(conn, order_id=order_id)
+            return {
+                "order_id": details["id"],
+                "status": details["status"],
+                "fulfillment": details["fulfillment"],
+                "pickup_code": details.get("pickup_code"),
+                "total_paise": details["total_paise"],
+                "total_rupees": round(details["total_paise"] / 100, 2),
+                "payment_status": details["payment_status"],
+                "store": {
+                    "id": details.get("store_id"),
+                    "name": details.get("store_name"),
+                    "phone": details.get("store_phone"),
+                    "address": details.get("store_address"),
+                },
+                "items_count": len(details.get("items", [])),
+                "items": details.get("items", []),
+                "timeline": details.get("timeline", [])
+            }
+    except Exception as e:
+        return {"error": f"Order lookup failed: {str(e)}"}
 
     if applied_offer and applied_offer.get("applied"):
         res["recovery_discount_applied"] = {

@@ -29,6 +29,8 @@ from backend.pos.routes import router as platform_pos_router
 from backend.marketplace.routes import router as platform_marketplace_router
 from backend.orders.routes_customer import router as platform_customer_orders_router
 from backend.orders.routes_store import router as platform_store_orders_router
+from backend.procurement.routes import router as platform_procurement_router
+from backend.ops_agent.routes import router as platform_ops_agent_router
 
 
 
@@ -102,10 +104,10 @@ def startup_event():
             print(f"⚠️ Non-blocking recommendation precomputation note: {e}")
     threading.Thread(target=_bg_embeddings, daemon=True).start()
 
-    # Start Autonomous AI Growth Worker (5-minute background loop)
-    import asyncio
-    from backend.agents.growth_worker import run_autonomous_growth_worker
-    asyncio.create_task(run_autonomous_growth_worker(interval_seconds=300))
+    # Legacy Autonomous AI Growth Worker unmounted per Calculation Audit C21
+    # import asyncio
+    # from backend.agents.growth_worker import run_autonomous_growth_worker
+    # asyncio.create_task(run_autonomous_growth_worker(interval_seconds=300))
 
 
 # Include routers
@@ -113,9 +115,10 @@ app.include_router(routes_checkout.router, prefix="/checkout", tags=["Checkout"]
 app.include_router(routes_checkout.router, prefix="/api/checkout", tags=["Checkout"])
 app.include_router(routes_webhook.router, prefix="/webhook", tags=["Webhook"])
 app.include_router(routes_resolution.router, prefix="/resolution", tags=["Resolution"])
-app.include_router(routes_recovery.router, prefix="/recovery", tags=["Recovery"])
-app.include_router(routes_console.router, prefix="/api/console", tags=["Merchant Console"])
-app.include_router(routes_growth.router, prefix="/api/growth", tags=["AI Growth Agent"])
+# Legacy routers unmounted per Calculation Audit C21:
+# - routes_recovery (/recovery/*)
+# - routes_console (/api/console/*)
+# - routes_growth (/api/growth/*)
 app.include_router(routes_ingest.router, tags=["Data Ingestion"])
 app.include_router(platform_auth_router)
 app.include_router(platform_tenancy_router)
@@ -125,6 +128,8 @@ app.include_router(platform_pos_router)
 app.include_router(platform_marketplace_router)
 app.include_router(platform_customer_orders_router)
 app.include_router(platform_store_orders_router)
+app.include_router(platform_procurement_router)
+app.include_router(platform_ops_agent_router)
 
 # Mount Remote Model Context Protocol (MCP) Servers
 from backend.mcp_server import buyer_mcp, merchant_mcp
@@ -429,96 +434,11 @@ def get_cart_status(cart_id: str):
 
 @app.get("/api/upsell-stats", tags=["Dashboard"])
 def get_upsell_stats():
-    """
-    Upsell conversion metrics for the Growth Metrics card.
-    Calculates verified incremental lift from growth_outcomes and active upsell events.
-    """
-    conn = get_db()
-    cursor = conn.cursor()
-    try:
-        cursor.execute("SELECT COUNT(*) FROM intent_mandates")
-        total_orders = cursor.fetchone()[0] or 1
-
-        cursor.execute("""
-            SELECT COUNT(DISTINCT u.cart_id) 
-            FROM upsell_events u
-            JOIN cart_mandates cm ON u.cart_id = cm.id
-            JOIN payment_mandates pm ON u.cart_id = pm.cart_id
-            WHERE u.accepted = 1 
-              AND pm.status = 'succeeded'
-              AND COALESCE(pm.refund_status, 'NONE') != 'REFUNDED'
-              AND COALESCE(cm.order_status, 'CREATED') != 'CANCELLED'
-        """)
-        orders_with_upsell = cursor.fetchone()[0] or 0
-
-        cursor.execute("SELECT COUNT(*) FROM upsell_events")
-        total_offered_raw = cursor.fetchone()[0] or 0
-
-        cursor.execute("""
-            SELECT COUNT(*) 
-            FROM upsell_events u
-            JOIN cart_mandates cm ON u.cart_id = cm.id
-            JOIN payment_mandates pm ON u.cart_id = pm.cart_id
-            WHERE u.accepted = 1 
-              AND pm.status = 'succeeded'
-              AND COALESCE(pm.refund_status, 'NONE') != 'REFUNDED'
-              AND COALESCE(cm.order_status, 'CREATED') != 'CANCELLED'
-        """)
-        total_accepted = cursor.fetchone()[0] or 0
-
-        # Verified incremental cross-sell revenue from growth_outcomes or settled upsell events
-        cursor.execute("""
-            SELECT COALESCE(SUM(g.incremental_paise), 0)
-            FROM growth_outcomes g
-            WHERE g.outcome_type = 'paid' 
-              AND g.revenue_type = 'cross_sell' 
-              AND g.incremental_paise > 0
-              AND NOT EXISTS (
-                  SELECT 1 FROM payment_mandates pm
-                  JOIN cart_mandates cm ON pm.cart_id = cm.id
-                  WHERE (g.id = 'go_paid_' || pm.id OR g.action_id = pm.id OR (g.id LIKE 'go_xs_%' AND g.action_id = cm.id))
-                    AND (COALESCE(pm.refund_status, 'NONE') = 'REFUNDED' OR COALESCE(cm.order_status, 'CREATED') = 'CANCELLED')
-              )
-        """)
-        growth_lift_paise = cursor.fetchone()[0] or 0
-
-        # Also calculate directly from settled upsell_events
-        cursor.execute("""
-            SELECT COALESCE(SUM(u.cart_total_after_paise - u.cart_total_before_paise), 0)
-            FROM upsell_events u
-            JOIN cart_mandates cm ON u.cart_id = cm.id
-            JOIN payment_mandates pm ON u.cart_id = pm.cart_id
-            WHERE u.accepted = 1 
-              AND pm.status = 'succeeded'
-              AND COALESCE(pm.refund_status, 'NONE') != 'REFUNDED'
-              AND COALESCE(cm.order_status, 'CREATED') != 'CANCELLED'
-              AND u.cart_total_after_paise > u.cart_total_before_paise
-        """)
-        events_lift_paise = cursor.fetchone()[0] or 0
-
-        total_lift_paise = max(growth_lift_paise, events_lift_paise)
-
-        total_offered = max(total_offered_raw, total_accepted)
-        total_revenue_lift_rupees = round(total_lift_paise / 100, 2)
-        conversion_rate = round((total_accepted / total_orders * 100), 1) if total_orders > 0 else 0.0
-        avg_uplift_rupees = round((total_lift_paise / total_accepted) / 100, 2) if total_accepted > 0 else 0.0
-
-        return {
-            "total_orders": total_orders,
-            "orders_with_upsell": orders_with_upsell,
-            "total_offered": total_offered,
-            "total_accepted": total_accepted,
-            "accepted_count": total_accepted,
-            "total_declined": max(0, total_offered - total_accepted),
-            "conversion_rate_pct": conversion_rate,
-            "acceptance_rate_pct": conversion_rate,
-            "total_revenue_lift_paise": total_lift_paise,
-            "total_revenue_lift_rupees": total_revenue_lift_rupees,
-            "avg_uplift_paise": round(total_lift_paise / total_accepted) if total_accepted > 0 else 0,
-            "avg_uplift_rupees": avg_uplift_rupees
-        }
-    finally:
-        conn.close()
+    """Unmounted per Calculation Audit C21."""
+    raise HTTPException(
+        status_code=410,
+        detail="Legacy endpoint '/api/upsell-stats' has been unmounted per Calculation Audit C21."
+    )
 
 
 
@@ -585,30 +505,11 @@ def get_catalog_compatibility_route():
 
 @app.get("/api/dashboard", tags=["Dashboard"])
 def get_dashboard():
-    conn = get_db()
-    cursor = conn.cursor()
-
-    try:
-        cursor.execute("SELECT * FROM intent_mandates ORDER BY created_at DESC LIMIT 500")
-        intents = [dict(row) for row in cursor.fetchall()]
-
-        cursor.execute("SELECT * FROM cart_mandates ORDER BY created_at DESC LIMIT 1000")
-        carts = [dict(row) for row in cursor.fetchall()]
-
-        cursor.execute("SELECT * FROM payment_mandates ORDER BY created_at DESC LIMIT 1000")
-        payments = [dict(row) for row in cursor.fetchall()]
-
-        cursor.execute("SELECT * FROM audit_log ORDER BY created_at DESC LIMIT 2000")
-        audit_logs = [dict(row) for row in cursor.fetchall()]
-
-        return {
-            "intents": intents,
-            "carts": carts,
-            "payments": payments,
-            "audit_logs": audit_logs
-        }
-    finally:
-        conn.close()
+    """Unmounted per Calculation Audit C21."""
+    raise HTTPException(
+        status_code=410,
+        detail="Legacy endpoint '/api/dashboard' has been unmounted per Calculation Audit C21."
+    )
 
 
 @app.get("/api/audit/verify", tags=["Audit"])
@@ -961,111 +862,12 @@ class ChatRequest(BaseModel):
 
 @app.post("/api/chat", tags=["Chat"])
 def chat_with_buyer_agent(req: ChatRequest):
-    """
-    Full LangGraph-powered AI conversational buyer storefront endpoint.
-    Executes intent understanding, catalog search, self-correcting budget,
-    guardrails enforcement, 3-tier recommendations, and mandate checkout.
-    """
-    user_query = (req.message or req.query or "").strip()
-    if not user_query:
-        raise HTTPException(status_code=400, detail="Message / query text is required")
+    """Unmounted per Calculation Audit C21."""
+    raise HTTPException(
+        status_code=410,
+        detail="Legacy endpoint '/api/chat' has been unmounted per Calculation Audit C21. Use /api/assistant/chat instead."
+    )
 
-    try:
-        from backend.agents.buyer_graph import run_buyer_journey
-        final_state = run_buyer_journey(
-            query=user_query,
-            spend_cap_paise=req.spend_cap_paise or 1000000,
-            session_id=req.session_id,
-            conversation_history=req.conversation_history,
-            current_cart=req.current_cart
-        )
-
-        guardrail_status = final_state.get("guardrail_status", "approved")
-        guardrail_reason = final_state.get("guardrail_reason", "")
-        is_blocked = guardrail_status == "blocked"
-
-        proposed_items = [] if is_blocked else (final_state.get("proposed_items") or [])
-        cart_total = 0 if is_blocked else final_state.get("cart_total_paise", 0)
-        mandate_id = final_state.get("payment_mandate_id") or final_state.get("cart_id") or "MANDATE_AUTH_01"
-
-        reply_text = final_state.get("assistant_message")
-        if not reply_text:
-            if is_blocked and "empty" not in guardrail_reason.lower():
-                reply_text = f"⚠️ Order restricted by merchant policy: {guardrail_reason or 'Category or item not permitted'}"
-            elif proposed_items:
-                item_names = [f"{it.get('qty', 1)}x {it.get('name')}" for it in proposed_items]
-                reply_text = f"I've added {', '.join(item_names)} to your cart (Total: ₹{cart_total/100:.2f}). All items pass merchant guardrails."
-            else:
-                reply_text = "I searched the store inventory based on your request. Let me know if you would like specific product recommendations."
-
-        recs = final_state.get("recommendations") or []
-        if not recs:
-            try:
-                conn = get_db()
-                cursor = conn.cursor()
-                cursor.execute("SELECT allowed_categories FROM policy_config WHERE id = 'config_1'")
-                p_row = cursor.fetchone()
-                allowed_cats = json.loads(p_row["allowed_categories"]) if p_row and p_row["allowed_categories"] else []
-
-                cat_clause = ""
-                params = []
-                if allowed_cats:
-                    cat_clause = f"AND category IN ({','.join(['?']*len(allowed_cats))})"
-                    params = allowed_cats
-
-                cursor.execute(f"""
-                    SELECT sku, name, price_paise, category, image_url, description, metadata, stock
-                    FROM catalog 
-                    WHERE stock > 0 AND image_url IS NOT NULL AND image_url != '' {cat_clause}
-                    ORDER BY boosted DESC, price_paise ASC LIMIT 4
-                """, params)
-                fallback_rows = cursor.fetchall()
-                conn.close()
-
-                for r in fallback_rows:
-                    meta = {}
-                    try:
-                        meta = json.loads(r["metadata"]) if r["metadata"] else {}
-                    except Exception:
-                        pass
-                    recs.append({
-                        "sku": r["sku"],
-                        "name": r["name"],
-                        "price_paise": r["price_paise"],
-                        "category": r["category"],
-                        "image_url": r["image_url"],
-                        "description": r["description"],
-                        "metadata": meta,
-                        "tier": "merchant_picks",
-                        "reason": "Top trending pick matching merchant policy.",
-                        "final_score": 0.85
-                    })
-            except Exception:
-                pass
-
-        return {
-            "reply": reply_text,
-            "assistant_message": reply_text,
-            "cart": {
-                "items": proposed_items,
-                "total_paise": cart_total,
-                "spend_cap_paise": final_state.get("spend_cap_paise", req.spend_cap_paise or 1000000),
-                "guardrail_status": guardrail_status,
-                "guardrail_reason": guardrail_reason,
-                "mandate_id": mandate_id,
-            } if (proposed_items or is_blocked) else None,
-            "recommendations": recs,
-            "decision_trace": final_state.get("decision_trace") or [],
-            "payment_link": final_state.get("payment_link_url") or f"/pay?cart_id={final_state.get('cart_id') or mandate_id or ''}&amount={cart_total}",
-            "razorpay_order_id": final_state.get("razorpay_order_id"),
-            "payment_mandate": mandate_id,
-            "status": guardrail_status
-        }
-
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
 
 
 

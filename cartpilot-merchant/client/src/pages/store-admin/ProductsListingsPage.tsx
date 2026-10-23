@@ -42,8 +42,13 @@ export default function ProductsListingsPage() {
   const [editMaxOnlineQty, setEditMaxOnlineQty] = useState("");
 
   const loadProducts = async () => {
-    const sId = localStorage.getItem("cartpilot_active_store") || "sto_indiranagar";
+    const sId = localStorage.getItem("cartpilot_active_store") || "";
     setStoreId(sId);
+    if (!sId) {
+      setProducts([]);
+      setTotal(0);
+      return;
+    }
     setLoading(true);
     try {
       const res = await platformApi.getProducts(sId, {

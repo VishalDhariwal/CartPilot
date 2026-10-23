@@ -43,7 +43,7 @@ export default function PosScreen() {
   const barcodeInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const savedStoreId = localStorage.getItem("cartpilot_active_store") || "sto_indiranagar";
+    const savedStoreId = localStorage.getItem("cartpilot_active_store") || "";
     setStoreId(savedStoreId);
   }, []);
 

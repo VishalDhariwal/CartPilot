@@ -24,7 +24,7 @@ export default function CountSessionsPage() {
   const [variances, setVariances] = useState<any[]>([]);
 
   useEffect(() => {
-    const sId = localStorage.getItem("cartpilot_active_store") || "sto_indiranagar";
+    const sId = localStorage.getItem("cartpilot_active_store") || "";
     setStoreId(sId);
   }, []);
 

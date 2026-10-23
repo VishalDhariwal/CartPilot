@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 import StoreAdminLayout from "./StoreAdminLayout";
 import { platformApi } from "@/lib/api/platform";
@@ -42,6 +43,9 @@ export default function OnboardingWizard() {
   const [lat, setLat] = useState("12.9298");
   const [lng, setLng] = useState("77.5838");
   const [fulfillmentModes, setFulfillmentModes] = useState<string[]>(["pickup", "delivery"]);
+  const [deliveryRadiusKm, setDeliveryRadiusKm] = useState<string>("");
+  const [deliveryFeeRupees, setDeliveryFeeRupees] = useState<string>("");
+  const [minOrderRupees, setMinOrderRupees] = useState<string>("");
 
   // Step 3: Catalog Import
   const [importJob, setImportJob] = useState<any>(null);
@@ -78,6 +82,16 @@ export default function OnboardingWizard() {
   // Step 2 Save / Create Store
   const handleCreateOrUpdateStore = async () => {
     try {
+      if (fulfillmentModes.includes("delivery")) {
+        if (deliveryRadiusKm.trim() === "" || deliveryFeeRupees.trim() === "") {
+          toast.error("Please enter delivery radius and delivery fee (enter 0 for free delivery).");
+          return;
+        }
+      }
+      const radiusNum = deliveryRadiusKm.trim() !== "" ? parseFloat(deliveryRadiusKm) : null;
+      const feePaise = deliveryFeeRupees.trim() !== "" ? Math.round(parseFloat(deliveryFeeRupees) * 100) : null;
+      const minOrderPaise = minOrderRupees.trim() !== "" ? Math.round(parseFloat(minOrderRupees) * 100) : 0;
+
       if (!storeId) {
         const res = await platformApi.createStore({
           name: storeName,
@@ -98,9 +112,9 @@ export default function OnboardingWizard() {
             sat: [["08:00", "22:00"]],
             sun: [["09:00", "21:00"]],
           },
-          delivery_radius_km: 10,
-          delivery_fee_paise: 3000,
-          min_order_paise: 20000,
+          delivery_radius_km: radiusNum,
+          delivery_fee_paise: feePaise,
+          min_order_paise: minOrderPaise,
         });
         setStoreId(res.store.id);
         setStoreSlug(res.store.slug);
@@ -117,6 +131,9 @@ export default function OnboardingWizard() {
           lat: parseFloat(lat),
           lng: parseFloat(lng),
           fulfillment_modes: fulfillmentModes,
+          delivery_radius_km: radiusNum,
+          delivery_fee_paise: feePaise,
+          min_order_paise: minOrderPaise,
         });
         toast.success("Store details updated!");
       }
@@ -349,6 +366,73 @@ export default function OnboardingWizard() {
                   <label className="text-sm font-medium">Longitude</label>
                   <Input value={lng} onChange={(e) => setLng(e.target.value)} />
                 </div>
+              </div>
+
+              {/* Fulfillment & Delivery Settings */}
+              <div className="space-y-3 pt-3 border-t border-slate-100">
+                <label className="text-sm font-semibold text-slate-800">Fulfillment Options</label>
+                <div className="flex gap-4">
+                  <label className="flex items-center gap-2 cursor-pointer text-sm">
+                    <Checkbox
+                      checked={fulfillmentModes.includes("pickup")}
+                      onCheckedChange={(checked) => {
+                        if (checked) {
+                          setFulfillmentModes((prev) => [...prev, "pickup"]);
+                        } else {
+                          setFulfillmentModes((prev) => prev.filter((m) => m !== "pickup"));
+                        }
+                      }}
+                    />
+                    <span>Store Pickup</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer text-sm">
+                    <Checkbox
+                      checked={fulfillmentModes.includes("delivery")}
+                      onCheckedChange={(checked) => {
+                        if (checked) {
+                          setFulfillmentModes((prev) => [...prev, "delivery"]);
+                        } else {
+                          setFulfillmentModes((prev) => prev.filter((m) => m !== "delivery"));
+                        }
+                      }}
+                    />
+                    <span>Home Delivery</span>
+                  </label>
+                </div>
+
+                {fulfillmentModes.includes("delivery") && (
+                  <div className="p-3 bg-slate-50 dark:bg-slate-900 border rounded-xl space-y-3 mt-2">
+                    <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Delivery Configuration (required for accepting delivery orders)
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium">Delivery Radius (km)</label>
+                        <Input
+                          placeholder="e.g. 5"
+                          value={deliveryRadiusKm}
+                          onChange={(e) => setDeliveryRadiusKm(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium">Delivery Fee (₹)</label>
+                        <Input
+                          placeholder="0 for free delivery"
+                          value={deliveryFeeRupees}
+                          onChange={(e) => setDeliveryFeeRupees(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium">Min Order Amount (₹)</label>
+                        <Input
+                          placeholder="0 for no minimum"
+                          value={minOrderRupees}
+                          onChange={(e) => setMinOrderRupees(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="flex justify-between pt-4">
                 <Button variant="outline" onClick={() => setStep(1)}>

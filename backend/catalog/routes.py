@@ -10,7 +10,7 @@ from backend.catalog.import_service import (
 )
 from backend.core.auth import StoreContext, require_store_access
 from backend.core.db import transaction
-from backend.core.errors import NotFoundError, PlatformError
+from backend.core.errors import ConflictError, NotFoundError, PlatformError
 from backend.core.ids import new_id
 from backend.core.outbox import emit
 from backend.inventory.availability import compute_availability
@@ -343,6 +343,30 @@ def update_store_product(
     with transaction(tenant_id=store_ctx.tenant_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
+                "SELECT mrp_paise, price_paise, online_price_paise FROM store_products WHERE store_id = %s AND product_id = %s FOR UPDATE;",
+                (store_id, product_id),
+            )
+            existing_row = cur.fetchone()
+            if not existing_row:
+                raise NotFoundError("Product not found in this store")
+
+            # Validate Price <= MRP (C5)
+            eff_mrp = update_data.get("mrp_paise") if "mrp_paise" in update_data else existing_row["mrp_paise"]
+            eff_price = update_data.get("price_paise") if "price_paise" in update_data else existing_row["price_paise"]
+            eff_online_price = update_data.get("online_price_paise") if "online_price_paise" in update_data else existing_row["online_price_paise"]
+
+            if eff_mrp and eff_price and eff_price > eff_mrp:
+                raise ConflictError(
+                    f"Selling price ₹{eff_price/100:.2f} cannot exceed Maximum Retail Price (MRP) ₹{eff_mrp/100:.2f}",
+                    code="PRICE_ABOVE_MRP",
+                )
+            if eff_mrp and eff_online_price and eff_online_price > eff_mrp:
+                raise ConflictError(
+                    f"Online price ₹{eff_online_price/100:.2f} cannot exceed Maximum Retail Price (MRP) ₹{eff_mrp/100:.2f}",
+                    code="PRICE_ABOVE_MRP",
+                )
+
+            cur.execute(
                 f"""
                 UPDATE store_products
                 SET {', '.join(set_clauses)}
@@ -352,8 +376,6 @@ def update_store_product(
                 tuple(params),
             )
             updated = cur.fetchone()
-            if not updated:
-                raise NotFoundError("Product not found in this store")
 
         emit(
             conn,

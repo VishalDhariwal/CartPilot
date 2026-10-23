@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import random
+import secrets
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
@@ -188,7 +189,7 @@ def request_customer_otp(req: OtpRequest):
             if settings.otp_dev_mode:
                 code = "123456"
             else:
-                code = f"{random.randint(100000, 999999)}"
+                code = f"{secrets.randbelow(900000) + 100000}"
 
             code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
             expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)

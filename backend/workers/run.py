@@ -2,7 +2,7 @@ import logging
 import signal
 import sys
 import time
-from typing import NoReturn
+from typing import Dict, NoReturn
 
 from backend.workers.outbox_worker import process_outbox_batch
 from backend.workers.reconcile_job import run_scheduled_reconciliation
@@ -27,16 +27,77 @@ signal.signal(signal.SIGINT, handle_shutdown)
 signal.signal(signal.SIGTERM, handle_shutdown)
 
 
+def process_scheduled_ops_scans(last_store_scan_time: Dict[str, float]) -> None:
+    """
+    Executes scheduled operational scan for all live stores based on policy.scan_interval_minutes (C22).
+    Compliant actions are auto-executed per autonomy guardrails.
+    """
+    try:
+        from backend.core.db import transaction
+        from backend.ops_agent.service import get_or_create_policy, scan_and_generate_actions
+
+        now = time.time()
+        with transaction(bypass_rls=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id, tenant_id FROM stores WHERE status = 'live';")
+                stores = cur.fetchall()
+
+            for s in stores:
+                store_id = s["id"]
+                tenant_id = s["tenant_id"]
+                policy = get_or_create_policy(conn, store_id, tenant_id)
+                scan_interval_mins = int(policy.get("scan_interval_minutes") or 60)
+                scan_interval_secs = scan_interval_mins * 60
+
+                last_scan = last_store_scan_time.get(store_id, 0.0)
+                if now - last_scan >= scan_interval_secs:
+                    logger.info(f"Running scheduled ops scan for store {store_id}...")
+                    try:
+                        scan_and_generate_actions(
+                            conn,
+                            store_id=store_id,
+                            tenant_id=tenant_id,
+                            auto_execute=True,
+                        )
+                    except Exception as scan_err:
+                        logger.error(f"Scheduled ops scan failed for store {store_id}: {scan_err}")
+                    finally:
+                        last_store_scan_time[store_id] = now
+    except Exception as e:
+        logger.error(f"Error in ops scan scheduler: {e}")
+
+
+def process_markdown_reversions() -> None:
+    """
+    Periodically checks and reverts active markdowns that have passed ends_at (C6).
+    """
+    try:
+        from backend.core.db import transaction
+        from backend.ops_agent.service import revert_expired_markdowns
+
+        with transaction(bypass_rls=True) as conn:
+            reverted = revert_expired_markdowns(conn)
+            if reverted:
+                logger.info(f"Reverted {len(reverted)} expired markdowns")
+    except Exception as e:
+        logger.error(f"Error in markdown reversion worker: {e}")
+
+
 def run_worker_loop():
     logger.info("🚀 CartPilot Unified Worker Process Started")
 
     last_outbox_time = 0.0
     last_expiry_time = 0.0
     last_reconcile_time = 0.0
+    last_markdown_revert_time = 0.0
+    last_ops_scan_check_time = 0.0
+    last_store_scan_time: Dict[str, float] = {}
 
-    OUTBOX_INTERVAL = 1.0        # Every 1 second
-    EXPIRY_INTERVAL = 30.0       # Every 30 seconds
-    RECONCILE_INTERVAL = 86400.0 # Nightly (24 hours)
+    OUTBOX_INTERVAL = 1.0          # Every 1 second
+    EXPIRY_INTERVAL = 30.0         # Every 30 seconds
+    MARKDOWN_REVERT_INTERVAL = 60.0 # Every 60 seconds
+    OPS_SCAN_CHECK_INTERVAL = 60.0 # Every 60 seconds
+    RECONCILE_INTERVAL = 86400.0   # Nightly (24 hours)
 
     while _running:
         now = time.time()
@@ -61,7 +122,17 @@ def run_worker_loop():
                 logger.error(f"Error in reservation expiry loop: {e}")
             last_expiry_time = now
 
-        # 3. Nightly reconciliation check
+        # 3. Markdown reversion loop (every 60s) (Audit C6)
+        if now - last_markdown_revert_time >= MARKDOWN_REVERT_INTERVAL:
+            process_markdown_reversions()
+            last_markdown_revert_time = now
+
+        # 4. Scheduled Ops Agent scan loop (every 60s check against policy) (Audit C22)
+        if now - last_ops_scan_check_time >= OPS_SCAN_CHECK_INTERVAL:
+            process_scheduled_ops_scans(last_store_scan_time)
+            last_ops_scan_check_time = now
+
+        # 5. Nightly reconciliation check
         if now - last_reconcile_time >= RECONCILE_INTERVAL:
             try:
                 run_scheduled_reconciliation()
