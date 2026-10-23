@@ -4,8 +4,15 @@ export interface CartItem {
   productId: string;
   name: string;
   brand?: string;
+  /** Price of ONE cart unit: a piece, or one pack for loose goods (e.g. the 500 g pack price). */
   pricePaise: number;
+  /** Pieces, or number of packs for loose goods. */
   qty: number;
+  /** Loose goods only: grams/ml per pack, its label ("500 g"), and the store's rate per kg/L. */
+  packQty?: number;
+  packLabel?: string;
+  unit?: string;
+  ratePaise?: number;
   availability: string;
   imageUrl?: string;
   unavailableReason?: string;
@@ -15,7 +22,7 @@ export interface StoreCart {
   storeSlug: string;
   storeName: string;
   storeId?: string;
-  deliveryFeePaise?: number;
+  deliveryFeePaise?: number | null;
   minOrderPaise?: number;
   items: CartItem[];
 }
@@ -23,25 +30,25 @@ export interface StoreCart {
 interface CartContextType {
   cart: StoreCart | null;
   addToCart: (
-    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number; minOrderPaise?: number },
+    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     item: Omit<CartItem, "qty">,
     qty?: number
   ) => { conflict: boolean; currentStore?: string; newStore?: string };
   clearAndAddToCart: (
-    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number; minOrderPaise?: number },
+    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     item: Omit<CartItem, "qty">,
     qty?: number
   ) => void;
   replaceItems: (
-    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number; minOrderPaise?: number },
+    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     items: CartItem[]
   ) => { conflict: boolean; currentStore?: string; newStore?: string };
   clearAndReplaceItems: (
-    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number; minOrderPaise?: number },
+    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     items: CartItem[]
   ) => void;
-  updateQty: (productId: string, qty: number) => void;
-  removeFromCart: (productId: string) => void;
+  updateQty: (lineKey: string, qty: number) => void;
+  removeFromCart: (lineKey: string) => void;
   setItemUnavailable: (productId: string, reason?: string) => void;
   clearCart: () => void;
   lastValidatedAt: number | null;
@@ -51,6 +58,10 @@ interface CartContextType {
 }
 
 const STORAGE_KEY = "cartpilot_market_cart";
+
+/** One cart line per product, or per (product, pack size) for loose goods. */
+export const cartLineKey = (it: { productId: string; packQty?: number }) =>
+  it.packQty ? `${it.productId}:${it.packQty}` : it.productId;
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
@@ -75,7 +86,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }, [cart]);
 
   const addToCart = (
-    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number; minOrderPaise?: number },
+    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     item: Omit<CartItem, "qty">,
     qty = 1
   ) => {
@@ -90,7 +101,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
     setCart((prev) => {
       const currentItems = prev ? [...prev.items] : [];
-      const idx = currentItems.findIndex((it) => it.productId === item.productId);
+      const idx = currentItems.findIndex((it) => cartLineKey(it) === cartLineKey(item));
 
       if (idx >= 0) {
         currentItems[idx] = {
@@ -107,7 +118,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         storeSlug: store.slug,
         storeName: store.name,
         storeId: store.id || prev?.storeId,
-        deliveryFeePaise: store.deliveryFeePaise ?? prev?.deliveryFeePaise ?? 0,
+        deliveryFeePaise: store.deliveryFeePaise !== undefined ? store.deliveryFeePaise : prev?.deliveryFeePaise ?? null, // null = no delivery, 0 = free
         minOrderPaise: store.minOrderPaise ?? prev?.minOrderPaise ?? 0,
         items: currentItems,
       };
@@ -117,7 +128,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   };
 
   const clearAndAddToCart = (
-    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number; minOrderPaise?: number },
+    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     item: Omit<CartItem, "qty">,
     qty = 1
   ) => {
@@ -125,14 +136,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       storeSlug: store.slug,
       storeName: store.name,
       storeId: store.id,
-      deliveryFeePaise: store.deliveryFeePaise ?? 0,
+      deliveryFeePaise: store.deliveryFeePaise ?? null, // null = no delivery, 0 = free
       minOrderPaise: store.minOrderPaise ?? 0,
       items: [{ ...item, qty }],
     });
   };
 
   const replaceItems = (
-    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number; minOrderPaise?: number },
+    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     items: CartItem[]
   ) => {
     if (cart && cart.items.length > 0 && cart.storeSlug !== store.slug) {
@@ -147,7 +158,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       storeSlug: store.slug,
       storeName: store.name,
       storeId: store.id || cart?.storeId,
-      deliveryFeePaise: store.deliveryFeePaise ?? cart?.deliveryFeePaise ?? 0,
+      deliveryFeePaise: store.deliveryFeePaise !== undefined ? store.deliveryFeePaise : cart?.deliveryFeePaise ?? null, // null = no delivery, 0 = free
       minOrderPaise: store.minOrderPaise ?? cart?.minOrderPaise ?? 0,
       items,
     });
@@ -155,37 +166,38 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   };
 
   const clearAndReplaceItems = (
-    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number; minOrderPaise?: number },
+    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     items: CartItem[]
   ) => {
     setCart({
       storeSlug: store.slug,
       storeName: store.name,
       storeId: store.id,
-      deliveryFeePaise: store.deliveryFeePaise ?? 0,
+      deliveryFeePaise: store.deliveryFeePaise ?? null, // null = no delivery, 0 = free
       minOrderPaise: store.minOrderPaise ?? 0,
       items,
     });
   };
 
-  const updateQty = (productId: string, qty: number) => {
+  /** key = cartLineKey(item); for packed goods that is just the productId. */
+  const updateQty = (key: string, qty: number) => {
     setCart((prev) => {
       if (!prev) return null;
       if (qty <= 0) {
-        const nextItems = prev.items.filter((it) => it.productId !== productId);
+        const nextItems = prev.items.filter((it) => cartLineKey(it) !== key);
         return nextItems.length > 0 ? { ...prev, items: nextItems } : null;
       }
       return {
         ...prev,
         items: prev.items.map((it) =>
-          it.productId === productId ? { ...it, qty } : it
+          cartLineKey(it) === key ? { ...it, qty } : it
         ),
       };
     });
   };
 
-  const removeFromCart = (productId: string) => {
-    updateQty(productId, 0);
+  const removeFromCart = (key: string) => {
+    updateQty(key, 0);
   };
 
   const setItemUnavailable = (productId: string, reason?: string) => {

@@ -6,6 +6,10 @@ export interface ListingOffer {
   mrp_paise?: number;
   availability: "in_stock" | "few_left" | "out_of_stock";
   distance_km?: number | null;
+  /** loose goods: price is per kg/L; sold online in these pack sizes (grams/ml) */
+  unit?: string;
+  price_unit_qty?: number;
+  pack_options?: number[] | null;
 }
 
 export interface ListingCard {
@@ -24,6 +28,9 @@ export interface ListingCard {
   store_name: string;
   distance_km?: number | null;
   offers?: ListingOffer[];
+  unit?: string;
+  price_unit_qty?: number;
+  pack_options?: number[] | null;
 }
 
 export interface StoreProfile {
@@ -35,9 +42,11 @@ export interface StoreProfile {
   lat?: number;
   lng?: number;
   is_open: boolean;
+  hours_status?: string;
+  distance_km?: number | null;
   fulfillment_modes: string[];
-  delivery_radius_km: number;
-  delivery_fee_paise: number;
+  delivery_radius_km: number | null;
+  delivery_fee_paise: number | null; // null = store does not deliver; 0 = free delivery
   min_order_paise: number;
   categories: Array<{ category_id: string; category_name: string }>;
 }

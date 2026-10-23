@@ -25,6 +25,9 @@ import {
 import { toast } from "sonner";
 import StoreAdminLayout from "./StoreAdminLayout";
 import { platformApi } from "@/lib/api/platform";
+import { formatQty } from "@/lib/pricing";
+
+const isLooseUnit = (u?: string) => u === "g" || u === "ml";
 
 export default function ProductsListingsPage() {
   const [storeId, setStoreId] = useState("");
@@ -40,6 +43,8 @@ export default function ProductsListingsPage() {
   const [editOnlinePriceRupees, setEditOnlinePriceRupees] = useState("");
   const [editOnlineBuffer, setEditOnlineBuffer] = useState("");
   const [editMaxOnlineQty, setEditMaxOnlineQty] = useState("");
+  const [editPacksKg, setEditPacksKg] = useState("");
+  const [editQuickKg, setEditQuickKg] = useState("");
 
   const loadProducts = async () => {
     const sId = localStorage.getItem("cartpilot_active_store") || "";
@@ -86,8 +91,12 @@ export default function ProductsListingsPage() {
     setEditingProduct(p);
     setEditPriceRupees((p.price_paise / 100).toFixed(2));
     setEditOnlinePriceRupees(p.online_price_paise ? (p.online_price_paise / 100).toFixed(2) : "");
-    setEditOnlineBuffer(p.online_buffer !== null ? String(p.online_buffer) : "");
-    setEditMaxOnlineQty(p.max_online_qty !== null ? String(p.max_online_qty) : "");
+    // Loose items: buffer/cap/packs are typed in kg (or L) and stored in grams (ml)
+    const f = isLooseUnit(p.unit) ? 1000 : 1;
+    setEditOnlineBuffer(p.online_buffer != null ? String(p.online_buffer / f) : "");
+    setEditMaxOnlineQty(p.max_online_qty != null ? String(p.max_online_qty / f) : "");
+    setEditPacksKg(Array.isArray(p.pack_options) ? p.pack_options.map((g: number) => g / 1000).join(", ") : "");
+    setEditQuickKg(Array.isArray(p.quick_weights) ? p.quick_weights.map((g: number) => g / 1000).join(", ") : "");
   };
 
   const handleSaveProductEdit = async () => {
@@ -97,14 +106,22 @@ export default function ProductsListingsPage() {
       const onlinePricePaise = editOnlinePriceRupees.trim()
         ? Math.round(parseFloat(editOnlinePriceRupees) * 100)
         : null;
-      const onlineBuffer = editOnlineBuffer.trim() ? parseInt(editOnlineBuffer) : null;
-      const maxOnlineQty = editMaxOnlineQty.trim() ? parseInt(editMaxOnlineQty) : null;
+      const loose = isLooseUnit(editingProduct.unit);
+      const f = loose ? 1000 : 1;
+      const onlineBuffer = editOnlineBuffer.trim() ? Math.round(parseFloat(editOnlineBuffer) * f) : null;
+      const maxOnlineQty = editMaxOnlineQty.trim() ? Math.round(parseFloat(editMaxOnlineQty) * f) : null;
+      const kgList = (v: string) =>
+        v
+          .split(/[,\s]+/)
+          .map((x) => Math.round(parseFloat(x) * 1000))
+          .filter((g) => Number.isFinite(g) && g > 0);
 
       await platformApi.updateProduct(storeId, editingProduct.product_id, {
         price_paise: pricePaise,
         online_price_paise: onlinePricePaise,
         online_buffer: onlineBuffer,
         max_online_qty: maxOnlineQty,
+        ...(loose ? { pack_options: kgList(editPacksKg), quick_weights: kgList(editQuickKg) } : {}),
       });
 
       toast.success("Product settings saved!");
@@ -243,7 +260,7 @@ export default function ProductsListingsPage() {
                         <td className="py-3 px-3">
                           <Badge variant="outline" className="text-xs">{p.category_name}</Badge>
                         </td>
-                        <td className="py-3 px-3 font-semibold">₹{(p.price_paise / 100).toFixed(2)}</td>
+                        <td className="py-3 px-3 font-semibold">₹{(p.price_paise / 100).toFixed(2)}{isLooseUnit(p.unit) ? (p.unit === "ml" ? "/L" : "/kg") : ""}</td>
                         <td className="py-3 px-3">
                           {p.online_price_paise ? (
                             <span className="font-semibold text-emerald-600">₹{(p.online_price_paise / 100).toFixed(2)}</span>
@@ -251,8 +268,8 @@ export default function ProductsListingsPage() {
                             <span className="text-slate-400 text-xs">Same as counter</span>
                           )}
                         </td>
-                        <td className="py-3 px-3 font-bold">{p.on_hand}</td>
-                        <td className="py-3 px-3 font-medium text-emerald-600">{p.available_qty}</td>
+                        <td className="py-3 px-3 font-bold">{formatQty(p.on_hand, p.unit || "piece")}</td>
+                        <td className="py-3 px-3 font-medium text-emerald-600">{formatQty(p.available_qty, p.unit || "piece")}</td>
                         <td className="py-3 px-3">
                           <Badge
                             variant={
@@ -298,7 +315,7 @@ export default function ProductsListingsPage() {
                 <div className="font-semibold text-sm">{editingProduct.name}</div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-slate-500">Counter Price (₹)</label>
+                    <label className="text-xs font-medium text-slate-500">Counter Price (₹{isLooseUnit(editingProduct.unit) ? (editingProduct.unit === "ml" ? "/L" : "/kg") : ""})</label>
                     <Input value={editPriceRupees} onChange={(e) => setEditPriceRupees(e.target.value)} />
                   </div>
                   <div className="space-y-1">
@@ -309,14 +326,38 @@ export default function ProductsListingsPage() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-slate-500">Online Safety Buffer</label>
-                    <Input placeholder="Default: 1" value={editOnlineBuffer} onChange={(e) => setEditOnlineBuffer(e.target.value)} />
+                    <label className="text-xs font-medium text-slate-500">
+                      Keep back for counter {isLooseUnit(editingProduct.unit) ? "(kg)" : "(pcs)"}
+                    </label>
+                    <Input
+                      placeholder={isLooseUnit(editingProduct.unit) ? "Store default (1 kg)" : "Default: 1"}
+                      value={editOnlineBuffer}
+                      onChange={(e) => setEditOnlineBuffer(e.target.value)}
+                    />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-slate-500">Max Online Sale Cap</label>
+                    <label className="text-xs font-medium text-slate-500">
+                      Max sold online {isLooseUnit(editingProduct.unit) ? "(kg)" : "(pcs)"}
+                    </label>
                     <Input placeholder="No limit" value={editMaxOnlineQty} onChange={(e) => setEditMaxOnlineQty(e.target.value)} />
                   </div>
                 </div>
+
+                {isLooseUnit(editingProduct.unit) && (
+                  <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50/50 p-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600">Pack sizes sold online (kg, comma separated)</label>
+                      <Input placeholder="e.g. 0.5, 1, 5" value={editPacksKg} onChange={(e) => setEditPacksKg(e.target.value)} />
+                      <p className="text-[11px] text-slate-500">
+                        Loose items show online only after you add pack sizes. You weigh and pack them when the order comes.
+                      </p>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600">Counter quick-weight buttons (kg)</label>
+                      <Input placeholder="e.g. 0.25, 0.5, 1, 2" value={editQuickKg} onChange={(e) => setEditQuickKg(e.target.value)} />
+                    </div>
+                  </div>
+                )}
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setEditingProduct(null)}>Cancel</Button>

@@ -89,7 +89,7 @@ export default function OpsAgentInboxPage() {
   const handleRunScan = async () => {
     setScanning(true);
     try {
-      const res = await platformApi.triggerOpsDetect(storeId, true);
+      const res = await platformApi.triggerOpsDetect(storeId, false);
       toast.success(
         `Diagnostic scan completed! ${res.total_detected} anomalies analyzed (${res.auto_executed} auto-executed, ${res.pending_approval} pending approval).`
       );
@@ -186,22 +186,17 @@ export default function OpsAgentInboxPage() {
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             {/* Health Score */}
             <Card className="rounded-2xl border-slate-200 dark:border-slate-800 p-4 bg-gradient-to-tr from-indigo-50/50 to-white dark:from-slate-900 dark:to-slate-950 flex flex-col justify-between">
-              <div className="text-xs text-slate-500 font-semibold uppercase tracking-wider">Health Score</div>
+              <div className="text-xs text-slate-500 font-semibold uppercase tracking-wider">In-Stock Rate</div>
               <div className="flex items-baseline gap-2 my-2">
-                <span className="text-3xl font-black text-indigo-600">{health.health_score}</span>
-                <span className="text-xs text-slate-400">/ 100</span>
+                <span className="text-3xl font-black text-indigo-600">
+                  {health.in_stock_rate == null ? "—" : `${health.in_stock_rate}%`}
+                </span>
               </div>
-              <Badge
-                className={
-                  health.health_score >= 80
-                    ? "bg-emerald-100 text-emerald-800 text-[10px] w-fit"
-                    : health.health_score >= 60
-                    ? "bg-amber-100 text-amber-800 text-[10px] w-fit"
-                    : "bg-red-100 text-red-800 text-[10px] w-fit"
-                }
-              >
-                {health.health_score >= 80 ? "Healthy" : health.health_score >= 60 ? "Attention Needed" : "Critical"}
-              </Badge>
+              <span className="text-[11px] text-slate-400">
+                {health.in_stock_rate == null
+                  ? "No listed products yet"
+                  : `${health.in_stock_skus} of ${health.total_listed_skus} listed items available online`}
+              </span>
             </Card>
 
             {/* Stockout Risks */}
@@ -213,7 +208,7 @@ export default function OpsAgentInboxPage() {
               <div className="text-2xl font-black text-slate-900 dark:text-white my-1">
                 {health.stockout_risks_count}
               </div>
-              <span className="text-[11px] text-slate-400">SKUs below safety buffer</span>
+              <span className="text-[11px] text-slate-400">Pending reorder proposals</span>
             </Card>
 
             {/* Dead Stock */}
@@ -225,7 +220,11 @@ export default function OpsAgentInboxPage() {
               <div className="text-2xl font-black text-slate-900 dark:text-white my-1">
                 {health.dead_stock_count}
               </div>
-              <span className="text-[11px] text-slate-400">No sales in 30+ days</span>
+              <span className="text-[11px] text-slate-400">
+                Pending clearance proposals
+                {health.dead_stock_value_paise > 0 &&
+                  ` · ₹${(health.dead_stock_value_paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })} at cost`}
+              </span>
             </Card>
 
             {/* Near Expiry */}
@@ -237,19 +236,26 @@ export default function OpsAgentInboxPage() {
               <div className="text-2xl font-black text-slate-900 dark:text-white my-1">
                 {health.near_expiry_count}
               </div>
-              <span className="text-[11px] text-slate-400">Batches expiring in &lt;20d</span>
+              <span className="text-[11px] text-slate-400">
+                Pending expiry proposals
+                {health.expiring_value_paise > 0 &&
+                  ` · ₹${(health.expiring_value_paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })} expiring at cost`}
+              </span>
             </Card>
 
             {/* Active Inventory Value */}
             <Card className="rounded-2xl border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between">
               <div className="text-xs text-slate-500 font-semibold flex items-center justify-between">
-                <span>Stock Value</span>
+                <span>Stock Value (at cost)</span>
                 <Layers className="h-3.5 w-3.5 text-emerald-500" />
               </div>
               <div className="text-xl font-black text-slate-900 dark:text-white my-1">
                 ₹{(health.inventory_value_paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
               </div>
-              <span className="text-[11px] text-slate-400">{health.total_active_skus} active SKUs</span>
+              <span className="text-[11px] text-slate-400">
+                {health.total_active_skus} active SKUs
+                {health.skus_missing_cost > 0 && ` · ${health.skus_missing_cost} without cost price (not counted)`}
+              </span>
             </Card>
           </div>
         )}
@@ -321,9 +327,19 @@ export default function OpsAgentInboxPage() {
                           Action: {act.action_type.replace(/_/g, " ")}
                         </Badge>
 
-                        <span className="text-[11px] text-slate-400">
-                          Confidence: {Math.round(act.confidence * 100)}%
-                        </span>
+                        {act.payload?.evidence && (
+                          <span className="text-[11px] text-slate-400">
+                            Based on {act.payload.evidence.sales_events_count} sale
+                            {act.payload.evidence.sales_events_count === 1 ? "" : "s"} over{" "}
+                            {act.payload.evidence.days_observed} in-stock day
+                            {act.payload.evidence.days_observed === 1 ? "" : "s"}
+                          </span>
+                        )}
+                        {act.payload?.low_data && (
+                          <Badge variant="outline" className="text-[10px] border-amber-300 text-amber-700">
+                            Low data
+                          </Badge>
+                        )}
                       </div>
 
                       <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
@@ -338,6 +354,26 @@ export default function OpsAgentInboxPage() {
                         {act.payload.discount_pct && (
                           <span className="text-emerald-600 font-semibold">
                             Markdown: -{act.payload.discount_pct}% (New: ₹{(act.payload.new_price_paise / 100).toFixed(2)})
+                          </span>
+                        )}
+                        {act.impact_estimate?.order_cost_paise != null && (
+                          <span>Order cost: <strong>₹{(act.impact_estimate.order_cost_paise / 100).toFixed(2)}</strong></span>
+                        )}
+                        {act.impact_estimate?.revenue_at_risk_paise != null && act.impact_estimate.revenue_at_risk_paise > 0 && (
+                          <span>Sales at risk before restock: <strong>₹{(act.impact_estimate.revenue_at_risk_paise / 100).toFixed(2)}</strong></span>
+                        )}
+                        {act.impact_estimate?.stock_value_at_cost_paise != null && (
+                          <span>Stock value at cost: <strong>₹{(act.impact_estimate.stock_value_at_cost_paise / 100).toFixed(2)}</strong></span>
+                        )}
+                        {act.impact_estimate?.margin_per_unit_after_markdown_paise != null && (
+                          <span>Margin per {act.payload?.unit === "g" ? "kg" : act.payload?.unit === "ml" ? "L" : "unit"} after markdown: <strong>₹{(act.impact_estimate.margin_per_unit_after_markdown_paise / 100).toFixed(2)}</strong></span>
+                        )}
+                        {act.impact_estimate?.value_at_risk_paise != null && (
+                          <span>Value expiring (at cost): <strong>₹{(act.impact_estimate.value_at_risk_paise / 100).toFixed(2)}</strong></span>
+                        )}
+                        {Array.isArray(act.payload?.missing) && act.payload.missing.length > 0 && (
+                          <span className="text-amber-700 font-semibold">
+                            Missing: {act.payload.missing.map((m: string) => m.replace(/_paise|_days/g, "").replace(/_/g, " ")).join(", ")}
                           </span>
                         )}
                         {act.feedback_note && (

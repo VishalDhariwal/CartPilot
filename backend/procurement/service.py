@@ -5,9 +5,43 @@ from typing import Any, Dict, List, Optional
 from backend.core.db import transaction
 from backend.core.errors import ConflictError, NotFoundError, PlatformError
 from backend.core.ids import new_id
+from backend.core.pricing import line_total
 from backend.inventory.service import record_movement
 
 logger = logging.getLogger("cartpilot.procurement")
+
+
+# Quantities are always stored in the product's base unit (pieces, or grams/ml for loose goods).
+# Costs for loose goods are per kg/L (cost_unit_qty = 1000), the way wholesale bills are written.
+def _unit_info(cur, product_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    if not product_ids:
+        return {}
+    cur.execute("SELECT id, unit, name FROM products WHERE id = ANY(%s);", (list(set(product_ids)),))
+    out = {}
+    for r in cur.fetchall():
+        loose = r["unit"] in ("g", "ml")
+        out[r["id"]] = {"unit": r["unit"], "name": r["name"], "cost_unit_qty": 1000 if loose else 1}
+    return out
+
+
+def _resolve_qty(cur, *, supplier_id: str, product_id: str, qty: Optional[int], purchase_units: Optional[int],
+                 product_name: str) -> int:
+    """'2 bori' -> 2 x the supplier's bori size (e.g. 50,000 g). Otherwise the base-unit qty given."""
+    if purchase_units:
+        cur.execute(
+            "SELECT purchase_unit_qty, purchase_unit_label FROM supplier_products WHERE supplier_id = %s AND product_id = %s;",
+            (supplier_id, product_id),
+        )
+        m = cur.fetchone()
+        if not m or not m["purchase_unit_qty"]:
+            raise PlatformError(
+                f"Set how much one bag/box of '{product_name}' holds for this supplier before ordering by bag",
+                code="PURCHASE_UNIT_NOT_SET",
+            )
+        return int(purchase_units) * int(m["purchase_unit_qty"])
+    if not qty or int(qty) <= 0:
+        raise PlatformError(f"Enter a quantity for '{product_name}'", code="QTY_REQUIRED")
+    return int(qty)
 
 
 def create_supplier(
@@ -49,17 +83,27 @@ def map_supplier_product(
     pack_qty: int = 1,
     supplier_sku: Optional[str] = None,
     is_preferred: bool = False,
+    purchase_unit_label: Optional[str] = None,
+    purchase_unit_qty: Optional[int] = None,
 ) -> Dict[str, Any]:
     with conn.cursor() as cur:
+        info = _unit_info(cur, [product_id]).get(product_id)
+        if not info:
+            raise NotFoundError(f"Product '{product_id}' not found")
+        cost_unit_qty = info["cost_unit_qty"]
         cur.execute(
             """
             INSERT INTO supplier_products (
                 tenant_id, supplier_id, product_id, supplier_sku, cost_paise,
-                lead_time_days, moq, pack_qty, is_preferred
+                lead_time_days, moq, pack_qty, is_preferred,
+                purchase_unit_label, purchase_unit_qty, cost_unit_qty
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (supplier_id, product_id) DO UPDATE SET
                 cost_paise = EXCLUDED.cost_paise,
+                cost_unit_qty = EXCLUDED.cost_unit_qty,
+                purchase_unit_label = COALESCE(EXCLUDED.purchase_unit_label, supplier_products.purchase_unit_label),
+                purchase_unit_qty = COALESCE(EXCLUDED.purchase_unit_qty, supplier_products.purchase_unit_qty),
                 lead_time_days = EXCLUDED.lead_time_days,
                 moq = EXCLUDED.moq,
                 pack_qty = EXCLUDED.pack_qty,
@@ -78,6 +122,9 @@ def map_supplier_product(
                 moq,
                 pack_qty,
                 is_preferred,
+                (purchase_unit_label or "").strip() or None,
+                purchase_unit_qty,
+                cost_unit_qty,
             ),
         )
         return dict(cur.fetchone())
@@ -106,23 +153,31 @@ def create_purchase_order(
     total_cost_paise = 0
     po_items_data = []
 
-    for it in items:
-        pid = it["product_id"]
-        qty = int(it["order_qty"])
-        unit_cost = int(it["unit_cost_paise"])
-        line_cost = qty * unit_cost
-        total_cost_paise += line_cost
+    with conn.cursor() as cur:
+        units = _unit_info(cur, [it["product_id"] for it in items])
+        for it in items:
+            pid = it["product_id"]
+            info = units.get(pid)
+            if not info:
+                raise NotFoundError(f"Product '{pid}' not found")
+            qty = _resolve_qty(cur, supplier_id=supplier_id, product_id=pid, qty=it.get("order_qty"),
+                               purchase_units=it.get("purchase_units"), product_name=info["name"])
+            unit_cost = int(it["unit_cost_paise"])  # per piece, or per kg/L for loose goods
+            cost_unit_qty = info["cost_unit_qty"]
+            line_cost = line_total(qty, unit_cost, cost_unit_qty)
+            total_cost_paise += line_cost
 
-        po_items_data.append({
-            "id": new_id("poi"),
-            "po_id": po_id,
-            "tenant_id": tenant_id,
-            "product_id": pid,
-            "order_qty": qty,
-            "unit_cost_paise": unit_cost,
-            "line_cost_paise": line_cost,
-            "received_qty": 0,
-        })
+            po_items_data.append({
+                "id": new_id("poi"),
+                "po_id": po_id,
+                "tenant_id": tenant_id,
+                "product_id": pid,
+                "order_qty": qty,
+                "unit_cost_paise": unit_cost,
+                "cost_unit_qty": cost_unit_qty,
+                "line_cost_paise": line_cost,
+                "received_qty": 0,
+            })
 
     with conn.cursor() as cur:
         cur.execute(
@@ -152,9 +207,10 @@ def create_purchase_order(
             cur.execute(
                 """
                 INSERT INTO po_items (
-                    id, po_id, tenant_id, product_id, order_qty, unit_cost_paise, line_cost_paise, received_qty
+                    id, po_id, tenant_id, product_id, order_qty, unit_cost_paise, line_cost_paise, received_qty,
+                    cost_unit_qty
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
                     poi["id"],
@@ -165,6 +221,7 @@ def create_purchase_order(
                     poi["unit_cost_paise"],
                     poi["line_cost_paise"],
                     0,
+                    poi["cost_unit_qty"],
                 ),
             )
 
@@ -221,7 +278,7 @@ def receive_goods_receipt(
         if not po:
             raise NotFoundError(f"Purchase order '{po_id}' not found")
         if po["status"] not in ("issued", "partially_received"):
-            raise ConflictError(f"Cannot receive goods for PO in '{po["status"]}' status")
+            raise ConflictError(f"Cannot receive goods for PO in '{po['status']}' status")
 
     grn_id = new_id("grn")
     grn_number = f"GRN-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{grn_id[-5:].upper()}"
@@ -249,11 +306,20 @@ def receive_goods_receipt(
         )
         grn = dict(cur.fetchone())
 
+    with conn.cursor() as cur:
+        units = _unit_info(cur, [it["product_id"] for it in received_items])
+
     # Process items and inventory movements
     for it in received_items:
         pid = it["product_id"]
-        received_qty = int(it["received_qty"])
-        unit_cost_paise = int(it["unit_cost_paise"])
+        info = units.get(pid)
+        if not info:
+            raise NotFoundError(f"Product '{pid}' not found")
+        with conn.cursor() as cur:
+            received_qty = _resolve_qty(cur, supplier_id=po["supplier_id"], product_id=pid, qty=it.get("received_qty"),
+                                        purchase_units=it.get("purchase_units"), product_name=info["name"])
+        unit_cost_paise = int(it["unit_cost_paise"])  # per piece, or per kg/L for loose goods
+        cost_unit_qty = info["cost_unit_qty"]
         batch_no = it.get("batch_number") or f"BAT-{datetime.now(timezone.utc).strftime('%y%m%d')}-{pid[-4:]}"
         expiry = it.get("expiry_date") # optional DATE
 
@@ -271,6 +337,7 @@ def receive_goods_receipt(
             actor_type="user",
             actor_id=received_by_user_id,
             unit_cost_paise=unit_cost_paise,
+            cost_unit_qty=cost_unit_qty,
             reason=f"PO Goods Receipt ({grn_number})",
         )
 
@@ -280,9 +347,9 @@ def receive_goods_receipt(
                 """
                 INSERT INTO grn_items (
                     id, grn_id, tenant_id, product_id, received_qty, unit_cost_paise,
-                    batch_number, expiry_date
+                    batch_number, expiry_date, cost_unit_qty
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
                     new_id("grni"),
@@ -293,7 +360,17 @@ def receive_goods_receipt(
                     unit_cost_paise,
                     batch_no,
                     expiry,
+                    cost_unit_qty,
                 ),
+            )
+
+            # Latest purchase cost becomes the item's cost (margins, stock value, dead-stock money)
+            cur.execute(
+                """
+                UPDATE store_products SET cost_paise = %s, cost_unit_qty = %s, updated_at = now()
+                WHERE store_id = %s AND product_id = %s;
+                """,
+                (unit_cost_paise, cost_unit_qty, store_id, pid),
             )
 
             # 3. Create or update batch record
@@ -302,9 +379,9 @@ def receive_goods_receipt(
                     """
                     INSERT INTO batches (
                         id, tenant_id, store_id, product_id, batch_number, expiry_date,
-                        initial_qty, current_qty, cost_paise
+                        initial_qty, current_qty, cost_paise, cost_unit_qty
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (store_id, product_id, batch_number) DO UPDATE SET
                         current_qty = batches.current_qty + EXCLUDED.current_qty,
                         updated_at = now();
@@ -319,6 +396,7 @@ def receive_goods_receipt(
                         received_qty,
                         received_qty,
                         unit_cost_paise,
+                        cost_unit_qty,
                     ),
                 )
 

@@ -167,6 +167,7 @@ export function useAssistantSession(initialQuery?: string) {
             items: cart.items.map((it) => ({
               product_id: it.productId,
               qty: it.qty,
+              pack_qty: it.packQty,
             })),
           }
         : undefined;

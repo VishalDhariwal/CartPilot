@@ -10,11 +10,12 @@ import {
   ArrowLeft,
   Trash2,
 } from "lucide-react";
-import { useCart } from "@/contexts/CartContext";
+import { cartLineKey, useCart } from "@/contexts/CartContext";
+import { isLoose, packLabel, packOptionsOf, packPricePaise } from "../lib/loose";
 import { formatINR } from "../lib/format";
 import { QtyStepper } from "../components/common/QtyStepper";
 import { ImageWithFallback } from "../components/common/ImageWithFallback";
-import { getProductDetails } from "../api/market";
+import { getProductDetails, getStoreProfile } from "../api/market";
 
 export function CartPage() {
   const [, setLocation] = useLocation();
@@ -26,9 +27,84 @@ export function CartPage() {
     setItemUnavailable,
     subtotalPaise,
     itemCount,
+    clearAndAddToCart,
+    addToCart,
   } = useCart();
 
   const [isValidating, setIsValidating] = useState(false);
+  const [handoffNote, setHandoffNote] = useState<string | null>(null);
+
+  // Basket handed over by a shopping agent (MCP checkout tool):
+  // /cart?handoff_store=<slug>&handoff_items=<productId>:<qty>,...
+  // Items are re-read from the store's live listing (price, stock); anything not listed is skipped.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const slug = params.get("handoff_store");
+    const rawItems = params.get("handoff_items");
+    if (!slug || !rawItems) return;
+    window.history.replaceState(null, "", "/cart");
+
+    const wanted = rawItems
+      .split(",")
+      .map((part) => {
+        const [pid, qty] = part.split(":");
+        return { productId: decodeURIComponent(pid || ""), qty: Math.max(1, Math.min(50, parseInt(qty || "1", 10) || 1)) };
+      })
+      .filter((w) => w.productId);
+
+    (async () => {
+      try {
+        const store: any = await getStoreProfile(slug);
+        const storeInfo = {
+          slug: store.slug,
+          name: store.name,
+          id: store.id,
+          deliveryFeePaise: store.delivery_fee_paise,
+          minOrderPaise: store.min_order_paise,
+        };
+        let added = 0;
+        let first = true;
+        for (const w of wanted) {
+          try {
+            const details = await getProductDetails(w.productId);
+            const offer = details.offers.find((o: any) => o.store_slug === slug);
+            if (!offer || offer.availability === "out_of_stock") continue;
+            const unit = offer.unit || details.product.unit;
+            // Loose goods come in the store's smallest online pack (the shopper can change it)
+            const pack = isLoose(unit) ? packOptionsOf(offer.pack_options)[0] : undefined;
+            if (isLoose(unit) && !pack) continue;
+            const item = {
+              productId: w.productId,
+              name: details.product.name,
+              brand: details.product.brand,
+              pricePaise: pack ? packPricePaise(pack, offer.price_paise, offer.price_unit_qty || 1000) : offer.price_paise,
+              availability: offer.availability,
+              imageUrl: details.product.images?.[0],
+              ...(pack ? { packQty: pack, packLabel: packLabel(pack, unit), unit, ratePaise: offer.price_paise } : {}),
+            };
+            if (first) {
+              clearAndAddToCart(storeInfo, item, w.qty);
+              first = false;
+            } else {
+              addToCart(storeInfo, item, w.qty);
+            }
+            added++;
+          } catch {
+            /* product not available any more: skip */
+          }
+        }
+        const skipped = wanted.length - added;
+        setHandoffNote(
+          added === 0
+            ? "None of the suggested items are available at this store right now."
+            : `Added ${added} item${added > 1 ? "s" : ""} from ${store.name}${skipped ? `; ${skipped} not available right now` : ""}. Check prices and quantities before checkout.`
+        );
+      } catch {
+        setHandoffNote("This store isn't available right now, so the suggested basket couldn't be added.");
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Line revalidation check on mount (§6.2)
   useEffect(() => {
@@ -56,6 +132,7 @@ export function CartPage() {
   if (!cart || cart.items.length === 0) {
     return (
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
+        {handoffNote && <p className="text-sm text-slate-600 bg-white border border-slate-200 rounded-xl px-4 py-3">{handoffNote}</p>}
         <div className="w-16 h-16 rounded-2xl bg-teal-50 border border-teal-100 flex items-center justify-center text-teal-800 mx-auto">
           <ShoppingBag className="w-8 h-8" />
         </div>
@@ -82,7 +159,8 @@ export function CartPage() {
     );
   }
 
-  const deliveryFee = cart.deliveryFeePaise ?? 0;
+  // null/undefined = this store doesn't deliver; 0 = free delivery. Fee is only added at checkout if delivery is chosen.
+  const deliveryFee = cart.deliveryFeePaise;
   const minOrder = cart.minOrderPaise ?? 0;
   const isBelowMin = minOrder > 0 && subtotalPaise < minOrder;
   const totalPaise = subtotalPaise;
@@ -93,6 +171,11 @@ export function CartPage() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+      {handoffNote && (
+        <p className="text-sm text-teal-900 bg-teal-50 border border-teal-200 rounded-xl px-4 py-3" role="status">
+          {handoffNote}
+        </p>
+      )}
       {/* Back button */}
       <div>
         <Link
@@ -163,7 +246,7 @@ export function CartPage() {
               const isUnavailable = it.availability === "out_of_stock";
               return (
                 <div
-                  key={it.productId}
+                  key={cartLineKey(it)}
                   className={`p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
                     isUnavailable ? "bg-rose-50/40" : "hover:bg-slate-50/60"
                   }`}
@@ -186,7 +269,7 @@ export function CartPage() {
                         {it.name}
                       </h4>
                       <div className="text-xs font-bold text-slate-800 mt-1">
-                        {formatINR(it.pricePaise)} each
+                        {it.packLabel ? `${it.packLabel} pack · ` : ""}{formatINR(it.pricePaise)} each
                       </div>
                       {isUnavailable && (
                         <span className="inline-block text-[11px] font-bold text-rose-600 mt-1">
@@ -207,7 +290,7 @@ export function CartPage() {
                     <div className="shrink-0">
                       <QtyStepper
                         qty={it.qty}
-                        onChange={(q) => updateQty(it.productId, q)}
+                        onChange={(q) => updateQty(cartLineKey(it), q)}
                         size="md"
                       />
                     </div>
@@ -232,12 +315,14 @@ export function CartPage() {
               </span>
             </div>
 
-            <div className="flex justify-between">
-              <span>Delivery Fee</span>
-              <span className="font-semibold text-slate-900">
-                {formatINR(deliveryFee)}
-              </span>
-            </div>
+            {deliveryFee != null && (
+              <div className="flex justify-between">
+                <span>Delivery fee (if you choose delivery)</span>
+                <span className="font-semibold text-slate-900">
+                  {deliveryFee === 0 ? "Free delivery" : formatINR(deliveryFee)}
+                </span>
+              </div>
+            )}
 
             <div className="pt-3 border-t border-slate-200 flex justify-between text-base font-black text-slate-900">
               <span>To Pay</span>

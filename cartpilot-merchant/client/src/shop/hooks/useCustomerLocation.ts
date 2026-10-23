@@ -1,24 +1,44 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import {
   StoredLocation,
-  getStoredLocation,
-  setStoredLocation,
+  LOCATION_KEY,
   DEFAULT_LOCATION,
+  readShopStorageRaw,
+  setStoredLocation,
+  subscribeShopStorage,
 } from "../lib/storage";
 
+/**
+ * Customer location shared across the page. `isDefaultLocation` is true until the customer
+ * picks a location or allows GPS, so screens can avoid presenting distances as real.
+ */
 export function useCustomerLocation() {
-  const [location, setLocState] = useState<StoredLocation>(getStoredLocation);
+  const raw = useSyncExternalStore(
+    subscribeShopStorage,
+    () => readShopStorageRaw(LOCATION_KEY),
+    () => null
+  );
   const [isLocating, setIsLocating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const location = useMemo<StoredLocation>(() => {
+    if (!raw) return DEFAULT_LOCATION;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return DEFAULT_LOCATION;
+    }
+  }, [raw]);
+
+  const isDefaultLocation = raw === null;
+
   const updateLocation = useCallback((newLoc: StoredLocation) => {
-    setLocState(newLoc);
     setStoredLocation(newLoc);
   }, []);
 
   const requestBrowserLocation = useCallback(() => {
     if (!navigator.geolocation) {
-      setError("Geolocation is not supported by your browser");
+      setError("Location isn't available in this browser. Enter your area instead.");
       return;
     }
 
@@ -28,17 +48,16 @@ export function useCustomerLocation() {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setIsLocating(false);
-        const newLoc: StoredLocation = {
+        updateLocation({
           lat: Number(pos.coords.latitude.toFixed(4)),
           lng: Number(pos.coords.longitude.toFixed(4)),
-          address: "Current GPS Location",
+          address: "Current location",
           area: "Near you",
-        };
-        updateLocation(newLoc);
+        });
       },
       (err) => {
         setIsLocating(false);
-        setError(err.message || "Failed to retrieve location");
+        setError(err.message || "Couldn't get your location. Enter your area instead.");
       },
       { timeout: 10000, enableHighAccuracy: true }
     );
@@ -46,6 +65,7 @@ export function useCustomerLocation() {
 
   return {
     location,
+    isDefaultLocation,
     updateLocation,
     requestBrowserLocation,
     isLocating,

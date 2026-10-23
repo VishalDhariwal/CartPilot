@@ -1,3 +1,4 @@
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -6,12 +7,109 @@ from backend.core.db import transaction
 from backend.core.errors import ConflictError, NotFoundError, PlatformError
 from backend.core.ids import new_id
 from backend.core.outbox import emit
-from backend.inventory.service import post_movement
+from backend.inventory.availability import compute_availability
+from backend.inventory.service import record_movement
 from backend.marketplace.listing_index import refresh_listing
 from backend.ops_agent.detectors import detect_store_anomalies
 from backend.procurement.service import create_purchase_order
 
 logger = logging.getLogger("cartpilot.ops_agent")
+
+
+def _lock_and_check_markdown(cur, *, store_id: str, product_id: str, new_price: int):
+    """
+    Locks the store_products row and checks that a markdown to `new_price` really lowers
+    the price the customer pays online today.
+
+    current_online = online_price_paise if set, else price_paise.
+    A markdown is only valid when new_price < current_online (otherwise it would raise or
+    keep the price) and new_price <= MRP when MRP is set.
+
+    Returns (store_product_row, None) when valid, or (None, reason) when not.
+    """
+    cur.execute(
+        """
+        SELECT price_paise, online_price_paise, mrp_paise
+        FROM store_products
+        WHERE store_id = %s AND product_id = %s
+        FOR UPDATE;
+        """,
+        (store_id, product_id),
+    )
+    row = cur.fetchone()
+    if not row:
+        return None, "Product is no longer stocked at this store"
+    row = dict(row)
+    current_online = row["online_price_paise"] if row["online_price_paise"] is not None else row["price_paise"]
+    if new_price >= current_online:
+        return None, (
+            f"Current online price ₹{current_online/100:.2f} is already at or below the proposed "
+            f"markdown price ₹{new_price/100:.2f}"
+        )
+    if row["mrp_paise"] and new_price > row["mrp_paise"]:
+        return None, f"Proposed price ₹{new_price/100:.2f} exceeds MRP ₹{row['mrp_paise']/100:.2f}"
+    return row, None
+
+
+def _write_markdown(
+    conn,
+    cur,
+    *,
+    tenant_id: str,
+    store_id: str,
+    product_id: str,
+    action_id: str,
+    detector_type: str,
+    sp_row: Dict[str, Any],
+    new_price: int,
+    cost_paise: Optional[int],
+    duration_days: int,
+) -> str:
+    """
+    Applies a markdown that already passed _lock_and_check_markdown.
+    Must be called AFTER the ops_actions row exists (price_changes.action_id is a FK to it).
+    Records the true previous prices from the locked row so the revert restores exactly them.
+    """
+    price_change_id = new_id("pc")
+    cur.execute(
+        """
+        INSERT INTO price_changes (
+            id, tenant_id, store_id, product_id, action_id,
+            old_price_paise, new_price_paise,
+            old_online_price_paise, new_online_price_paise,
+            cost_paise, reason, started_at, ends_at, revert_status
+        )
+        VALUES (
+            %s, %s, %s, %s, %s,
+            %s, %s, %s, %s,
+            %s, %s, now(), now() + (%s * interval '1 day'), 'active'
+        );
+        """,
+        (
+            price_change_id,
+            tenant_id,
+            store_id,
+            product_id,
+            action_id,
+            sp_row["price_paise"],
+            new_price,
+            sp_row["online_price_paise"],
+            new_price,
+            cost_paise,
+            f"ops_markdown_{detector_type}",
+            max(1, int(duration_days)),
+        ),
+    )
+    cur.execute(
+        """
+        UPDATE store_products
+        SET online_price_paise = %s, updated_at = now()
+        WHERE store_id = %s AND product_id = %s;
+        """,
+        (new_price, store_id, product_id),
+    )
+    refresh_listing(conn, store_id=store_id, product_id=product_id)
+    return price_change_id
 
 
 def get_or_create_policy(conn, store_id: str, tenant_id: str) -> Dict[str, Any]:
@@ -129,6 +227,7 @@ def scan_and_generate_actions(
 
             should_auto_execute = False
             executed_note = None
+            pending_markdown = None  # (locked store_product row, duration_days) when auto-markdown passes checks
 
             # Check Autonomy Guardrails (C6, C9, C13)
             if auto_execute and can_auto:
@@ -156,57 +255,21 @@ def scan_and_generate_actions(
                 elif action_type == "markdown" and auto_markdown:
                     discount_pct = int(payload.get("discount_pct", 0))
                     if discount_pct <= max_markdown_pct:
-                        pid = payload["product_id"]
-                        base_price = payload.get("base_price_paise") or payload["current_price_paise"]
-                        new_price = payload["new_price_paise"]
-                        curr_online_price = payload.get("current_price_paise")
-                        duration_days = int(payload.get("markdown_duration_days", markdown_duration_days))
-
-                        # Record in price_changes table (C6)
-                        price_change_id = new_id("pc")
-                        cur.execute(
-                            """
-                            INSERT INTO price_changes (
-                                id, tenant_id, store_id, product_id, action_id,
-                                old_price_paise, new_price_paise,
-                                old_online_price_paise, new_online_price_paise,
-                                cost_paise, reason, started_at, ends_at, revert_status
-                            )
-                            VALUES (
-                                %s, %s, %s, %s, %s,
-                                %s, %s, %s, %s,
-                                %s, %s, now(), now() + (%s * interval '1 day'), 'active'
-                            );
-                            """,
-                            (
-                                price_change_id,
-                                tenant_id,
-                                store_id,
-                                pid,
-                                action_id,
-                                base_price,
-                                new_price,
-                                curr_online_price,
-                                new_price,
-                                payload.get("cost_paise"),
-                                f"ops_markdown_{detector_type}",
-                                duration_days,
-                            ),
+                        # Check (and lock) now; the actual price write happens only after the
+                        # ops_actions row is inserted, because price_changes.action_id references it.
+                        sp_row, skip_reason = _lock_and_check_markdown(
+                            cur,
+                            store_id=store_id,
+                            product_id=payload["product_id"],
+                            new_price=int(payload["new_price_paise"]),
                         )
-
-                        # Update store_products
-                        cur.execute(
-                            """
-                            UPDATE store_products
-                            SET online_price_paise = %s, updated_at = now()
-                            WHERE store_id = %s AND product_id = %s;
-                            """,
-                            (new_price, store_id, pid),
-                        )
-                        refresh_listing(conn, store_id=store_id, product_id=pid)
-                        payload["price_change_id"] = price_change_id
-                        should_auto_execute = True
-                        executed_note = f"Promotional markdown of {discount_pct}% applied automatically for {duration_days} days"
+                        if sp_row is not None:
+                            duration_days = int(payload.get("markdown_duration_days", markdown_duration_days))
+                            pending_markdown = (sp_row, duration_days)
+                            should_auto_execute = True
+                            executed_note = f"Promotional markdown of {discount_pct}% applied automatically for {duration_days} days"
+                        else:
+                            logger.info(f"Markdown for {payload['product_id']} left for review: {skip_reason}")
 
             status = "executed" if should_auto_execute else "pending"
 
@@ -231,15 +294,36 @@ def scan_and_generate_actions(
                         detector_type,
                         action_type,
                         status,
-                        cur.mogrify("%s", (payload,)).decode().strip("'"),
+                        json.dumps(payload),
                         explanation,
                         confidence,
-                        cur.mogrify("%s", (impact,)).decode().strip("'"),
+                        json.dumps(impact),
                         executed_note,
                         datetime.now(timezone.utc) if should_auto_execute else None,
                     ),
                 )
                 row = cur.fetchone()
+                if row and pending_markdown is not None:
+                    # ops_actions row now exists -> safe to write price_changes (FK) and the price.
+                    md_row, md_days = pending_markdown
+                    payload["price_change_id"] = _write_markdown(
+                        conn,
+                        cur,
+                        tenant_id=tenant_id,
+                        store_id=store_id,
+                        product_id=payload["product_id"],
+                        action_id=action_id,
+                        detector_type=detector_type,
+                        sp_row=md_row,
+                        new_price=int(payload["new_price_paise"]),
+                        cost_paise=payload.get("cost_paise"),
+                        duration_days=md_days,
+                    )
+                    cur.execute(
+                        "UPDATE ops_actions SET payload = %s WHERE id = %s RETURNING *;",
+                        (json.dumps(payload), action_id),
+                    )
+                    row = cur.fetchone()
                 if row:
                     created_actions.append(dict(row))
                     if should_auto_execute:
@@ -296,6 +380,11 @@ def approve_action(
 
         # Execute domain action
         if action_type == "draft_po":
+            if not payload.get("unit_cost_paise"):
+                raise ConflictError(
+                    "Unit cost is not known for this product. Set the cost price on the product "
+                    "or the supplier before creating a purchase order."
+                )
             po = create_purchase_order(
                 conn,
                 tenant_id=tenant_id,
@@ -314,51 +403,28 @@ def approve_action(
         elif action_type == "markdown":
             pid = payload["product_id"]
             new_price = payload["new_price_paise"]
-            base_price = payload.get("base_price_paise") or payload["current_price_paise"]
-            curr_online_price = payload.get("current_price_paise")
             duration_days = int(payload.get("markdown_duration_days", 14))
 
-            price_change_id = new_id("pc")
-            cur.execute(
-                """
-                INSERT INTO price_changes (
-                    id, tenant_id, store_id, product_id, action_id,
-                    old_price_paise, new_price_paise,
-                    old_online_price_paise, new_online_price_paise,
-                    cost_paise, reason, started_at, ends_at, revert_status
-                )
-                VALUES (
-                    %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s,
-                    %s, %s, now(), now() + (%s * interval '1 day'), 'active'
-                );
-                """,
-                (
-                    price_change_id,
-                    tenant_id,
-                    store_id,
-                    pid,
-                    action_id,
-                    base_price,
-                    new_price,
-                    curr_online_price,
-                    new_price,
-                    payload.get("cost_paise"),
-                    f"ops_markdown_{detector_type}",
-                    duration_days,
-                ),
+            # Re-check against the live price at approval time (it may have changed since the scan)
+            sp_row, reason = _lock_and_check_markdown(
+                cur, store_id=store_id, product_id=pid, new_price=int(new_price)
             )
+            if sp_row is None:
+                raise ConflictError(f"Markdown no longer applies: {reason}")
 
-            cur.execute(
-                """
-                UPDATE store_products
-                SET online_price_paise = %s, updated_at = now()
-                WHERE store_id = %s AND product_id = %s;
-                """,
-                (new_price, store_id, pid),
+            payload["price_change_id"] = _write_markdown(
+                conn,
+                cur,
+                tenant_id=tenant_id,
+                store_id=store_id,
+                product_id=pid,
+                action_id=action_id,
+                detector_type=detector_type,
+                sp_row=sp_row,
+                new_price=int(new_price),
+                cost_paise=payload.get("cost_paise"),
+                duration_days=duration_days,
             )
-            refresh_listing(conn, store_id=store_id, product_id=pid)
-            payload["price_change_id"] = price_change_id
 
         elif action_type == "write_off_expired":
             pid = payload["product_id"]
@@ -368,7 +434,7 @@ def approve_action(
 
             if qty > 0:
                 # Record ledger movement with type EXPIRED
-                post_movement(
+                record_movement(
                     conn,
                     tenant_id=tenant_id,
                     store_id=store_id,
@@ -419,7 +485,7 @@ def approve_action(
             WHERE id = %s
             RETURNING *;
             """,
-            (user_id, cur.mogrify("%s", (payload,)).decode().strip("'"), action_id),
+            (user_id, json.dumps(payload), action_id),
         )
         return dict(cur.fetchone())
 
@@ -479,6 +545,24 @@ def revert_expired_markdowns(
             s_id = pc["store_id"]
             p_id = pc["product_id"]
             old_online = pc["old_online_price_paise"]
+
+            # If someone changed the online price during the markdown, keep their price
+            # and just close the markdown record as 'overridden'.
+            cur.execute(
+                "SELECT online_price_paise FROM store_products WHERE store_id = %s AND product_id = %s FOR UPDATE;",
+                (s_id, p_id),
+            )
+            sp_now = cur.fetchone()
+            if not sp_now or sp_now["online_price_paise"] != pc["new_online_price_paise"]:
+                cur.execute(
+                    """
+                    UPDATE price_changes
+                    SET revert_status = 'overridden', reverted_at = now()
+                    WHERE id = %s;
+                    """,
+                    (pcid,),
+                )
+                continue
 
             # Revert store_product to previous online price (or NULL to revert to base price)
             cur.execute(
@@ -555,14 +639,9 @@ def get_store_ops_health(conn, store_id: str) -> Dict[str, Any]:
             SELECT
                 count(DISTINCT sp.product_id) FILTER (WHERE sp.active = true) as total_active_skus,
                 count(DISTINCT sp.product_id) FILTER (WHERE sp.active = true AND sp.listed = true) as total_listed_skus,
-                count(DISTINCT sp.product_id) FILTER (
-                    WHERE sp.active = true
-                      AND sp.listed = true
-                      AND GREATEST(0, COALESCE(sl.on_hand, 0) - COALESCE(sl.reserved, 0) - COALESCE(sp.online_buffer, 1)) > 0
-                ) as in_stock_listed_skus,
                 count(DISTINCT sp.product_id) FILTER (WHERE sp.active = true AND COALESCE(sl.on_hand, 0) < 0) as negative_skus,
                 count(DISTINCT sp.product_id) FILTER (WHERE sp.active = true AND sp.cost_paise IS NULL) as skus_missing_cost,
-                COALESCE(SUM(GREATEST(0, sl.on_hand) * sp.cost_paise) FILTER (WHERE sp.active = true AND sp.cost_paise IS NOT NULL), 0) as stock_value_at_cost_paise
+                COALESCE(SUM(ROUND(GREATEST(0, sl.on_hand)::numeric * sp.cost_paise / GREATEST(sp.cost_unit_qty, 1))) FILTER (WHERE sp.active = true AND sp.cost_paise IS NOT NULL), 0) as stock_value_at_cost_paise
             FROM store_products sp
             LEFT JOIN stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
             WHERE sp.store_id = %s;
@@ -570,6 +649,40 @@ def get_store_ops_health(conn, store_id: str) -> Dict[str, Any]:
             (store_id,),
         )
         inv = dict(cur.fetchone())
+
+        # In-stock count for listed SKUs, using the SAME availability rule as the marketplace
+        # (backend/inventory/availability.py) so buffers/caps match what customers see.
+        cur.execute("SELECT status, settings FROM stores WHERE id = %s;", (store_id,))
+        store_row = dict(cur.fetchone() or {})
+        cur.execute(
+            """
+            SELECT
+                sp.online_buffer, sp.max_online_qty, sp.listed, sp.active, sp.pack_options,
+                c.default_online_buffer, c.few_left_threshold, c.restricted,
+                p.unit,
+                COALESCE(sl.on_hand, 0) AS on_hand, COALESCE(sl.reserved, 0) AS reserved
+            FROM store_products sp
+            JOIN products p ON p.id = sp.product_id
+            LEFT JOIN categories c ON c.id = p.category_id
+            LEFT JOIN stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
+            WHERE sp.store_id = %s AND sp.active = true AND sp.listed = true;
+            """,
+            (store_id,),
+        )
+        in_stock_listed_skus = 0
+        for r in cur.fetchall():
+            r = dict(r)
+            avail = compute_availability(
+                store_row,
+                {"online_buffer": r["online_buffer"], "max_online_qty": r["max_online_qty"],
+                 "listed": r["listed"], "active": r["active"], "pack_options": r["pack_options"]},
+                {"default_online_buffer": r["default_online_buffer"],
+                 "few_left_threshold": r["few_left_threshold"], "restricted": r["restricted"]},
+                {"on_hand": r["on_hand"], "reserved": r["reserved"]},
+                {"unit": r["unit"]},
+            )
+            if avail.available_qty > 0:
+                in_stock_listed_skus += 1
 
         # Load store policy
         cur.execute("SELECT tenant_id FROM stores WHERE id = %s;", (store_id,))
@@ -583,22 +696,27 @@ def get_store_ops_health(conn, store_id: str) -> Dict[str, Any]:
         # Dead stock capital tied up (C10 & C14)
         cur.execute(
             """
-            SELECT COALESCE(SUM(GREATEST(0, sl.on_hand) * COALESCE(sp.cost_paise, 0)), 0) as dead_cost_paise
+            SELECT
+                COALESCE(SUM(ROUND(GREATEST(0, sl.on_hand)::numeric * sp.cost_paise / GREATEST(sp.cost_unit_qty, 1)))
+                         FILTER (WHERE sp.cost_paise IS NOT NULL), 0) as dead_cost_paise,
+                count(*) FILTER (WHERE sp.cost_paise IS NULL) as dead_skus_missing_cost
             FROM store_products sp
+            JOIN products p ON p.id = sp.product_id
             LEFT JOIN stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
             LEFT JOIN LATERAL (
-                SELECT MAX(created_at) as last_sale_at
+                SELECT MAX(COALESCE(sm.occurred_at, sm.created_at)) as last_sale_at
                 FROM stock_movements sm
                 WHERE sm.store_id = sp.store_id AND sm.product_id = sp.product_id AND sm.type IN ('SALE_POS', 'SALE_ONLINE')
             ) ls ON true
             LEFT JOIN LATERAL (
-                SELECT MIN(created_at) as first_stock_at
+                SELECT MIN(COALESCE(sm2.occurred_at, sm2.created_at)) as first_stock_at
                 FROM stock_movements sm2
                 WHERE sm2.store_id = sp.store_id AND sm2.product_id = sp.product_id AND sm2.type IN ('OPENING', 'RECEIPT', 'ADJUSTMENT_COUNT', 'TRANSFER_IN')
             ) fs ON true
             WHERE sp.store_id = %s
               AND sp.active = true
-              AND sl.on_hand >= %s
+              -- the minimum is in units for packed goods and in kg/L for loose goods
+              AND sl.on_hand >= %s * (CASE WHEN p.unit IN ('g', 'ml') THEN 1000 ELSE 1 END)
               AND (
                 (ls.last_sale_at IS NOT NULL AND ls.last_sale_at < (now() - (%s * interval '1 day')))
                 OR (ls.last_sale_at IS NULL AND fs.first_stock_at IS NOT NULL AND fs.first_stock_at < (now() - (%s * interval '1 day')))
@@ -608,11 +726,19 @@ def get_store_ops_health(conn, store_id: str) -> Dict[str, Any]:
         )
         dead_row = cur.fetchone()
         dead_stock_value_paise = int(dead_row["dead_cost_paise"]) if dead_row else 0
+        dead_skus_missing_cost = int(dead_row["dead_skus_missing_cost"]) if dead_row else 0
 
-        # Expiring stock value in next near_expiry_days
+        # Expiring stock value in next near_expiry_days (batches with no known cost are counted, not valued at 0)
         cur.execute(
             """
-            SELECT COALESCE(SUM(b.current_qty * COALESCE(b.cost_paise, sp.cost_paise, 0)), 0) as expiring_cost_paise
+            SELECT
+                COALESCE(SUM(ROUND(
+                    b.current_qty::numeric
+                    * COALESCE(b.cost_paise, sp.cost_paise)
+                    / GREATEST(CASE WHEN b.cost_paise IS NOT NULL THEN b.cost_unit_qty ELSE sp.cost_unit_qty END, 1)
+                ))
+                         FILTER (WHERE COALESCE(b.cost_paise, sp.cost_paise) IS NOT NULL), 0) as expiring_cost_paise,
+                count(*) FILTER (WHERE COALESCE(b.cost_paise, sp.cost_paise) IS NULL) as expiring_batches_missing_cost
             FROM batches b
             JOIN store_products sp ON sp.store_id = b.store_id AND sp.product_id = b.product_id
             WHERE b.store_id = %s
@@ -624,21 +750,20 @@ def get_store_ops_health(conn, store_id: str) -> Dict[str, Any]:
         )
         exp_row = cur.fetchone()
         expiring_value_paise = int(exp_row["expiring_cost_paise"]) if exp_row else 0
+        expiring_batches_missing_cost = int(exp_row["expiring_batches_missing_cost"]) if exp_row else 0
 
     total_active_skus = int(inv.get("total_active_skus", 0))
     total_listed_skus = int(inv.get("total_listed_skus", 0))
-    in_stock_listed_skus = int(inv.get("in_stock_listed_skus", 0))
     negative_skus = int(inv.get("negative_skus", 0))
     skus_missing_cost = int(inv.get("skus_missing_cost", 0))
     stock_value_at_cost = int(inv.get("stock_value_at_cost_paise", 0))
 
-    # In-stock rate: listed active SKUs with available > 0 / listed active SKUs
+    # In-stock rate = listed active SKUs with online-available qty > 0 / listed active SKUs.
+    # None (shown as "—") when nothing is listed: there is nothing to measure, so no fake 100%.
     if total_listed_skus > 0:
         in_stock_rate = round((in_stock_listed_skus / float(total_listed_skus) * 100.0), 1)
-    elif total_active_skus > 0:
-        in_stock_rate = round((in_stock_listed_skus / float(total_active_skus) * 100.0), 1)
     else:
-        in_stock_rate = 100.0
+        in_stock_rate = None
 
     return {
         "store_id": store_id,
@@ -652,7 +777,9 @@ def get_store_ops_health(conn, store_id: str) -> Dict[str, Any]:
         "stock_value_at_cost_paise": stock_value_at_cost,
         "inventory_value_paise": stock_value_at_cost,
         "dead_stock_value_paise": dead_stock_value_paise,
+        "dead_stock_skus_missing_cost": dead_skus_missing_cost,
         "expiring_value_paise": expiring_value_paise,
+        "expiring_batches_missing_cost": expiring_batches_missing_cost,
         "pending_actions": int(counts.get("pending_count", 0)),
         "pending_actions_count": int(counts.get("pending_count", 0)),
         "stockout_risks_count": int(counts.get("stockout_risks", 0)),

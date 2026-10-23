@@ -48,9 +48,64 @@ app.add_middleware(
 
 app.add_exception_handler(PlatformError, platform_error_handler)
 
+# ---------------------------------------------------------------------------
+# Legacy (single-merchant demo) API surface.
+# Those endpoints have NO authentication (e.g. DELETE /api/catalog/clear, PUT /api/policy,
+# POST /checkout/mock-pay) and bypass the store platform's RBAC/RLS, so they are OFF unless
+# ENABLE_LEGACY_API=true is set explicitly for local demos.
+# ---------------------------------------------------------------------------
+LEGACY_API_ENABLED = os.environ.get("ENABLE_LEGACY_API", "false").strip().lower() == "true"
+
+_LEGACY_PREFIXES = (
+    "/api/checkout", "/resolution", "/recovery", "/api/console", "/api/growth",
+    "/api/catalog", "/catalog", "/api/cart-status", "/cart-status", "/api/upsell-stats",
+    "/api/recommendations", "/api/dashboard", "/api/audit", "/audit/", "/api/policy",
+    "/api/chat", "/.well-known/ucp", "/llms.txt", "/mcp/merchant",
+)
+# "/checkout" is also a customer page in the web store, so only its legacy API paths are blocked.
+_LEGACY_CHECKOUT_GET = ("/checkout/cart/", "/checkout/config", "/checkout/trending-prompts", "/checkout/mock-pay")
+
+
+def _is_legacy_path(path: str, method: str) -> bool:
+    if path.startswith(_LEGACY_PREFIXES):
+        return True
+    if path.startswith("/checkout/"):
+        return method != "GET" or path.startswith(_LEGACY_CHECKOUT_GET)
+    return False
+
+
+@app.middleware("http")
+async def block_legacy_api(request, call_next):
+    if not LEGACY_API_ENABLED and _is_legacy_path(request.url.path, request.method):
+        from fastapi.responses import JSONResponse
+        return JSONResponse(
+            status_code=410,
+            content={"error": {"code": "LEGACY_API_DISABLED", "message": "This legacy endpoint is disabled. Use the /api/stores, /api/market and /api/orders APIs."}},
+        )
+    return await call_next(request)
+
 # Setup database and recommendation engines on startup
 @app.on_event("startup")
 def startup_event():
+    # Row-Level Security only protects data if the app's DB role is not a superuser / BYPASSRLS.
+    try:
+        from backend.core.db import rls_role_status
+        status = rls_role_status()
+        if not status["effective"]:
+            msg = (
+                f"⚠️  DATABASE ROLE '{status['role']}' BYPASSES ROW-LEVEL SECURITY "
+                f"(superuser={status['superuser']}, bypassrls={status['bypassrls']}). "
+                "Per-store data isolation is NOT enforced by the database. "
+                "Set DATABASE_URL to the 'cartpilot_app' role (see .env.example)."
+            )
+            print(msg)
+            if os.environ.get("APP_ENV", "").lower() == "production":
+                raise RuntimeError(msg)
+    except RuntimeError:
+        raise
+    except Exception as e:
+        print(f"⚠️  Could not verify RLS role status: {e}")
+
     print("🚀 Initializing Database...")
     init_db()
 
@@ -111,15 +166,17 @@ def startup_event():
 
 
 # Include routers
-app.include_router(routes_checkout.router, prefix="/checkout", tags=["Checkout"])
-app.include_router(routes_checkout.router, prefix="/api/checkout", tags=["Checkout"])
+if LEGACY_API_ENABLED:
+    app.include_router(routes_checkout.router, prefix="/checkout", tags=["Checkout"])
+    app.include_router(routes_checkout.router, prefix="/api/checkout", tags=["Checkout"])
+    app.include_router(routes_resolution.router, prefix="/resolution", tags=["Resolution"])
 app.include_router(routes_webhook.router, prefix="/webhook", tags=["Webhook"])
-app.include_router(routes_resolution.router, prefix="/resolution", tags=["Resolution"])
 # Legacy routers unmounted per Calculation Audit C21:
 # - routes_recovery (/recovery/*)
 # - routes_console (/api/console/*)
 # - routes_growth (/api/growth/*)
-app.include_router(routes_ingest.router, tags=["Data Ingestion"])
+if LEGACY_API_ENABLED:
+    app.include_router(routes_ingest.router, tags=["Data Ingestion"])
 app.include_router(platform_auth_router)
 app.include_router(platform_tenancy_router)
 app.include_router(platform_inventory_router)
@@ -133,7 +190,9 @@ app.include_router(platform_ops_agent_router)
 
 # Mount Remote Model Context Protocol (MCP) Servers
 from backend.mcp_server import buyer_mcp, merchant_mcp
-app.mount("/mcp/merchant", merchant_mcp.http_app(transport="streamable-http"))
+if LEGACY_API_ENABLED:
+    # Legacy merchant MCP uses a single static key, not per-store RBAC.
+    app.mount("/mcp/merchant", merchant_mcp.http_app(transport="streamable-http"))
 app.mount("/mcp", buyer_mcp.http_app(transport="streamable-http"))
 
 

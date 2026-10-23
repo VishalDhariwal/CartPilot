@@ -1,14 +1,13 @@
-import { useAuth } from "@/contexts/AuthContext";
-import { useLocation } from "wouter";
 import { useCallback } from "react";
+import { useLocation } from "wouter";
+import { useAuth } from "@/contexts/AuthContext";
 
+/** Shopper sign-in helpers for web-store pages (separate from store-management sign-in). */
 export function useCustomerAuth() {
-  const { user, login, logout, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, logout, requestOtp, verifyOtp } = useAuth();
   const [, setLocation] = useLocation();
 
-  const isCustomer = !!user && (user.kind === "customer" || user.role === "buyer");
-  const isStaff = !!user && (user.kind === "staff" || user.role === "merchant");
-
+  /** Sends the shopper to /login (and back to `redirectTo` afterwards) when not signed in. */
   const requireCustomerAuth = useCallback(
     (redirectTo?: string) => {
       if (!isAuthenticated) {
@@ -24,10 +23,10 @@ export function useCustomerAuth() {
   return {
     user,
     isAuthenticated,
-    isCustomer,
-    isStaff,
-    login,
+    isCustomer: isAuthenticated,
     logout,
+    requestOtp,
+    verifyOtp,
     requireCustomerAuth,
   };
 }

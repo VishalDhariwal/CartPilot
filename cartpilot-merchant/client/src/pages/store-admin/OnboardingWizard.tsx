@@ -21,6 +21,8 @@ import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 import StoreAdminLayout from "./StoreAdminLayout";
+import { getActiveStoreId, setActiveStoreId } from "@/lib/activeStore";
+import { useStaffAuth } from "@/contexts/AuthContext";
 import { platformApi } from "@/lib/api/platform";
 
 export default function OnboardingWizard() {
@@ -29,19 +31,19 @@ export default function OnboardingWizard() {
   const [storeSlug, setStoreSlug] = useState<string>("");
 
   // Step 1: Business Details
-  const [businessName, setBusinessName] = useState("Kirana King Retail");
-  const [legalName, setLegalName] = useState("Kirana King Retail Private Limited");
-  const [gstin, setGstin] = useState("29AAAAA0000A1Z5");
+  const [businessName, setBusinessName] = useState("");
+  const [legalName, setLegalName] = useState("");
+  const [gstin, setGstin] = useState("");
 
   // Step 2: Store Details
-  const [storeName, setStoreName] = useState("Kirana King Jayanagar");
-  const [storePhone, setStorePhone] = useState("+919876543210");
-  const [addressLine, setAddressLine] = useState("4th Block, Jayanagar");
-  const [city, setCity] = useState("Bengaluru");
-  const [state, setState] = useState("Karnataka");
-  const [pincode, setPincode] = useState("560011");
-  const [lat, setLat] = useState("12.9298");
-  const [lng, setLng] = useState("77.5838");
+  const [storeName, setStoreName] = useState("");
+  const [storePhone, setStorePhone] = useState("");
+  const [addressLine, setAddressLine] = useState("");
+  const [city, setCity] = useState("");
+  const [state, setState] = useState("");
+  const [pincode, setPincode] = useState("");
+  const [lat, setLat] = useState("");
+  const [lng, setLng] = useState("");
   const [fulfillmentModes, setFulfillmentModes] = useState<string[]>(["pickup", "delivery"]);
   const [deliveryRadiusKm, setDeliveryRadiusKm] = useState<string>("");
   const [deliveryFeeRupees, setDeliveryFeeRupees] = useState<string>("");
@@ -66,15 +68,32 @@ export default function OnboardingWizard() {
     listedProducts: false,
   });
 
+  const { refresh: refreshStaff } = useStaffAuth();
+
+  // Continue setup of the active store, unless the owner chose "Add another store" (?new=1).
+  // Loads the store's saved details so "update" never overwrites them with blanks.
   useEffect(() => {
-    const savedStoreId = localStorage.getItem("cartpilot_active_store");
-    if (savedStoreId) {
+    const creatingNew = new URLSearchParams(window.location.search).get("new") === "1";
+    const savedStoreId = getActiveStoreId();
+    if (savedStoreId && !creatingNew) {
       setStoreId(savedStoreId);
       platformApi.getStore(savedStoreId).then((res) => {
-        if (res.store) {
-          setStoreSlug(res.store.slug);
-          setIsLive(res.store.status === "live");
-        }
+        const st = res.store;
+        if (!st) return;
+        setStoreSlug(st.slug);
+        setIsLive(st.status === "live");
+        setStoreName(st.name || "");
+        setStorePhone(st.phone || "");
+        setAddressLine(st.address_line || "");
+        setCity(st.city || "");
+        setState(st.state || "");
+        setPincode(st.pincode || "");
+        setLat(st.lat != null ? String(st.lat) : "");
+        setLng(st.lng != null ? String(st.lng) : "");
+        if (Array.isArray(st.fulfillment_modes)) setFulfillmentModes(st.fulfillment_modes);
+        setDeliveryRadiusKm(st.delivery_radius_km != null ? String(st.delivery_radius_km) : "");
+        setDeliveryFeeRupees(st.delivery_fee_paise != null ? String(st.delivery_fee_paise / 100) : "");
+        setMinOrderRupees(st.min_order_paise ? String(st.min_order_paise / 100) : "");
       }).catch(() => {});
     }
   }, []);
@@ -82,6 +101,42 @@ export default function OnboardingWizard() {
   // Step 2 Save / Create Store
   const handleCreateOrUpdateStore = async () => {
     try {
+      if (!storeName.trim() || storeName.trim().length < 2) {
+        toast.error("Please enter a valid store branch name (at least 2 characters).");
+        return;
+      }
+
+      const cleanPhone = storePhone.trim().replace(/[\s\-\(\)]/g, "");
+      if (!cleanPhone || !/^\+?[0-9]{10,14}$/.test(cleanPhone)) {
+        toast.error("Store phone number must be at least 10 digits (e.g. 9876543210 or +919876543210).");
+        return;
+      }
+
+      if (!addressLine.trim()) {
+        toast.error("Please enter street address.");
+        return;
+      }
+      if (!city.trim()) {
+        toast.error("Please enter city.");
+        return;
+      }
+      if (!state.trim()) {
+        toast.error("Please enter state.");
+        return;
+      }
+      if (!pincode.trim()) {
+        toast.error("Please enter pincode.");
+        return;
+      }
+
+      const parsedLat = lat.trim() !== "" && !isNaN(parseFloat(lat)) ? parseFloat(lat) : null;
+      const parsedLng = lng.trim() !== "" && !isNaN(parseFloat(lng)) ? parseFloat(lng) : null;
+
+      if (fulfillmentModes.length === 0) {
+        toast.error("Please select at least one fulfillment option (Store Pickup or Home Delivery).");
+        return;
+      }
+
       if (fulfillmentModes.includes("delivery")) {
         if (deliveryRadiusKm.trim() === "" || deliveryFeeRupees.trim() === "") {
           toast.error("Please enter delivery radius and delivery fee (enter 0 for free delivery).");
@@ -94,14 +149,14 @@ export default function OnboardingWizard() {
 
       if (!storeId) {
         const res = await platformApi.createStore({
-          name: storeName,
-          phone: storePhone,
-          address_line: addressLine,
-          city,
-          state,
-          pincode,
-          lat: parseFloat(lat),
-          lng: parseFloat(lng),
+          name: storeName.trim(),
+          phone: cleanPhone,
+          address_line: addressLine.trim(),
+          city: city.trim(),
+          state: state.trim(),
+          pincode: pincode.trim(),
+          lat: parsedLat,
+          lng: parsedLng,
           fulfillment_modes: fulfillmentModes,
           opening_hours: {
             mon: [["08:00", "22:00"]],
@@ -118,18 +173,20 @@ export default function OnboardingWizard() {
         });
         setStoreId(res.store.id);
         setStoreSlug(res.store.slug);
-        localStorage.setItem("cartpilot_active_store", res.store.id);
+        // Make the new store the active one and reload this person's stores/roles for the sidebar.
+        setActiveStoreId(res.store.id);
+        refreshStaff().catch(() => {});
         toast.success("Store profile initialized!");
       } else {
         await platformApi.updateStore(storeId, {
-          name: storeName,
-          phone: storePhone,
-          address_line: addressLine,
-          city,
-          state,
-          pincode,
-          lat: parseFloat(lat),
-          lng: parseFloat(lng),
+          name: storeName.trim(),
+          phone: cleanPhone,
+          address_line: addressLine.trim(),
+          city: city.trim(),
+          state: state.trim(),
+          pincode: pincode.trim(),
+          lat: parsedLat,
+          lng: parsedLng,
           fulfillment_modes: fulfillmentModes,
           delivery_radius_km: radiusNum,
           delivery_fee_paise: feePaise,
@@ -139,7 +196,8 @@ export default function OnboardingWizard() {
       }
       setStep(3);
     } catch (err: any) {
-      toast.error(err.message || "Failed to save store");
+      const msg = typeof err?.message === "string" ? err.message : "Failed to save store";
+      toast.error(msg);
     }
   };
 

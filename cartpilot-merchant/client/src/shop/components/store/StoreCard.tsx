@@ -59,7 +59,7 @@ export function StoreCard({ store, className = "" }: StoreCardProps) {
         )}
 
         <div className="flex items-center gap-1.5 ml-auto">
-          {hasDelivery && (
+          {hasDelivery && store.delivery_fee_paise != null && (
             <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-[11px] font-medium">
               <Bike className="w-3 h-3 text-slate-500" />
               <span>{store.delivery_fee_paise === 0 ? "Free delivery" : `Delivery ${formatINR(store.delivery_fee_paise ?? 0)}`}</span>

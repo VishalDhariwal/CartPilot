@@ -29,6 +29,14 @@ export default function StoreSettingsPage() {
   const [reserveHoldMinutes, setReserveHoldMinutes] = useState(120);
   const [allowRestrictedCategories, setAllowRestrictedCategories] = useState(false);
 
+  // Counter & payments
+  const [upiVpa, setUpiVpa] = useState("");
+  const [upiPayeeName, setUpiPayeeName] = useState("");
+  const [staffDiscountRupees, setStaffDiscountRupees] = useState("5");
+  // Loose goods sold online (kg)
+  const [looseBufferKg, setLooseBufferKg] = useState("1");
+  const [looseFewLeftKg, setLooseFewLeftKg] = useState("5");
+
   // Delivery & Fees
   const [deliveryRadiusKm, setDeliveryRadiusKm] = useState(10);
   const [deliveryFeeRupees, setDeliveryFeeRupees] = useState("30.00");
@@ -56,6 +64,11 @@ export default function StoreSettingsPage() {
         setPaymentTtlMinutes(s.payment_ttl_minutes ?? 15);
         setReserveHoldMinutes(s.reserve_hold_minutes ?? 120);
         setAllowRestrictedCategories(Boolean(s.allow_restricted_categories));
+        setUpiVpa(s.upi_vpa || "");
+        setUpiPayeeName(s.upi_payee_name || "");
+        setStaffDiscountRupees(String((s.max_staff_discount_paise ?? 500) / 100));
+        setLooseBufferKg(String((s.default_loose_buffer_g ?? 1000) / 1000));
+        setLooseFewLeftKg(String((s.few_left_loose_g ?? 5000) / 1000));
 
         setDeliveryRadiusKm(store.delivery_radius_km ?? 10);
         setDeliveryFeeRupees(((store.delivery_fee_paise || 0) / 100).toFixed(2));
@@ -91,6 +104,11 @@ export default function StoreSettingsPage() {
           payment_ttl_minutes: paymentTtlMinutes,
           reserve_hold_minutes: reserveHoldMinutes,
           allow_restricted_categories: allowRestrictedCategories,
+          upi_vpa: upiVpa.trim() || null,
+          upi_payee_name: upiPayeeName.trim() || null,
+          max_staff_discount_paise: Math.max(0, Math.round(parseFloat(staffDiscountRupees || "0") * 100)),
+          default_loose_buffer_g: Math.max(0, Math.round(parseFloat(looseBufferKg || "0") * 1000)),
+          few_left_loose_g: Math.max(0, Math.round(parseFloat(looseFewLeftKg || "0") * 1000)),
         },
       });
 
@@ -118,6 +136,51 @@ export default function StoreSettingsPage() {
             <Save className="h-4 w-4" /> {saving ? "Saving..." : "Save Changes"}
           </Button>
         </div>
+
+        {/* Counter & payments */}
+        <Card className="border-slate-200 dark:border-slate-800">
+          <CardHeader>
+            <CardTitle className="text-base font-bold">Counter & payments</CardTitle>
+            <CardDescription>
+              The billing counter shows a UPI QR only for the UPI ID you enter here. Check it carefully: customers pay this ID.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid sm:grid-cols-2 gap-4">
+            <label className="space-y-1.5">
+              <span className="text-sm font-medium">Your UPI ID</span>
+              <Input value={upiVpa} onChange={(e) => setUpiVpa(e.target.value)} placeholder="e.g. shopname@okaxis" autoComplete="off" />
+            </label>
+            <label className="space-y-1.5">
+              <span className="text-sm font-medium">Name shown in the customer's UPI app</span>
+              <Input value={upiPayeeName} onChange={(e) => setUpiPayeeName(e.target.value)} placeholder="Shop name" />
+            </label>
+            <label className="space-y-1.5">
+              <span className="text-sm font-medium">Most discount staff can give on one bill (₹)</span>
+              <Input type="number" min={0} step="1" value={staffDiscountRupees} onChange={(e) => setStaffDiscountRupees(e.target.value)} />
+              <span className="text-xs text-slate-500">Managers and owners can give more.</span>
+            </label>
+          </CardContent>
+        </Card>
+
+        {/* Loose goods online */}
+        <Card className="border-slate-200 dark:border-slate-800">
+          <CardHeader>
+            <CardTitle className="text-base font-bold">Loose goods sold online</CardTitle>
+            <CardDescription>
+              For atta, dal, rice and other items sold by weight. Kept aside so online orders don't take the last of a sack. A product's own buffer overrides this.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid sm:grid-cols-2 gap-4">
+            <label className="space-y-1.5">
+              <span className="text-sm font-medium">Keep aside from online sale (kg)</span>
+              <Input type="number" min={0} step="0.1" value={looseBufferKg} onChange={(e) => setLooseBufferKg(e.target.value)} />
+            </label>
+            <label className="space-y-1.5">
+              <span className="text-sm font-medium">Show "few left" below (kg)</span>
+              <Input type="number" min={0} step="0.1" value={looseFewLeftKg} onChange={(e) => setLooseFewLeftKg(e.target.value)} />
+            </label>
+          </CardContent>
+        </Card>
 
         {/* Inventory & Safety Buffers (§5.6) */}
         <Card className="border-slate-200 dark:border-slate-800">

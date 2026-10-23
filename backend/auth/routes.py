@@ -30,7 +30,7 @@ router = APIRouter(prefix="/api/auth", tags=["Platform Authentication"])
 
 class StaffSignupRequest(BaseModel):
     email: EmailStr
-    password: str = Field(..., min_length=6)
+    password: str = Field(..., min_length=8)
     name: str
     phone: Optional[str] = None
     business_name: Optional[str] = None
@@ -314,10 +314,36 @@ def get_current_user_profile(token: str = Depends(get_token_from_credentials)):
                 )
                 memberships = [dict(r) for r in cur.fetchall()]
 
+                # Stores this person can open, with their effective role in each
+                # (a business-wide membership has store_id NULL and covers every store of that business).
+                tenant_wide = {m["tenant_id"]: m["role"] for m in memberships if m["store_id"] is None}
+                store_roles: Dict[str, List[str]] = {}
+                for m in memberships:
+                    if m["store_id"] is not None:
+                        store_roles.setdefault(m["store_id"], []).append(m["role"])
+                stores: List[Dict[str, Any]] = []
+                if tenant_wide or store_roles:
+                    cur.execute(
+                        """
+                        SELECT s.id, s.name, s.slug, s.status, s.tenant_id, t.name AS tenant_name
+                        FROM stores s JOIN tenants t ON t.id = s.tenant_id
+                        WHERE s.tenant_id = ANY(%s) OR s.id = ANY(%s)
+                        ORDER BY t.name, s.name;
+                        """,
+                        (list(tenant_wide.keys()), list(store_roles.keys())),
+                    )
+                    rank = {"owner": 3, "manager": 2, "staff": 1}
+                    for srow in cur.fetchall():
+                        roles = list(store_roles.get(srow["id"], []))
+                        if srow["tenant_id"] in tenant_wide:
+                            roles.append(tenant_wide[srow["tenant_id"]])
+                        stores.append({**dict(srow), "role": max(roles, key=lambda r: rank.get(r, 0))})
+
                 return {
                     "kind": "staff",
                     "user": dict(user),
                     "memberships": memberships,
+                    "stores": stores,
                 }
 
             elif kind == "customer":

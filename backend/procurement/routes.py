@@ -35,12 +35,17 @@ class MapSupplierProductRequest(BaseModel):
     pack_qty: int = Field(1, gt=0)
     supplier_sku: Optional[str] = None
     is_preferred: bool = False
+    # Wholesale bag/box: e.g. label "bori", qty 50000 (grams) for a 50 kg bag
+    purchase_unit_label: Optional[str] = Field(None, max_length=30)
+    purchase_unit_qty: Optional[int] = Field(None, gt=0)
 
 
 class POLineRequest(BaseModel):
     product_id: str
-    order_qty: int = Field(..., gt=0)
-    unit_cost_paise: int = Field(..., gt=0)
+    # Base units: pieces, or grams/ml for loose goods. Or give purchase_units (e.g. 2 bori).
+    order_qty: Optional[int] = Field(None, gt=0)
+    purchase_units: Optional[int] = Field(None, gt=0)
+    unit_cost_paise: int = Field(..., gt=0)  # per piece, or per kg/L for loose goods
 
 
 class CreatePORequest(BaseModel):
@@ -52,8 +57,9 @@ class CreatePORequest(BaseModel):
 
 class GRNLineRequest(BaseModel):
     product_id: str
-    received_qty: int = Field(..., gt=0)
-    unit_cost_paise: int = Field(..., gt=0)
+    received_qty: Optional[int] = Field(None, gt=0)  # pieces, or grams/ml for loose goods
+    purchase_units: Optional[int] = Field(None, gt=0)
+    unit_cost_paise: int = Field(..., gt=0)  # per piece, or per kg/L for loose goods
     batch_number: Optional[str] = None
     expiry_date: Optional[date] = None
 
@@ -70,7 +76,7 @@ def list_suppliers(
     store_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -92,7 +98,7 @@ def add_supplier(
     store_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
 ):
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         supplier = create_supplier(
             conn,
             tenant_id=store_ctx.tenant_id,
@@ -113,7 +119,7 @@ def get_supplier_catalog(
     supplier_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -136,7 +142,7 @@ def map_product_to_supplier(
     supplier_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
 ):
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         mapping = map_supplier_product(
             conn,
             tenant_id=store_ctx.tenant_id,
@@ -148,6 +154,8 @@ def map_product_to_supplier(
             pack_qty=req.pack_qty,
             supplier_sku=req.supplier_sku,
             is_preferred=req.is_preferred,
+            purchase_unit_label=req.purchase_unit_label,
+            purchase_unit_qty=req.purchase_unit_qty,
         )
     return {"message": "Product mapped to supplier successfully", "mapping": mapping}
 
@@ -166,7 +174,7 @@ def list_purchase_orders(
 
     where_sql = " AND ".join(conditions)
 
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 f"""
@@ -181,6 +189,8 @@ def list_purchase_orders(
                             'order_qty', poi.order_qty,
                             'received_qty', poi.received_qty,
                             'unit_cost_paise', poi.unit_cost_paise,
+                            'cost_unit_qty', poi.cost_unit_qty,
+                            'unit', p.unit,
                             'line_cost_paise', poi.line_cost_paise
                         ))
                         FROM po_items poi
@@ -204,7 +214,7 @@ def create_po(
     store_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
 ):
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         po = create_purchase_order(
             conn,
             tenant_id=store_ctx.tenant_id,
@@ -224,7 +234,7 @@ def issue_po(
     po_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
 ):
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         po = issue_purchase_order(conn, po_id=po_id, store_id=store_id)
     return {"message": "Purchase order issued to supplier", "purchase_order": po}
 
@@ -236,7 +246,7 @@ def receive_grn(
     po_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         grn = receive_goods_receipt(
             conn,
             tenant_id=store_ctx.tenant_id,
@@ -264,7 +274,7 @@ def list_batches(
 
     where_sql = " AND ".join(conditions)
 
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 f"""

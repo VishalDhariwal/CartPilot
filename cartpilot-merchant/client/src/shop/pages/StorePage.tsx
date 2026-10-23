@@ -154,12 +154,16 @@ export function StorePage() {
             <div className="flex items-center gap-1.5">
               <Bike className="w-4 h-4 text-teal-700" />
               <span>
-                Delivery Fee:{" "}
-                <strong>
-                  {profile.delivery_fee_paise === 0
-                    ? "Free delivery"
-                    : formatINR(profile.delivery_fee_paise ?? 0)}
-                </strong>
+                {profile.delivery_fee_paise == null ? (
+                  "No delivery from this store (pickup only)"
+                ) : (
+                  <>
+                    Delivery Fee:{" "}
+                    <strong>
+                      {profile.delivery_fee_paise === 0 ? "Free delivery" : formatINR(profile.delivery_fee_paise)}
+                    </strong>
+                  </>
+                )}
               </span>
             </div>
 

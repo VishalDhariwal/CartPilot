@@ -11,10 +11,11 @@ import {
   CheckCircle2,
   ArrowLeft,
 } from "lucide-react";
-import { useCart } from "@/contexts/CartContext";
+import { cartLineKey, useCart } from "@/contexts/CartContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCustomerLocation } from "../hooks/useCustomerLocation";
-import { createCheckoutOrder } from "../api/orders";
+import { createCheckoutOrder, confirmTestPayment, type CreateOrderPayload } from "../api/orders";
+import { useCustomerAuth } from "../hooks/useCustomerAuth";
 import { formatINR } from "../lib/format";
 import { ImageWithFallback } from "../components/common/ImageWithFallback";
 
@@ -22,15 +23,25 @@ export function CheckoutPage() {
   const [, setLocation] = useLocation();
   const { cart, clearCart, subtotalPaise } = useCart();
   const { user, isAuthenticated } = useAuth();
-  const { location: custLoc } = useCustomerLocation();
+  const { location: custLoc, isDefaultLocation } = useCustomerLocation();
 
-  const [fulfillmentMode, setFulfillmentMode] = useState<"delivery" | "pickup">("delivery");
-  const [address, setAddress] = useState(user?.address || custLoc.address || "");
-  const [pincode, setPincode] = useState(user?.pincode || custLoc.pincode || "302001");
-  const [phone, setPhone] = useState(user?.phone || "+91 98765 43210");
+  const { requireCustomerAuth } = useCustomerAuth();
+
+  // Delivery is only offered when the store really delivers (fee is null otherwise; 0 = free).
+  const deliveryOffered = cart?.deliveryFeePaise != null;
+  // The location used for distance/radius must be one the customer actually set, not the app default.
+  const hasRealLocation = !isDefaultLocation;
+
+  const [fulfillmentMode, setFulfillmentMode] = useState<"delivery" | "pickup">(
+    deliveryOffered ? "delivery" : "pickup"
+  );
+  const [address, setAddress] = useState(user?.address || (hasRealLocation ? custLoc.address : "") || "");
+  const [pincode, setPincode] = useState(user?.pincode || (hasRealLocation ? custLoc.pincode : "") || "");
+  const [phone, setPhone] = useState(user?.phone || "");
   const [notes, setNotes] = useState("");
 
-  const [idempotencyKey] = useState(() => `order_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`);
+  // One key per checkout attempt, so a double click can't create two orders.
+  const [idempotencyKey] = useState(() => `ord_req_${crypto.randomUUID()}`);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflictError, setConflictError] = useState<string | null>(null);
@@ -52,6 +63,7 @@ export function CheckoutPage() {
     );
   }
 
+  // Estimate only: the server re-prices every line and returns the authoritative total.
   const deliveryFee = fulfillmentMode === "delivery" ? (cart.deliveryFeePaise ?? 0) : 0;
   const totalPaise = subtotalPaise + deliveryFee;
 
@@ -59,9 +71,22 @@ export function CheckoutPage() {
     e.preventDefault();
     if (isSubmitting) return;
 
-    if (fulfillmentMode === "delivery" && (!address.trim() || !pincode.trim())) {
-      setError("Please provide a complete delivery address and pincode.");
-      return;
+    // Orders need a logged-in customer (backend rejects anonymous orders).
+    if (!requireCustomerAuth("/checkout")) return;
+
+    if (fulfillmentMode === "delivery") {
+      if (!deliveryOffered) {
+        setError("This store does not deliver. Please choose store pickup.");
+        return;
+      }
+      if (!hasRealLocation) {
+        setError("Set your delivery location first (location picker at the top of the page) so we can check the store's delivery radius.");
+        return;
+      }
+      if (!address.trim() || !pincode.trim()) {
+        setError("Please provide a complete delivery address and pincode.");
+        return;
+      }
     }
     if (!phone.trim()) {
       setError("Please provide a contact phone number.");
@@ -73,25 +98,40 @@ export function CheckoutPage() {
     setConflictError(null);
 
     try {
-      const payload = {
-        store_id: cart.storeId || cart.storeSlug,
-        fulfillment_mode: fulfillmentMode,
-        delivery_address:
-          fulfillmentMode === "delivery" ? `${address}, PIN: ${pincode}` : undefined,
-        contact_phone: phone,
+      // Matches backend CreateOrderRequest (backend/orders/routes_customer.py).
+      // No prices are sent: the server is authoritative for price, delivery fee and total.
+      const payload: CreateOrderPayload = {
+        store_slug: cart.storeSlug,
+        fulfillment: fulfillmentMode,
+        items: cart.items.map((it) => ({ product_id: it.productId, qty: it.qty, pack_qty: it.packQty })),
+        idempotency_key: idempotencyKey,
+        phone: phone.trim(),
         notes: notes.trim() || undefined,
-        lines: cart.items.map((it) => ({
-          product_id: it.productId,
-          qty: it.qty,
-          price_paise: it.pricePaise,
-        })),
+        delivery_address:
+          fulfillmentMode === "delivery"
+            ? { address: address.trim(), pincode: pincode.trim(), lat: custLoc.lat, lng: custLoc.lng }
+            : undefined,
       };
 
-      const order = await createCheckoutOrder(payload, idempotencyKey);
+      const res = await createCheckoutOrder(payload, idempotencyKey);
+      const order = res.order;
+
+      // Test/bypass payment mode: the server confirms payment for its own computed total
+      // (the signed Razorpay webhook can't be faked from the browser).
+      if (res.payment?.is_bypass) {
+        try {
+          await confirmTestPayment(order.id);
+        } catch (payErr) {
+          console.warn("Test-mode payment confirmation failed:", payErr);
+        }
+      }
+      // Live Razorpay mode (is_bypass=false) needs the Razorpay Checkout widget with
+      // res.payment.key_id + razorpay_order_id; not wired yet, so the order page shows "awaiting payment".
+
       clearCart();
       setLocation(`/orders/${order.id}`);
     } catch (err: any) {
-      if (err.status === 409 || err.code === "INVENTORY_CONFLICT") {
+      if (err.status === 409 || err.code === "INVENTORY_CONFLICT" || err.code === "INSUFFICIENT_STOCK") {
         setConflictError(
           err.message ||
             "Inventory or price has changed for items in your cart. Please review your cart and retry."
@@ -128,6 +168,7 @@ export function CheckoutPage() {
               </h3>
 
               <div className="grid grid-cols-2 gap-3">
+                {deliveryOffered && (
                 <button
                   type="button"
                   onClick={() => setFulfillmentMode("delivery")}
@@ -145,6 +186,7 @@ export function CheckoutPage() {
                     </div>
                   </div>
                 </button>
+                )}
 
                 <button
                   type="button"
@@ -194,7 +236,7 @@ export function CheckoutPage() {
                         required
                         value={pincode}
                         onChange={(e) => setPincode(e.target.value)}
-                        placeholder="302001"
+                        placeholder="6-digit pincode"
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-teal-600 focus:bg-white"
                       />
                     </div>
@@ -286,10 +328,10 @@ export function CheckoutPage() {
             {/* Line items list */}
             <div className="space-y-2.5 max-h-56 overflow-y-auto divide-y divide-slate-100 pr-1">
               {cart.items.map((it) => (
-                <div key={it.productId} className="flex justify-between items-center gap-2 pt-2 first:pt-0 text-xs">
+                <div key={cartLineKey(it)} className="flex justify-between items-center gap-2 pt-2 first:pt-0 text-xs">
                   <div className="min-w-0 pr-2">
                     <div className="font-semibold text-slate-800 truncate">
-                      {it.name}
+                      {it.name}{it.packLabel ? ` (${it.packLabel})` : ""}
                     </div>
                     <div className="text-[11px] text-slate-400">
                       {it.qty} × {formatINR(it.pricePaise)}

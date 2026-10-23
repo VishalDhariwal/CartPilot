@@ -1,6 +1,7 @@
 import math
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
 
 
 def compute_sales_velocity(
@@ -23,15 +24,26 @@ def compute_sales_velocity(
     - sales_events_count: distinct sales movements count in window.
     """
     now = datetime.now(timezone.utc)
-    today = now.date()
     window_start = now - timedelta(days=days)
-    window_start_date = window_start.date()
 
     with conn.cursor() as cur:
+        # Days are counted in the STORE's local timezone (a sale at 01:00 IST belongs to that
+        # IST date, not the previous UTC date). Weekday numbering is Monday=0 everywhere,
+        # matching Python's date.weekday().
+        cur.execute("SELECT timezone FROM stores WHERE id = %s;", (store_id,))
+        tz_row = cur.fetchone()
+        tz_name = (tz_row["timezone"] if tz_row and tz_row["timezone"] else "Asia/Kolkata")
+        try:
+            store_tz = ZoneInfo(tz_name)
+        except Exception:
+            tz_name, store_tz = "Asia/Kolkata", ZoneInfo("Asia/Kolkata")
+        today = now.astimezone(store_tz).date()
+        window_start_date = window_start.astimezone(store_tz).date()
+
         # 1. All-time last sale timestamp (no window cutoff)
         cur.execute(
             """
-            SELECT product_id, MAX(created_at) as last_sale_at
+            SELECT product_id, MAX(COALESCE(occurred_at, created_at)) as last_sale_at
             FROM stock_movements
             WHERE store_id = %s AND type IN ('SALE_POS', 'SALE_ONLINE')
             GROUP BY product_id;
@@ -43,7 +55,7 @@ def compute_sales_velocity(
         # 2. All-time first stock timestamp (earliest receipt / opening)
         cur.execute(
             """
-            SELECT product_id, MIN(created_at) as first_stock_at
+            SELECT product_id, MIN(COALESCE(occurred_at, created_at)) as first_stock_at
             FROM stock_movements
             WHERE store_id = %s AND type IN ('OPENING', 'RECEIPT', 'ADJUSTMENT_COUNT', 'TRANSFER_IN')
             GROUP BY product_id;
@@ -57,17 +69,17 @@ def compute_sales_velocity(
             """
             SELECT
                 product_id,
-                created_at::date as sale_date,
-                EXTRACT(DOW FROM created_at) as dow,
+                (COALESCE(occurred_at, created_at) AT TIME ZONE %s)::date as sale_date,
+                (EXTRACT(ISODOW FROM (COALESCE(occurred_at, created_at) AT TIME ZONE %s)) - 1) as dow,
                 ABS(SUM(qty_delta)) as daily_sold,
                 COUNT(*) as events_count
             FROM stock_movements
             WHERE store_id = %s
               AND type IN ('SALE_POS', 'SALE_ONLINE')
-              AND created_at >= %s
-            GROUP BY product_id, created_at::date, EXTRACT(DOW FROM created_at);
+              AND COALESCE(occurred_at, created_at) >= %s
+            GROUP BY product_id, 2, 3;
             """,
-            (store_id, window_start),
+            (tz_name, tz_name, store_id, window_start),
         )
         window_rows = cur.fetchall()
 
@@ -76,13 +88,13 @@ def compute_sales_velocity(
             """
             SELECT
                 product_id,
-                created_at::date as movement_date,
+                (COALESCE(occurred_at, created_at) AT TIME ZONE %s)::date as movement_date,
                 SUM(qty_delta) as day_delta
             FROM stock_movements
-            WHERE store_id = %s AND created_at >= %s
-            GROUP BY product_id, created_at::date;
+            WHERE store_id = %s AND COALESCE(occurred_at, created_at) >= %s
+            GROUP BY product_id, 2;
             """,
-            (store_id, window_start),
+            (tz_name, store_id, window_start),
         )
         movement_rows = cur.fetchall()
 
@@ -147,18 +159,18 @@ def compute_sales_velocity(
 
         # Days since last sale / without sale
         if last_sale:
-            days_since_last_sale: Optional[int] = max(0, (today - last_sale.date()).days)
+            days_since_last_sale: Optional[int] = max(0, (today - last_sale.astimezone(store_tz).date()).days)
             days_in_stock_without_sale: Optional[int] = None
         else:
             days_since_last_sale = None
             if first_stock:
-                days_in_stock_without_sale = max(0, (today - first_stock.date()).days)
+                days_in_stock_without_sale = max(0, (today - first_stock.astimezone(store_tz).date()).days)
             else:
                 days_in_stock_without_sale = None
 
         # Reconstruct daily on_hand backwards from current on_hand
         # to identify observed in-stock days (Audit C7: exclude stocked-out days)
-        eff_start = max(window_start_date, first_stock.date()) if first_stock else window_start_date
+        eff_start = max(window_start_date, first_stock.astimezone(store_tz).date()) if first_stock else window_start_date
         cur_oh = current_stock.get(pid, 0)
         p_deltas = deltas_by_product.get(pid, {})
 

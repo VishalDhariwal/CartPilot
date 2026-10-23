@@ -28,7 +28,19 @@ async def razorpay_webhook(request: Request):
 
     payload = await request.json()
     event = payload.get("event")
-    event_id = payload.get("account_id", "") + "_" + str(payload.get("created_at", "")) + "_" + str(event)
+    # Razorpay sends a unique id per event in the X-Razorpay-Event-Id header; use it for dedupe.
+    # Fallback (header missing): event + the entity id, so two different payments never collide.
+    event_id = request.headers.get("X-Razorpay-Event-Id")
+    if not event_id:
+        _ent = payload.get("payload", {})
+        _entity_id = (
+            _ent.get("payment", {}).get("entity", {}).get("id")
+            or _ent.get("refund", {}).get("entity", {}).get("id")
+            or _ent.get("payment_link", {}).get("entity", {}).get("id")
+            or _ent.get("order", {}).get("entity", {}).get("id")
+            or ""
+        )
+        event_id = f"{event}_{_entity_id}_{payload.get('created_at', '')}"
 
     # Durable Provider Event Idempotency Check using processed_webhooks (§9.4)
     from backend.core.db import transaction

@@ -1,7 +1,7 @@
 import React from "react";
 import { Link } from "wouter";
 import { ShoppingBag, Store, ArrowRight, ShieldCheck } from "lucide-react";
-import { useCart } from "@/contexts/CartContext";
+import { cartLineKey, useCart } from "@/contexts/CartContext";
 import { formatINR } from "../lib/format";
 import { QtyStepper } from "../components/common/QtyStepper";
 import { ImageWithFallback } from "../components/common/ImageWithFallback";
@@ -9,7 +9,8 @@ import { ImageWithFallback } from "../components/common/ImageWithFallback";
 export function AssistantCartPanel() {
   const { cart, updateQty, subtotalPaise, itemCount } = useCart();
 
-  const deliveryFee = cart?.deliveryFeePaise ?? 0;
+  // null/undefined = store doesn't deliver; 0 = free delivery
+  const deliveryFee = cart?.deliveryFeePaise;
   const totalPaise = subtotalPaise;
 
   return (
@@ -63,7 +64,7 @@ export function AssistantCartPanel() {
           <div className="space-y-2.5 max-h-[calc(100vh-430px)] overflow-y-auto pr-1 divide-y divide-slate-100">
             {cart.items.map((it) => (
               <div
-                key={it.productId}
+                key={cartLineKey(it)}
                 className="flex items-center justify-between gap-2 pt-2 first:pt-0"
               >
                 <div className="flex items-center gap-2 min-w-0">
@@ -76,7 +77,7 @@ export function AssistantCartPanel() {
                   </div>
                   <div className="min-w-0">
                     <h5 className="text-xs font-medium text-slate-800 truncate max-w-[120px]">
-                      {it.name}
+                      {it.name}{it.packLabel ? ` (${it.packLabel})` : ""}
                     </h5>
                     <div className="text-[11px] font-bold text-slate-900">
                       {formatINR(it.pricePaise)}
@@ -87,7 +88,7 @@ export function AssistantCartPanel() {
                 <div className="shrink-0">
                   <QtyStepper
                     qty={it.qty}
-                    onChange={(q) => updateQty(it.productId, q)}
+                    onChange={(q) => updateQty(cartLineKey(it), q)}
                     size="sm"
                   />
                 </div>
@@ -107,10 +108,12 @@ export function AssistantCartPanel() {
                 {formatINR(subtotalPaise)}
               </span>
             </div>
-            <div className="flex justify-between">
-              <span>Delivery (if chosen)</span>
-              <span>{deliveryFee === 0 ? "Free delivery" : formatINR(deliveryFee)}</span>
-            </div>
+            {deliveryFee != null && (
+              <div className="flex justify-between">
+                <span>Delivery (if chosen)</span>
+                <span>{deliveryFee === 0 ? "Free delivery" : formatINR(deliveryFee)}</span>
+              </div>
+            )}
             <div className="flex justify-between font-bold text-slate-900 pt-1 border-t border-slate-100 text-sm">
               <span>Total</span>
               <span>{formatINR(totalPaise)}</span>

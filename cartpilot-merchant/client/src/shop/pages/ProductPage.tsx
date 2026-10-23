@@ -11,7 +11,9 @@ import { QtyStepper } from "../components/common/QtyStepper";
 import { OfferList } from "../components/product/OfferList";
 import { SubstitutesRail } from "../components/product/SubstitutesRail";
 import { ImageWithFallback } from "../components/common/ImageWithFallback";
-import { formatDistance } from "../lib/format";
+import { formatDistance, formatINR } from "../lib/format";
+import { isLoose, perUnitLabel } from "../lib/loose";
+import { PackAddControl } from "../components/product/PackAddControl";
 
 export function ProductPage() {
   const params = useParams<{ productId: string }>();
@@ -233,7 +235,24 @@ export function ProductPage() {
 
               {/* Action Button */}
               <div className="pt-2">
-                {isOutOfStock ? (
+                {bestOffer && isLoose(bestOffer.unit || prod.unit) ? (
+                  <div className="flex flex-col gap-2 bg-white p-3 rounded-xl border border-teal-200">
+                    <span className="text-xs text-slate-600">
+                      Sold loose at {formatINR(bestOffer.price_paise)}
+                      {perUnitLabel(bestOffer.unit || prod.unit)}. Pick a pack size; the shop weighs it out for you.
+                    </span>
+                    <PackAddControl
+                      product={{ id: prod.id, name: prod.name, brand: prod.brand, imageUrl: mainImage }}
+                      store={{ slug: bestOffer.store_slug, name: bestOffer.store_name, id: bestOffer.store_id }}
+                      availability={bestOffer.availability}
+                      ratePaise={bestOffer.price_paise}
+                      unit={bestOffer.unit || prod.unit}
+                      priceUnitQty={bestOffer.price_unit_qty || 1000}
+                      packOptions={bestOffer.pack_options}
+                      size="md"
+                    />
+                  </div>
+                ) : isOutOfStock ? (
                   <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center justify-between">
                     <span>Currently out of stock at this store.</span>
                     <Link

@@ -36,6 +36,7 @@ class ChatHistoryTurn(BaseModel):
 class CartItemContext(BaseModel):
     product_id: str
     qty: int
+    pack_qty: Optional[int] = None  # loose goods: grams/ml per pack
 
 class CartContext(BaseModel):
     store_slug: Optional[str] = None
@@ -111,6 +112,9 @@ def _get_candidate_listings(
             price_paise,
             mrp_paise,
             availability,
+            unit,
+            price_unit_qty,
+            pack_options,
             store_id,
             store_slug,
             store_name,
@@ -201,19 +205,34 @@ def process_assistant_chat(
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT product_id, price_paise, online_price_paise
-                    FROM store_products
-                    WHERE product_id = ANY(%s);
+                    SELECT sp.product_id, sp.price_paise, sp.online_price_paise, sp.price_unit_qty,
+                           sp.pack_options, p.unit
+                    FROM store_products sp
+                    JOIN stores s ON s.id = sp.store_id
+                    JOIN products p ON p.id = sp.product_id
+                    WHERE sp.product_id = ANY(%s) AND (%s::text IS NULL OR s.slug = %s);
                     """,
-                    (cart_pids,),
+                    (cart_pids, req.cart.store_slug, req.cart.store_slug),
                 )
-                prices = {r["product_id"]: int(r["online_price_paise"] or r["price_paise"]) for r in cur.fetchall()}
+                prices = {r["product_id"]: dict(r) for r in cur.fetchall()}
+
+        from backend.core.pricing import line_total as _line_total
+        from backend.inventory.availability import normalize_pack_options
 
         cart_total = 0
         total_items_qty = 0
         for it in req.cart.items:
-            unit_p = prices.get(it.product_id, 0)
-            cart_total += unit_p * it.qty
+            pr = prices.get(it.product_id)
+            if not pr:
+                continue
+            price = int(pr["online_price_paise"] or pr["price_paise"])
+            unit_qty = int(pr["price_unit_qty"] or 1)
+            if pr["unit"] in ("g", "ml"):
+                packs = normalize_pack_options(pr["pack_options"])
+                pack = it.pack_qty or (packs[0] if packs else 0)
+                cart_total += it.qty * _line_total(pack, price, unit_qty)
+            else:
+                cart_total += _line_total(it.qty, price, unit_qty)
             total_items_qty += it.qty
 
         return {

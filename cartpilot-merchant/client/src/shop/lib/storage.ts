@@ -11,8 +11,37 @@ export interface StoredStore {
   name: string;
 }
 
-const LOCATION_KEY = "cartpilot_customer_location";
-const STORE_KEY = "cartpilot_selected_store";
+export const LOCATION_KEY = "cartpilot_customer_location";
+export const STORE_KEY = "cartpilot_selected_store";
+
+// Tiny pub/sub so every component reading location / selected store updates together
+// (same tab via notify(), other tabs via the browser "storage" event).
+type StorageListener = () => void;
+const storageListeners = new Set<StorageListener>();
+
+export function subscribeShopStorage(listener: StorageListener): () => void {
+  storageListeners.add(listener);
+  const onStorage = (e: StorageEvent) => {
+    if (!e.key || e.key === LOCATION_KEY || e.key === STORE_KEY) listener();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    storageListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function notifyShopStorage() {
+  storageListeners.forEach((l) => l());
+}
+
+export function readShopStorageRaw(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
 const SESSIONS_KEY = "cartpilot_assistant_sessions";
 
 export const DEFAULT_LOCATION: StoredLocation = {
@@ -36,6 +65,7 @@ export function setStoredLocation(loc: StoredLocation): void {
   try {
     localStorage.setItem(LOCATION_KEY, JSON.stringify(loc));
   } catch {}
+  notifyShopStorage();
 }
 
 export function getStoredSelectedStore(): StoredStore | null {
@@ -55,6 +85,7 @@ export function setStoredSelectedStore(store: StoredStore | null): void {
       localStorage.removeItem(STORE_KEY);
     }
   } catch {}
+  notifyShopStorage();
 }
 
 export interface AssistantStoredSession {

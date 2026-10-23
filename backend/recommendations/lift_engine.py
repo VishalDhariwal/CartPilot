@@ -391,10 +391,13 @@ def find_cross_sell(cart_items: list, top_k: int = 3, store_id: Optional[str] = 
                     # Reconstruct total transactions (orders + POS sales)
                     cur.execute(
                         """
+                        -- Only purchases that actually happened, each counted once:
+                        -- online orders that reached COMPLETED, plus counter sales that are not
+                        -- the payment of an online reserve order (those are already the COMPLETED order).
                         WITH txs AS (
-                            SELECT id as tx_id FROM orders WHERE store_id = %s
+                            SELECT id as tx_id FROM orders WHERE store_id = %s AND status = 'COMPLETED'
                             UNION
-                            SELECT id as tx_id FROM pos_sales WHERE store_id = %s
+                            SELECT id as tx_id FROM pos_sales WHERE store_id = %s AND order_id IS NULL
                         )
                         SELECT COUNT(*) as total_txs FROM txs;
                         """,
@@ -409,11 +412,11 @@ def find_cross_sell(cart_items: list, top_k: int = 3, store_id: Optional[str] = 
                             SELECT o.id as tx_id, oi.product_id
                             FROM order_items oi
                             JOIN orders o ON o.id = oi.order_id
-                            WHERE o.store_id = %s
+                            WHERE o.store_id = %s AND o.status = 'COMPLETED'
                             UNION ALL
                             SELECT ps.id as tx_id, psi.product_id
                             FROM pos_sale_items psi
-                            JOIN pos_sales ps ON ps.id = psi.pos_sale_id
+                            JOIN pos_sales ps ON ps.id = psi.pos_sale_id AND ps.order_id IS NULL
                             WHERE ps.store_id = %s
                         ),
                         cart_txs AS (
@@ -604,7 +607,11 @@ def find_cross_sell(cart_items: list, top_k: int = 3, store_id: Optional[str] = 
         support_val = round(row["support"], 4) if row["support"] is not None else None
         confidence_val = round(row["confidence"], 4) if row["confidence"] is not None else None
         final_score = round(lift_val * boost_multiplier, 4)
-        reason = f"Frequently bought together with {trigger_name} ({lift_val:.1f}x higher affinity across {row['co_occurrence_count']} orders)."
+        if row["lift"] is not None and (row["co_occurrence_count"] or 0) > 0:
+            reason = f"Frequently bought together with {trigger_name} ({lift_val:.1f}x higher affinity across {row['co_occurrence_count']} orders)."
+        else:
+            # No measured lift (e.g. AI-suggested pairing) -> don't print a number we never computed.
+            reason = f"Suggested pairing with {trigger_name} (not yet measured from orders)."
         tier_priority = 3  # Tier 1 highest
 
         if boosted:

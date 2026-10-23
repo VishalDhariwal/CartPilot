@@ -36,7 +36,7 @@ def list_store_orders(
 
     where_sql = " AND ".join(conditions)
 
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 f"""
@@ -87,7 +87,7 @@ def get_store_order(
     """
     Single store order details.
     """
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT store_id FROM orders WHERE id = %s;", (order_id,))
             o = cur.fetchone()
@@ -110,7 +110,7 @@ def update_order_status(
     Handover to COMPLETED requires correct pickup_code for customer pickup orders.
     Converts reservations to SALE_ONLINE movements upon completion/dispatch.
     """
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         # Verify order belongs to store
         with conn.cursor() as cur:
             cur.execute("SELECT store_id FROM orders WHERE id = %s;", (order_id,))

@@ -2,7 +2,37 @@ import math
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
 
+from backend.core.pricing import line_total
 from backend.ops_agent.forecasting import compute_rop_and_order_qty, compute_sales_velocity
+
+# Loose goods (dal, rice, atta, oil) are stored in grams/ml, priced per kg/L (price_unit_qty 1000)
+# and costed per kg/L (cost_unit_qty 1000). Every quantity, threshold and rupee figure below goes
+# through these helpers so "5 units" never silently means 5 grams.
+LOOSE_UNITS = ("g", "ml")
+
+
+def _is_loose(unit: Optional[str]) -> bool:
+    return unit in LOOSE_UNITS
+
+
+def _fmt_qty(qty: float, unit: Optional[str]) -> str:
+    if not _is_loose(unit):
+        q = int(qty) if float(qty).is_integer() else round(qty, 2)
+        return f"{q} units"
+    big = "L" if unit == "ml" else "kg"
+    v = qty / 1000.0
+    return f"{int(v) if v.is_integer() else round(v, 2)} {big}"
+
+
+def _rate_text(per_day: float, unit: Optional[str]) -> str:
+    if not _is_loose(unit):
+        return f"{per_day:.2f} units/day"
+    return f"{per_day / 1000.0:.2f} {'L' if unit == 'ml' else 'kg'}/day"
+
+
+def _cost_per_price_unit(cost_paise: int, cost_unit_qty: int, price_unit_qty: int) -> int:
+    """Cost expressed on the same basis as the selling price (per piece, or per kg/L)."""
+    return int(round(cost_paise * price_unit_qty / float(cost_unit_qty or 1)))
 
 
 def detect_store_anomalies(
@@ -98,7 +128,8 @@ def detect_store_anomalies(
             """
             SELECT DISTINCT ON (gi.product_id)
                 gi.product_id,
-                gi.unit_cost_paise
+                gi.unit_cost_paise,
+                gi.cost_unit_qty
             FROM grn_items gi
             JOIN goods_receipts gr ON gr.id = gi.grn_id
             WHERE gr.store_id = %s
@@ -106,7 +137,9 @@ def detect_store_anomalies(
             """,
             (store_id,),
         )
-        grn_cost_map = {r["product_id"]: int(r["unit_cost_paise"]) for r in cur.fetchall()}
+        grn_cost_map = {
+            r["product_id"]: (int(r["unit_cost_paise"]), int(r["cost_unit_qty"] or 1)) for r in cur.fetchall()
+        }
 
         # 5. Load Store Products with inventory levels & preferred supplier
         cur.execute(
@@ -117,6 +150,8 @@ def detect_store_anomalies(
                 sp.online_price_paise,
                 sp.mrp_paise,
                 sp.cost_paise,
+                sp.cost_unit_qty,
+                sp.price_unit_qty,
                 sp.online_buffer,
                 sp.reorder_point,
                 sp.reorder_qty,
@@ -132,7 +167,10 @@ def detect_store_anomalies(
                 sup.supplier_cost_paise,
                 sup.lead_time_days,
                 sup.moq,
-                sup.pack_qty
+                sup.pack_qty,
+                sup.supplier_cost_unit_qty,
+                sup.purchase_unit_qty,
+                sup.purchase_unit_label
             FROM store_products sp
             JOIN products p ON p.id = sp.product_id
             LEFT JOIN stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
@@ -143,7 +181,10 @@ def detect_store_anomalies(
                     sprod.cost_paise as supplier_cost_paise,
                     sprod.lead_time_days,
                     sprod.moq,
-                    sprod.pack_qty
+                    sprod.pack_qty,
+                    sprod.cost_unit_qty as supplier_cost_unit_qty,
+                    sprod.purchase_unit_qty,
+                    sprod.purchase_unit_label
                 FROM supplier_products sprod
                 JOIN suppliers s ON s.id = sprod.supplier_id
                 WHERE sprod.product_id = sp.product_id AND s.active = true
@@ -163,19 +204,28 @@ def detect_store_anomalies(
         reserved = int(p["reserved"])
         open_po_qty = open_po_map.get(pid, 0)
         base_price = int(p["price_paise"])
+        unit = p.get("unit") or "piece"
+        loose = _is_loose(unit)
+        price_unit_qty = int(p.get("price_unit_qty") or 1)
 
         # Cost Resolution Chain (C9):
         # 1. store_products.cost_paise
         # 2. Latest GRN cost
         # 3. Preferred supplier cost
         # 4. None (NEVER invent 0.75 * price)
+        # Each source carries its own cost_unit_qty (per piece, or per kg/L).
         cost_paise = None
+        cost_unit_qty = 1
         if p["cost_paise"] and p["cost_paise"] > 0:
-            cost_paise = int(p["cost_paise"])
-        elif pid in grn_cost_map and grn_cost_map[pid] > 0:
-            cost_paise = grn_cost_map[pid]
+            cost_paise, cost_unit_qty = int(p["cost_paise"]), int(p.get("cost_unit_qty") or 1)
+        elif pid in grn_cost_map and grn_cost_map[pid][0] > 0:
+            cost_paise, cost_unit_qty = grn_cost_map[pid]
         elif p["supplier_cost_paise"] and p["supplier_cost_paise"] > 0:
-            cost_paise = int(p["supplier_cost_paise"])
+            cost_paise, cost_unit_qty = int(p["supplier_cost_paise"]), int(p.get("supplier_cost_unit_qty") or 1)
+        # cost on the selling-price basis, for margin floors
+        cost_per_price_unit = (
+            _cost_per_price_unit(cost_paise, cost_unit_qty, price_unit_qty) if cost_paise is not None else None
+        )
 
         missing_fields: List[str] = []
         if cost_paise is None:
@@ -207,7 +257,8 @@ def detect_store_anomalies(
             missing_fields.append("lead_time_days")
 
         moq = int(p["moq"] or 1)
-        pack_qty = int(p["pack_qty"] or 1)
+        # Order in whole supplier bags/boxes when known (a 50 kg bori = 50,000 g)
+        pack_qty = int(p.get("purchase_unit_qty") or p["pack_qty"] or 1)
 
         # Evidence payload (C13)
         evidence = {
@@ -239,25 +290,39 @@ def detect_store_anomalies(
         # Do not propose PO if already pending in inbox or position > ROP (C2)
         if rop_info["trigger"] and p["supplier_id"] and (pid not in products_pending_stockout):
             reorder_qty = rop_info["order_qty"]
-            unit_cost = cost_paise or int(p["supplier_cost_paise"] or 0)
-            total_cost = reorder_qty * unit_cost if unit_cost else 0
+            # cost_paise already falls back to GRN cost and supplier cost; None means truly unknown.
+            unit_cost = cost_paise
+            # never show a fake ₹0
+            total_cost = line_total(reorder_qty, unit_cost, cost_unit_qty) if unit_cost is not None else None
 
             # Autonomy check: low_data, missing cost, or missing lead time blocks auto-execute (C8, C9, C13)
             can_auto = not low_data and (cost_paise is not None) and not lead_time_missing
 
+            bags = ""
+            if p.get("purchase_unit_qty") and p.get("purchase_unit_label"):
+                n_bags = reorder_qty / float(p["purchase_unit_qty"])
+                bags = f" ({int(n_bags) if n_bags.is_integer() else round(n_bags, 1)} {p['purchase_unit_label']})"
             explanation = (
-                f"Product '{p['product_name']}' inventory position is {rop_info['position']} units "
-                f"({on_hand} on hand - {reserved} reserved + {open_po_qty} on order), below ROP {rop_info['rop']}. "
-                f"Daily sales: {ads:.2f} units/day. Reorder {reorder_qty} units from {p['supplier_name']}."
+                f"'{p['product_name']}' stock position is {_fmt_qty(rop_info['position'], unit)} "
+                f"({_fmt_qty(on_hand, unit)} on hand - {_fmt_qty(reserved, unit)} held for orders + "
+                f"{_fmt_qty(open_po_qty, unit)} on order), below the reorder point of {_fmt_qty(rop_info['rop'], unit)}. "
+                f"Selling {_rate_text(ads, unit)}. Reorder {_fmt_qty(reorder_qty, unit)}{bags} from {p['supplier_name']}."
             )
             if lead_time_missing:
                 explanation += " (Supplier lead time not set — using default 3 days; verify before issuing)."
             if low_data:
                 explanation += f" (Low sales data: observed {days_observed} days, {sales_events_count} sales)."
 
-            # Revenue at risk formula (C12): ADS * max(0, L - days_of_cover) * price
+            # Revenue at risk (C12): ADS * max(0, L - days_of_cover) * price.
+            # Only meaningful with a real lead time; with the assumed default it would be a made-up figure.
             days_of_cover = rop_info["doc"]
-            revenue_at_risk_paise = int(math.ceil(ads * max(0.0, float(lead_time) - float(days_of_cover)) * base_price))
+            if lead_time_missing:
+                revenue_at_risk_paise = None
+            else:
+                # ads is in base units (grams for loose) and price is per price_unit_qty (per kg)
+                revenue_at_risk_paise = int(math.ceil(
+                    ads * max(0.0, float(lead_time) - float(days_of_cover)) * base_price / float(price_unit_qty)
+                ))
 
             proposed_actions.append({
                 "detector_type": "stockout_risk",
@@ -269,7 +334,9 @@ def detect_store_anomalies(
                     "supplier_id": p["supplier_id"],
                     "supplier_name": p["supplier_name"],
                     "order_qty": reorder_qty,
+                    "unit": unit,
                     "unit_cost_paise": unit_cost,
+                    "cost_unit_qty": cost_unit_qty,
                     "total_cost_paise": total_cost,
                     "current_on_hand": on_hand,
                     "reserved": reserved,
@@ -296,11 +363,13 @@ def detect_store_anomalies(
         is_in_cooldown = (pid in products_markdown_cooldown) or (pid in products_with_active_markdown)
         effective_no_sale_days = days_since_last_sale if days_since_last_sale is not None else days_in_stock_without_sale
 
-        if not is_in_cooldown and on_hand >= dead_stock_min_units and effective_no_sale_days is not None:
+        # "5 units" for packed goods means 5 kg for loose goods, not 5 grams
+        min_dead_qty = dead_stock_min_units * (1000 if loose else 1)
+        if not is_in_cooldown and on_hand >= min_dead_qty and effective_no_sale_days is not None:
             if effective_no_sale_days >= slow_days_thresh:
                 is_dead = effective_no_sale_days >= dead_days_thresh
-                stock_value_cost = (on_hand * cost_paise) if cost_paise else None
-                stock_value_price = on_hand * base_price
+                stock_value_cost = line_total(on_hand, cost_paise, cost_unit_qty) if cost_paise else None
+                stock_value_price = line_total(on_hand, base_price, price_unit_qty)
                 qualifying_value = stock_value_cost if stock_value_cost is not None else stock_value_price
 
                 if qualifying_value >= dead_stock_min_value_paise:
@@ -312,11 +381,13 @@ def detect_store_anomalies(
 
                     # Margin Floor Check (C6):
                     # min_price_paise = round(cost_paise * (1 + min_margin_pct/100))
-                    can_auto = not low_data and (cost_paise is not None)
+                    # For dead/slow stock the evidence IS the long no-sale period (>= slow_days_thresh
+                    # of stock on hand), so the generic "few sales events" low_data flag doesn't apply here.
+                    can_auto = cost_paise is not None
                     price_floor_blocked = False
 
-                    if cost_paise is not None:
-                        min_price_paise = int(round(cost_paise * (1.0 + (min_margin_pct / 100.0))))
+                    if cost_per_price_unit is not None:
+                        min_price_paise = int(round(cost_per_price_unit * (1.0 + (min_margin_pct / 100.0))))
                         if min_price_paise >= base_price:
                             # Floor is above or equal to current price; cannot markdown without breaking margin
                             price_floor_blocked = True
@@ -327,18 +398,33 @@ def detect_store_anomalies(
                         new_price = raw_new_price
                         can_auto = False  # Cost unknown => requires human approval
 
+                    # Never propose a "markdown" that raises or keeps the price customers pay online today.
+                    current_online = p["online_price_paise"] if p["online_price_paise"] is not None else base_price
+                    if not price_floor_blocked and new_price >= current_online:
+                        price_floor_blocked = True
+
                     if not price_floor_blocked:
-                        tied_up_capital = stock_value_cost if stock_value_cost is not None else stock_value_price
-                        
+                        # Report the discount that is actually applied (after the margin-floor clamp).
+                        discount_pct = int(math.floor((base_price - new_price) * 100.0 / base_price))
+                        if discount_pct < 1:
+                            price_floor_blocked = True  # floor leaves <1% room: not a meaningful markdown
+
+                    if not price_floor_blocked:
+                        if stock_value_cost is not None:
+                            value_text = f"₹{stock_value_cost/100:.2f} at cost"
+                        else:
+                            value_text = f"₹{stock_value_price/100:.2f} at selling price; cost not set"
+
                         if days_since_last_sale is not None:
                             sales_context = f"Zero sales in {effective_no_sale_days} days"
                         else:
                             stocked_on = vel["first_stock_at"].strftime('%Y-%m-%d') if vel.get("first_stock_at") else "intake"
                             sales_context = f"Zero sales since stocked on {stocked_on} ({effective_no_sale_days} days without sale)"
 
+                        per = ("/L" if unit == "ml" else "/kg") if loose else ""
                         exp_text = (
-                            f"{sales_context} with {on_hand} units on hand (₹{tied_up_capital/100:.2f} value). "
-                            f"Propose {discount_pct}% markdown from base ₹{base_price/100:.2f} to ₹{new_price/100:.2f} "
+                            f"{sales_context} with {_fmt_qty(on_hand, unit)} on hand ({value_text}). "
+                            f"Propose {discount_pct}% markdown from base ₹{base_price/100:.2f}{per} to ₹{new_price/100:.2f}{per} "
                             f"for {markdown_duration_days} days to accelerate sell-through."
                         )
                         if cost_paise is None:
@@ -352,13 +438,16 @@ def detect_store_anomalies(
                                 "product_id": pid,
                                 "product_name": p["product_name"],
                                 "base_price_paise": base_price,
-                                "current_price_paise": p["online_price_paise"] or base_price,
+                                "current_price_paise": current_online,
                                 "new_price_paise": new_price,
                                 "discount_pct": discount_pct,
                                 "markdown_duration_days": markdown_duration_days,
                                 "on_hand": on_hand,
+                                "unit": unit,
+                                "price_unit_qty": price_unit_qty,
                                 "days_no_sale": effective_no_sale_days,
                                 "cost_paise": cost_paise,
+                                "cost_unit_qty": cost_unit_qty,
                                 "missing": missing_fields,
                                 "low_data": low_data,
                                 "evidence": evidence,
@@ -367,8 +456,12 @@ def detect_store_anomalies(
                             "confidence": None,
                             "impact_estimate": {
                                 "stock_value_at_cost_paise": stock_value_cost,
+                                "stock_value_at_selling_price_paise": stock_value_price,
                                 "discount_paise_per_unit": base_price - new_price,
-                                "margin_per_unit_after_markdown_paise": (new_price - cost_paise) if cost_paise else None,
+                                # per piece, or per kg/L for loose goods (same basis as the price)
+                                "margin_per_unit_after_markdown_paise": (
+                                    (new_price - cost_per_price_unit) if cost_per_price_unit is not None else None
+                                ),
                             },
                         })
 
@@ -385,7 +478,7 @@ def detect_store_anomalies(
                     "evidence": evidence,
                 },
                 "explanation": (
-                    f"Product '{p['product_name']}' has negative on-hand balance ({on_hand}). "
+                    f"Product '{p['product_name']}' has negative stock ({_fmt_qty(on_hand, unit)}). "
                     f"Physical sales exceeded recorded stock. Physical inventory count required."
                 ),
                 "confidence": None,
@@ -407,6 +500,9 @@ def detect_store_anomalies(
                 sp.price_paise,
                 sp.online_price_paise,
                 sp.cost_paise as sp_cost_paise,
+                sp.cost_unit_qty as sp_cost_unit_qty,
+                sp.price_unit_qty,
+                p.unit,
                 COALESCE(sl.on_hand, 0) as total_on_hand
             FROM batches b
             JOIN products p ON p.id = b.product_id
@@ -427,7 +523,18 @@ def detect_store_anomalies(
         total_on_hand = int(b["total_on_hand"])
         batch_qty = int(b["current_qty"])
         base_price = int(b["price_paise"])
-        batch_cost = int(b["cost_paise"] or b["sp_cost_paise"] or 0) or None
+        unit = b.get("unit") or "piece"
+        price_unit_qty = int(b.get("price_unit_qty") or 1)
+        if b["cost_paise"]:
+            batch_cost, batch_cost_uq = int(b["cost_paise"]), int(b.get("cost_unit_qty") or 1)
+        elif b["sp_cost_paise"]:
+            batch_cost, batch_cost_uq = int(b["sp_cost_paise"]), int(b.get("sp_cost_unit_qty") or 1)
+        else:
+            batch_cost, batch_cost_uq = None, 1
+        batch_value_at_cost = line_total(batch_qty, batch_cost, batch_cost_uq) if batch_cost else None
+        batch_cost_per_price_unit = (
+            _cost_per_price_unit(batch_cost, batch_cost_uq, price_unit_qty) if batch_cost else None
+        )
 
         # Expired Batch: Must write off stock (C11)
         if days_left < 0:
@@ -448,11 +555,11 @@ def detect_store_anomalies(
                 },
                 "explanation": (
                     f"Batch '{b['batch_number']}' of '{b['product_name']}' expired {abs(days_left)} days ago "
-                    f"({batch_qty} units). Propose write-off to prevent illegal or hazardous sale."
+                    f"({_fmt_qty(batch_qty, unit)}). Propose write-off to prevent illegal or hazardous sale."
                 ),
                 "confidence": None,
                 "impact_estimate": {
-                    "value_at_risk_paise": (batch_qty * batch_cost) if batch_cost else None,
+                    "value_at_risk_paise": batch_value_at_cost,
                 },
             })
             continue
@@ -468,7 +575,7 @@ def detect_store_anomalies(
             can_auto = batch_cost is not None
             floor_blocked = False
             if batch_cost is not None:
-                min_price_paise = int(round(batch_cost * (1.0 + (min_margin_pct / 100.0))))
+                min_price_paise = int(round(batch_cost_per_price_unit * (1.0 + (min_margin_pct / 100.0))))
                 if min_price_paise >= base_price:
                     floor_blocked = True
                 else:
@@ -476,6 +583,16 @@ def detect_store_anomalies(
             else:
                 new_price = raw_new_price
                 can_auto = False
+
+            # Never "mark down" to a price at or above what customers already pay online.
+            current_online = b["online_price_paise"] if b["online_price_paise"] is not None else base_price
+            if not floor_blocked and new_price >= current_online:
+                floor_blocked = True
+            if not floor_blocked:
+                # Actual discount after the margin-floor clamp, not the policy target.
+                discount_pct = int(math.floor((base_price - new_price) * 100.0 / base_price))
+                if discount_pct < 1:
+                    floor_blocked = True
 
             if not floor_blocked:
                 proposed_actions.append({
@@ -491,7 +608,7 @@ def detect_store_anomalies(
                         "days_until_expiry": days_left,
                         "current_qty": batch_qty,
                         "base_price_paise": base_price,
-                        "current_price_paise": b["online_price_paise"] or base_price,
+                        "current_price_paise": current_online,
                         "new_price_paise": new_price,
                         "discount_pct": discount_pct,
                         "markdown_duration_days": min(markdown_duration_days, max(1, days_left)),
@@ -500,14 +617,16 @@ def detect_store_anomalies(
                     },
                     "explanation": (
                         f"Batch '{b['batch_number']}' of '{b['product_name']}' expires in {days_left} days "
-                        f"({batch_qty} units, {batch_share*100:.0f}% of store stock). "
+                        f"({_fmt_qty(batch_qty, unit)}, {batch_share*100:.0f}% of store stock). "
                         f"Propose promotional markdown of {discount_pct}% (₹{new_price/100:.2f}) to avoid expiry shrinkage."
                     ),
                     "confidence": None,
                     "impact_estimate": {
-                        "value_at_risk_paise": (batch_qty * batch_cost) if batch_cost else None,
+                        "value_at_risk_paise": batch_value_at_cost,
                         "discount_paise_per_unit": base_price - new_price,
-                        "margin_per_unit_after_markdown_paise": (new_price - batch_cost) if batch_cost else None,
+                        "margin_per_unit_after_markdown_paise": (
+                            (new_price - batch_cost_per_price_unit) if batch_cost else None
+                        ),
                     },
                 })
         elif batch_share < expiry_markdown_min_share:
@@ -529,12 +648,12 @@ def detect_store_anomalies(
                 },
                 "explanation": (
                     f"Batch '{b['batch_number']}' of '{b['product_name']}' expires in {days_left} days "
-                    f"({batch_qty} of {total_on_hand} units, {batch_share*100:.0f}%). "
+                    f"({_fmt_qty(batch_qty, unit)} of {_fmt_qty(total_on_hand, unit)}, {batch_share*100:.0f}%). "
                     f"Rotate stock to front of shelf (FEFO check); markdown not recommended for minority batch."
                 ),
                 "confidence": None,
                 "impact_estimate": {
-                    "value_at_risk_paise": (batch_qty * batch_cost) if batch_cost else None,
+                    "value_at_risk_paise": batch_value_at_cost,
                 },
             })
 

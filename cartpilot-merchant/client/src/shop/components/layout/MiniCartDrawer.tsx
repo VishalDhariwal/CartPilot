@@ -7,7 +7,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { useCart } from "@/contexts/CartContext";
+import { cartLineKey, useCart } from "@/contexts/CartContext";
 import { formatINR } from "../../lib/format";
 import { QtyStepper } from "../common/QtyStepper";
 import { ImageWithFallback } from "../common/ImageWithFallback";
@@ -20,7 +20,8 @@ interface MiniCartDrawerProps {
 export function MiniCartDrawer({ open, onOpenChange }: MiniCartDrawerProps) {
   const { cart, updateQty, subtotalPaise, itemCount } = useCart();
 
-  const deliveryFee = cart?.deliveryFeePaise ?? 0;
+  // null/undefined = store doesn't deliver; 0 = free delivery
+  const deliveryFee = cart?.deliveryFeePaise;
   const minOrder = cart?.minOrderPaise || 0;
   const isBelowMin = minOrder > 0 && subtotalPaise < minOrder;
   const totalPaise = subtotalPaise;
@@ -105,7 +106,7 @@ export function MiniCartDrawer({ open, onOpenChange }: MiniCartDrawerProps) {
             <div className="space-y-3 pt-2">
               {cart.items.map((it) => (
                 <div
-                  key={it.productId}
+                  key={cartLineKey(it)}
                   className="flex items-center justify-between gap-3 p-2 rounded-lg hover:bg-slate-50/70 transition-colors"
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -118,7 +119,7 @@ export function MiniCartDrawer({ open, onOpenChange }: MiniCartDrawerProps) {
                     </div>
                     <div className="min-w-0">
                       <h5 className="text-xs font-semibold text-slate-900 truncate">
-                        {it.name}
+                        {it.name}{it.packLabel ? ` (${it.packLabel})` : ""}
                       </h5>
                       <div className="text-xs font-bold text-slate-800 mt-0.5">
                         {formatINR(it.pricePaise)}
@@ -129,7 +130,7 @@ export function MiniCartDrawer({ open, onOpenChange }: MiniCartDrawerProps) {
                   <div className="shrink-0">
                     <QtyStepper
                       qty={it.qty}
-                      onChange={(q) => updateQty(it.productId, q)}
+                      onChange={(q) => updateQty(cartLineKey(it), q)}
                       size="sm"
                     />
                   </div>
@@ -149,10 +150,12 @@ export function MiniCartDrawer({ open, onOpenChange }: MiniCartDrawerProps) {
                   {formatINR(subtotalPaise)}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span>Delivery fee (if you choose delivery)</span>
-                <span>{deliveryFee === 0 ? "Free delivery" : formatINR(deliveryFee)}</span>
-              </div>
+              {deliveryFee != null && (
+                <div className="flex justify-between">
+                  <span>Delivery fee (if you choose delivery)</span>
+                  <span>{deliveryFee === 0 ? "Free delivery" : formatINR(deliveryFee)}</span>
+                </div>
+              )}
               <div className="flex justify-between text-sm font-bold text-slate-900 pt-1.5 border-t border-slate-200">
                 <span>Total Amount</span>
                 <span>{formatINR(totalPaise)}</span>

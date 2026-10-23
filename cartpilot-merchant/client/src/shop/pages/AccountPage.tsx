@@ -59,7 +59,7 @@ export function AccountPage() {
               </span>
               <div className="flex items-center gap-2 font-semibold text-slate-800">
                 <Phone className="w-3.5 h-3.5 text-teal-700" />
-                <span>{user?.phone || "+91 98765 43210"}</span>
+                <span>{user?.phone}</span>
               </div>
             </div>
 
@@ -69,7 +69,7 @@ export function AccountPage() {
               </span>
               <div className="flex items-center gap-2 font-semibold text-slate-800">
                 <MapPin className="w-3.5 h-3.5 text-teal-700" />
-                <span className="truncate">{user?.address || custLoc.address}</span>
+                <span className="truncate">{user?.address || "No saved address yet"}</span>
               </div>
             </div>
           </div>

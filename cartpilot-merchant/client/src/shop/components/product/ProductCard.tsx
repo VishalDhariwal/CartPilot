@@ -8,6 +8,8 @@ import { PriceTag } from "./PriceTag";
 import { AvailabilityBadge } from "./AvailabilityBadge";
 import { QtyStepper } from "../common/QtyStepper";
 import { formatDistance } from "../../lib/format";
+import { isLoose, perUnitLabel } from "../../lib/loose";
+import { PackAddControl } from "./PackAddControl";
 
 interface ProductCardProps {
   item: ListingCard;
@@ -27,6 +29,7 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
   const cartItem = cart?.items.find((it) => it.productId === item.product_id);
   const qtyInCart = cartItem?.qty || 0;
   const isOutOfStock = item.availability === "out_of_stock";
+  const loose = isLoose(item.unit);
 
   const handleAdd = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -130,7 +133,24 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
           )}
         </div>
 
-        {/* Price & Action */}
+        {loose ? (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-baseline gap-1">
+              <PriceTag pricePaise={item.price_paise} mrpPaise={item.mrp_paise} size="sm" />
+              <span className="text-[11px] text-slate-500">{perUnitLabel(item.unit)}</span>
+            </div>
+            <PackAddControl
+              product={{ id: item.product_id, name: item.product_name || item.name, brand: item.brand, imageUrl: item.image_url }}
+              store={{ slug: item.store_slug, name: item.store_name, id: item.store_id }}
+              availability={item.availability}
+              ratePaise={item.price_paise}
+              unit={item.unit}
+              priceUnitQty={item.price_unit_qty || 1000}
+              packOptions={item.pack_options}
+            />
+          </div>
+        ) : (
+        /* Price & Action */
         <div className="flex items-center justify-between gap-2">
           <PriceTag
             pricePaise={item.price_paise}
@@ -166,6 +186,7 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
             )}
           </div>
         </div>
+        )}
       </div>
     </div>
   );

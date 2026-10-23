@@ -1,0 +1,99 @@
+import React, { useState } from "react";
+import { Plus } from "lucide-react";
+import { cartLineKey, useCart } from "@/contexts/CartContext";
+import { QtyStepper } from "../common/QtyStepper";
+import { formatINR } from "../../lib/format";
+import { packLabel, packOptionsOf, packPricePaise } from "../../lib/loose";
+
+interface PackAddControlProps {
+  product: { id: string; name: string; brand?: string; imageUrl?: string };
+  store: { slug: string; name: string; id?: string };
+  availability: string;
+  ratePaise: number;
+  unit?: string;
+  priceUnitQty?: number;
+  packOptions: unknown;
+  size?: "sm" | "md";
+}
+
+/** Pick a pack size (500 g / 1 kg / 5 kg) for a loose item, then add it like a normal product. */
+export function PackAddControl({
+  product,
+  store,
+  availability,
+  ratePaise,
+  unit,
+  priceUnitQty = 1000,
+  packOptions,
+  size = "sm",
+}: PackAddControlProps) {
+  const { cart, addToCart, updateQty } = useCart();
+  const packs = packOptionsOf(packOptions);
+  const [pack, setPack] = useState<number>(packs[0] || 0);
+
+  if (!packs.length) {
+    return <span className="text-[11px] text-slate-400">Available at the store counter</span>;
+  }
+  if (availability === "out_of_stock") {
+    return <span className="text-xs font-medium text-slate-400 px-3 py-1 bg-slate-100 rounded-md">Out of stock</span>;
+  }
+
+  const price = packPricePaise(pack, ratePaise, priceUnitQty);
+  const key = cartLineKey({ productId: product.id, packQty: pack });
+  const line = cart?.storeSlug === store.slug ? cart.items.find((it) => cartLineKey(it) === key) : undefined;
+
+  const handleAdd = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const itemMeta = {
+      productId: product.id,
+      name: product.name,
+      brand: product.brand,
+      pricePaise: price,
+      availability,
+      imageUrl: product.imageUrl,
+      packQty: pack,
+      packLabel: packLabel(pack, unit),
+      unit,
+      ratePaise,
+    };
+    const res = addToCart(store, itemMeta, 1);
+    if (res.conflict) {
+      window.dispatchEvent(
+        new CustomEvent("cartpilot-store-conflict", {
+          detail: { currentStore: res.currentStore, newStore: res.newStore, store, item: itemMeta },
+        })
+      );
+    }
+  };
+
+  const h = size === "sm" ? "h-8" : "h-10";
+  return (
+    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+      <select
+        value={pack}
+        onChange={(e) => setPack(Number(e.target.value))}
+        className={`${h} rounded-lg border border-slate-200 bg-white px-1.5 text-xs font-semibold text-slate-700`}
+        aria-label="Pack size"
+      >
+        {packs.map((p) => (
+          <option key={p} value={p}>
+            {packLabel(p, unit)} · {formatINR(packPricePaise(p, ratePaise, priceUnitQty))}
+          </option>
+        ))}
+      </select>
+      {line ? (
+        <QtyStepper qty={line.qty} onChange={(q) => updateQty(key, q)} size={size} />
+      ) : (
+        <button
+          type="button"
+          onClick={handleAdd}
+          className={`${h} px-3 rounded-lg text-xs font-bold text-teal-800 bg-teal-50 border border-teal-600/30 hover:bg-teal-700 hover:text-white transition-all shadow-sm flex items-center gap-1 active:scale-95`}
+        >
+          <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+          <span>ADD</span>
+        </button>
+      )}
+    </div>
+  );
+}

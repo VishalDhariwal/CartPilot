@@ -1,12 +1,12 @@
 import React, { useEffect } from "react";
-import { Route, Switch, useLocation } from "wouter";
+import { Redirect, Route, Switch, useLocation } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
-import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { AuthProvider, useAuth, useStaffAuth } from "./contexts/AuthContext";
 import { CartProvider } from "./contexts/CartContext";
 
 // Merchant & Store Admin Pages
@@ -20,6 +20,9 @@ import StoreSettingsPage from "./pages/store-admin/StoreSettingsPage";
 import StoreOrdersBoard from "./pages/store-admin/StoreOrdersBoard";
 import OpsAgentInboxPage from "./pages/store-admin/OpsAgentInboxPage";
 import ProcurementPage from "./pages/store-admin/ProcurementPage";
+import StoreOverviewPage from "./pages/store-admin/StoreOverviewPage";
+import StoreAdminLayout, { RequireStoreRole } from "./pages/store-admin/StoreAdminLayout";
+import TeamPage from "./pages/store-admin/TeamPage";
 import FakeRazorpayCheckout from "./pages/checkout/FakeRazorpayCheckout";
 
 // Consumer Storefront Architecture
@@ -47,19 +50,14 @@ const queryClient = new QueryClient({
   },
 });
 
+// Store management requires a STAFF sign-in (owner / manager / staff). A shopper sign-in never counts.
 function RequireStaff({ children }: { children: React.ReactNode }) {
-  const { user, isAuthenticated } = useAuth();
+  const { isAuthenticated } = useStaffAuth();
   const [, setLocation] = useLocation();
-
-  const isStaff = isAuthenticated && (user?.kind === "staff" || user?.role === "merchant");
-
   useEffect(() => {
-    if (!isStaff) {
-      setLocation("/auth");
-    }
-  }, [isStaff, setLocation]);
-
-  if (!isStaff) return null;
+    if (!isAuthenticated) setLocation("/auth");
+  }, [isAuthenticated, setLocation]);
+  if (!isAuthenticated) return null;
   return <>{children}</>;
 }
 
@@ -77,97 +75,105 @@ function RequireCustomer({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+// One persistent layout per area: the header/sidebar stays mounted while pages change,
+// so navigation doesn't flash or refetch the chrome.
+// Each admin page checks the person's role in the active store (the API enforces the same rules).
+function adminPage(path: string, Page: React.ComponentType) {
+  return function GuardedAdminPage() {
+    return (
+      <RequireStoreRole path={path}>
+        <Page />
+      </RequireStoreRole>
+    );
+  };
+}
+const AdminOverview = adminPage("/store-admin", StoreOverviewPage);
+const AdminPos = adminPage("/store-admin/pos", PosScreen);
+const AdminOrders = adminPage("/store-admin/orders", StoreOrdersBoard);
+const AdminOps = adminPage("/store-admin/ops", OpsAgentInboxPage);
+const AdminProcurement = adminPage("/store-admin/procurement", ProcurementPage);
+const AdminProducts = adminPage("/store-admin/products", ProductsListingsPage);
+const AdminInventory = adminPage("/store-admin/inventory", InventoryPage);
+const AdminCounts = adminPage("/store-admin/counts", CountSessionsPage);
+const AdminSettings = adminPage("/store-admin/settings", StoreSettingsPage);
+const AdminTeam = adminPage("/store-admin/team", TeamPage);
+
+// One persistent layout per area: the header/sidebar stays mounted while pages change,
+// so navigation doesn't flash or refetch the chrome.
+function StoreAdminRoutes() {
+  return (
+    <RequireStaff>
+      <StoreAdminLayout>
+        <Switch>
+          <Route path="/store-admin/pos" component={AdminPos} />
+          <Route path="/store-admin/orders" component={AdminOrders} />
+          <Route path="/store-admin/ops" component={AdminOps} />
+          <Route path="/store-admin/procurement" component={AdminProcurement} />
+          {/* Setup wizard is open to any signed-in staff account: a brand-new owner has no store (and no role) yet. */}
+          <Route path="/store-admin/onboarding" component={OnboardingWizard} />
+          <Route path="/store-admin/products" component={AdminProducts} />
+          <Route path="/store-admin/inventory" component={AdminInventory} />
+          <Route path="/store-admin/counts" component={AdminCounts} />
+          <Route path="/store-admin/settings" component={AdminSettings} />
+          <Route path="/store-admin/team" component={AdminTeam} />
+          <Route path="/store-admin" component={AdminOverview} />
+          <Route>
+            <Redirect to="/store-admin" />
+          </Route>
+        </Switch>
+      </StoreAdminLayout>
+    </RequireStaff>
+  );
+}
+
+function ShopRoutes() {
+  return (
+    <ShopLayout>
+      <Switch>
+        <Route path="/" component={HomePage} />
+        <Route path="/market"><Redirect to="/" /></Route>
+        <Route path="/buyer"><Redirect to="/" /></Route>
+        <Route path="/buyer/*"><Redirect to="/" /></Route>
+        <Route path="/search">{() => <SearchPage />}</Route>
+        <Route path="/c/:categoryId">{(params) => <SearchPage categoryId={params.categoryId} />}</Route>
+        <Route path="/p/:productId" component={ProductPage} />
+        <Route path="/s/:slug" component={StorePage} />
+        <Route path="/cart" component={CartPage} />
+        <Route path="/checkout" component={CheckoutPage} />
+        <Route path="/orders/:id">
+          <RequireCustomer>
+            <OrderTrackingPage />
+          </RequireCustomer>
+        </Route>
+        <Route path="/orders">
+          <RequireCustomer>
+            <OrdersListPage />
+          </RequireCustomer>
+        </Route>
+        <Route path="/assistant" component={AssistantPage} />
+        <Route path="/login" component={LoginPage} />
+        <Route path="/account">
+          <RequireCustomer>
+            <AccountPage />
+          </RequireCustomer>
+        </Route>
+        <Route component={NotFoundPage} />
+      </Switch>
+    </ShopLayout>
+  );
+}
+
 function AppRoutes() {
   return (
     <Switch>
-      {/* Merchant Authentication */}
       <Route path="/auth" component={Auth} />
-
-      {/* Legacy Redirects */}
-      <Route path="/buyer" component={() => <ShopLayout><HomePage /></ShopLayout>} />
-      <Route path="/buyer/*" component={() => <ShopLayout><HomePage /></ShopLayout>} />
-      <Route path="/merchant" component={() => <RequireStaff><PosScreen /></RequireStaff>} />
-      <Route path="/merchant/*" component={() => <RequireStaff><PosScreen /></RequireStaff>} />
-
-      {/* Store Admin (Protected by RequireStaff) */}
-      <Route path="/store-admin/pos" component={() => <RequireStaff><PosScreen /></RequireStaff>} />
-      <Route path="/store-admin/orders" component={() => <RequireStaff><StoreOrdersBoard /></RequireStaff>} />
-      <Route path="/store-admin/ops" component={() => <RequireStaff><OpsAgentInboxPage /></RequireStaff>} />
-      <Route path="/store-admin/procurement" component={() => <RequireStaff><ProcurementPage /></RequireStaff>} />
-      <Route path="/store-admin/onboarding" component={() => <RequireStaff><OnboardingWizard /></RequireStaff>} />
-      <Route path="/store-admin/products" component={() => <RequireStaff><ProductsListingsPage /></RequireStaff>} />
-      <Route path="/store-admin/inventory" component={() => <RequireStaff><InventoryPage /></RequireStaff>} />
-      <Route path="/store-admin/counts" component={() => <RequireStaff><CountSessionsPage /></RequireStaff>} />
-      <Route path="/store-admin/settings" component={() => <RequireStaff><StoreSettingsPage /></RequireStaff>} />
-      <Route path="/store-admin" component={() => <RequireStaff><PosScreen /></RequireStaff>} />
-
-      {/* Legacy payment simulation routes */}
       <Route path="/pay" component={FakeRazorpayCheckout} />
       <Route path="/checkout/pay" component={FakeRazorpayCheckout} />
-
-      {/* Consumer Storefront Routes (wrapped in ShopLayout) */}
-      <Route path="/" component={() => <ShopLayout><HomePage /></ShopLayout>} />
-      <Route path="/market" component={() => <ShopLayout><HomePage /></ShopLayout>} />
-      <Route path="/search" component={() => <ShopLayout><SearchPage /></ShopLayout>} />
-      <Route path="/c/:categoryId">
-        {(params) => (
-          <ShopLayout>
-            <SearchPage categoryId={params.categoryId} />
-          </ShopLayout>
-        )}
-      </Route>
-      <Route path="/p/:productId">
-        {() => (
-          <ShopLayout>
-            <ProductPage />
-          </ShopLayout>
-        )}
-      </Route>
-      <Route path="/s/:slug">
-        {() => (
-          <ShopLayout>
-            <StorePage />
-          </ShopLayout>
-        )}
-      </Route>
-      <Route path="/cart" component={() => <ShopLayout showCategoryStrip={false}><CartPage /></ShopLayout>} />
-      <Route path="/checkout" component={() => <ShopLayout showCategoryStrip={false}><CheckoutPage /></ShopLayout>} />
-      <Route path="/orders/:id">
-        {() => (
-          <ShopLayout>
-            <OrderTrackingPage />
-          </ShopLayout>
-        )}
-      </Route>
-      <Route path="/orders">
-        {() => (
-          <RequireCustomer>
-            <ShopLayout>
-              <OrdersListPage />
-            </ShopLayout>
-          </RequireCustomer>
-        )}
-      </Route>
-      <Route path="/assistant" component={() => <ShopLayout showCategoryStrip={false}><AssistantPage /></ShopLayout>} />
-      <Route path="/login" component={() => <ShopLayout showCategoryStrip={false}><LoginPage /></ShopLayout>} />
-      <Route path="/account">
-        {() => (
-          <RequireCustomer>
-            <ShopLayout>
-              <AccountPage />
-            </ShopLayout>
-          </RequireCustomer>
-        )}
-      </Route>
-
-      {/* 404 Catch-All Page */}
-      <Route>
-        {() => (
-          <ShopLayout>
-            <NotFoundPage />
-          </ShopLayout>
-        )}
-      </Route>
+      <Route path="/merchant"><Redirect to="/store-admin" /></Route>
+      <Route path="/merchant/*"><Redirect to="/store-admin" /></Route>
+      <Route path="/store-admin" component={StoreAdminRoutes} />
+      <Route path="/store-admin/*" component={StoreAdminRoutes} />
+      <Route component={ShopRoutes} />
     </Switch>
   );
 }

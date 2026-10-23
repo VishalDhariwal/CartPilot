@@ -14,6 +14,7 @@ from backend.core.errors import ConflictError, NotFoundError, PlatformError
 from backend.core.ids import new_id
 from backend.core.outbox import emit
 from backend.inventory.availability import compute_availability
+from psycopg2.extras import Json
 
 router = APIRouter(prefix="/api/stores/{store_id}", tags=["Store Catalog & Listings"])
 
@@ -41,6 +42,18 @@ class UpdateStoreProductRequest(BaseModel):
     reorder_point: Optional[int] = Field(None, ge=0)
     reorder_qty: Optional[int] = Field(None, ge=0)
     active: Optional[bool] = None
+    # Loose goods only (grams/ml): sizes sold online, and the counter's quick-weight buttons
+    pack_options: Optional[List[int]] = None
+    quick_weights: Optional[List[int]] = None
+
+
+def _clean_sizes(values: List[int], label: str) -> List[int]:
+    out = sorted({int(v) for v in values})
+    if len(out) > 8:
+        raise PlatformError(f"At most 8 {label}", code="TOO_MANY_SIZES")
+    if any(v < 10 or v > 100000 for v in out):
+        raise PlatformError(f"{label.capitalize()} must be between 10 g and 100 kg", code="INVALID_SIZE")
+    return out
 
 
 class BulkListingFilter(BaseModel):
@@ -87,7 +100,7 @@ async def upload_catalog_csv(
 
     job_id = new_id("imp")
 
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -120,7 +133,7 @@ def get_import_job_details(
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
     """Retrieves status and match summary counts for an import job."""
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM import_jobs WHERE id = %s AND store_id = %s;", (job_id, store_id))
             job = cur.fetchone()
@@ -138,7 +151,7 @@ def get_import_job_rows(
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
     """Retrieves rows for review (e.g. match_type=suggested)."""
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             query = "SELECT * FROM import_rows WHERE job_id = %s"
             params: List[Any] = [job_id]
@@ -160,7 +173,7 @@ def resolve_import_rows(
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
 ):
     """Applies resolution decisions (accept_suggestion, create_new, skip) to suggested rows."""
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             for item in req.resolutions:
                 update_fields = ["resolution = %s"]
@@ -188,7 +201,7 @@ def commit_catalog_import(
     Applies the import job to store inventory and master products.
     Idempotent.
     """
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         committed_job = commit_import_job(
             conn,
             tenant_id=store_ctx.tenant_id,
@@ -234,7 +247,7 @@ def list_store_products(
 
     where_sql = " AND ".join(conditions)
 
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             count_sql = f"""
                 SELECT COUNT(*) FROM store_products sp
@@ -269,6 +282,9 @@ def list_store_products(
                     sp.max_online_qty,
                     sp.reorder_point,
                     sp.reorder_qty,
+                    sp.price_unit_qty,
+                    sp.pack_options,
+                    sp.quick_weights,
                     COALESCE(sl.on_hand, 0) as on_hand,
                     COALESCE(sl.reserved, 0) as reserved
                 FROM store_products sp
@@ -313,6 +329,9 @@ def list_store_products(
             "online_buffer": r["online_buffer"],
             "effective_buffer": avail.effective_buffer,
             "max_online_qty": r["max_online_qty"],
+            "price_unit_qty": r["price_unit_qty"],
+            "pack_options": r["pack_options"],
+            "quick_weights": r["quick_weights"],
             "on_hand": r["on_hand"],
             "reserved": r["reserved"],
             "available_qty": avail.available_qty,
@@ -335,13 +354,26 @@ def update_store_product(
     if not update_data:
         return {"message": "No changes requested"}
 
+    for key, label in (("pack_options", "pack sizes"), ("quick_weights", "quick weights")):
+        if key in update_data:
+            update_data[key] = Json(_clean_sizes(update_data[key], label)) if update_data[key] else None
+
     set_clauses = [f"{k} = %s" for k in update_data.keys()]
     set_clauses.append("updated_at = now()")
     params = list(update_data.values())
     params.extend([store_id, product_id])
 
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
+            if "pack_options" in update_data or "quick_weights" in update_data:
+                cur.execute(
+                    "SELECT p.unit FROM products p WHERE p.id = %s;",
+                    (product_id,),
+                )
+                urow = cur.fetchone()
+                if urow and urow["unit"] not in ("g", "ml"):
+                    raise PlatformError("Pack sizes and quick weights are only for loose items sold by weight",
+                                        code="NOT_LOOSE")
             cur.execute(
                 "SELECT mrp_paise, price_paise, online_price_paise FROM store_products WHERE store_id = %s AND product_id = %s FOR UPDATE;",
                 (store_id, product_id),
@@ -411,7 +443,7 @@ def bulk_update_listing(
 
     where_sql = " AND ".join(conditions)
 
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 f"""

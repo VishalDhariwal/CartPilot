@@ -48,7 +48,81 @@ def get_csv_template() -> str:
         "SKU-ATT-001",
         "5",
     ])
+    # Loose item: unit kg (or litre); price/mrp/cost are per kg; stock is in kg (decimals OK)
+    writer.writerow([
+        "",
+        "Toor Dal (loose)",
+        "",
+        "Grocery & Staples",
+        "kg",
+        "",
+        "160.00",
+        "",
+        "138.00",
+        "42.5",
+        "SKU-TOOR-LOOSE",
+        "0",
+    ])
     return output.getvalue()
+
+
+# Loose goods in the CSV are written the way a shop thinks: unit "kg"/"litre", rate per kg/L,
+# stock in kg/L ("42.5"). We store them as grams/ml with prices per 1000 g/ml.
+LOOSE_UNIT_ALIASES = {
+    "kg": "g", "kgs": "g", "kilo": "g", "g": "g", "gm": "g", "gram": "g", "grams": "g", "loose": "g",
+    "l": "ml", "ltr": "ml", "litre": "ml", "liter": "ml", "ml": "ml",
+}
+PIECE_ALIASES = {"piece", "pieces", "pc", "pcs", "pack", "packet", "nos", "unit"}
+
+
+def parse_unit(value: Any) -> Tuple[Optional[str], int]:
+    """Returns (stored unit, price_unit_qty) or (None, 0) if unknown."""
+    u = str(value or "piece").strip().lower()
+    if u in PIECE_ALIASES:
+        return "piece", 1
+    if u in LOOSE_UNIT_ALIASES:
+        return LOOSE_UNIT_ALIASES[u], 1000
+    return None, 0
+
+
+def parse_stock(value: Any, unit: str) -> int:
+    """Pieces: whole number. Loose: kg/L with up to 3 decimals -> grams/ml."""
+    s = str(value if value is not None else "").strip() or "0"
+    try:
+        d = Decimal(s)
+    except Exception:
+        raise ValueError(f"Invalid stock '{value}'")
+    if d < 0:
+        raise ValueError("stock cannot be negative")
+    if unit == "piece":
+        if d != d.to_integral_value():
+            raise ValueError(f"stock for a packed item must be a whole number (got '{value}')")
+        return int(d)
+    grams = d * 1000
+    if grams != grams.to_integral_value():
+        raise ValueError(f"stock '{value}' has more than 3 decimals (kg/L)")
+    return int(grams)
+
+
+MAX_GST_PERCENT = Decimal("40")
+
+
+def parse_tax_rate_bps(value: Any) -> int:
+    """
+    Converts the CSV `tax_rate_percent` column to basis points.
+    The column is always a percentage: "18" -> 1800 bps, "0.25" -> 25 bps, "" -> 0.
+    Raises ValueError for non-numbers or values outside 0–40%.
+    """
+    tax_str = str(value if value is not None else "").strip().rstrip("%").strip()
+    if tax_str == "":
+        return 0
+    try:
+        dec_tax = Decimal(tax_str)
+    except Exception:
+        raise ValueError(f"Invalid tax_rate_percent '{value}' (expected a percentage like 5 or 18)")
+    if dec_tax < 0 or dec_tax > MAX_GST_PERCENT:
+        raise ValueError(f"tax_rate_percent {tax_str}% is outside the valid range 0–{MAX_GST_PERCENT}%")
+    return int((dec_tax * Decimal(100)).quantize(Decimal("1")))
 
 
 def normalize_product_key(brand: Optional[str], name: str, pack_size: Optional[Any], unit: str) -> str:
@@ -90,15 +164,15 @@ def parse_and_match_csv(
             ean = (raw_row.get("ean") or "").strip() or None
             brand = (raw_row.get("brand") or "").strip() or None
             cat_name = (raw_row.get("category") or "").strip().lower()
-            unit = (raw_row.get("unit") or "piece").strip().lower()
+            unit, _unit_qty = parse_unit(raw_row.get("unit"))
 
             error_msg = None
 
             # Validation
             if not name:
                 error_msg = "Product name is required"
-            elif unit not in ("piece", "g", "ml"):
-                error_msg = f"Invalid unit '{unit}'. Allowed units: piece, g, ml"
+            elif unit is None:
+                error_msg = f"Invalid unit '{raw_row.get('unit')}'. Use piece for packed items, kg or litre for loose items"
             elif cat_name not in cat_map:
                 error_msg = f"Category '{raw_row.get('category')}' not found. Please map to standard category."
 
@@ -120,13 +194,18 @@ def parse_and_match_csv(
                 except Exception:
                     error_msg = f"Invalid mrp_rupees '{mrp_str}'"
 
-            stock_str = raw_row.get("stock") or "0"
-            try:
-                stock_qty = int(stock_str)
-                if stock_qty < 0:
-                    error_msg = "stock cannot be negative"
-            except Exception:
-                error_msg = f"Invalid stock integer '{stock_str}'"
+            if not error_msg:
+                try:
+                    parse_stock(raw_row.get("stock"), unit)
+                except ValueError as stock_err:
+                    error_msg = str(stock_err)
+
+            # tax_rate_percent is ALWAYS a percentage (18 = 18%). No guessing that "1" means 100%.
+            if not error_msg:
+                try:
+                    parse_tax_rate_bps(raw_row.get("tax_rate_percent"))
+                except ValueError as tax_err:
+                    error_msg = str(tax_err)
 
             if error_msg:
                 summary["error"] += 1
@@ -155,7 +234,7 @@ def parse_and_match_csv(
                     match_type = "ean"
 
             # 2. Match by normalized_key
-            norm_key = normalize_product_key(brand, name, raw_row.get("pack_size"), unit)
+            norm_key = normalize_product_key(brand, name, raw_row.get("pack_size") if unit == "piece" else None, unit)
             if not matched_product_id:
                 cur.execute("SELECT id FROM products WHERE normalized_key = %s LIMIT 1;", (norm_key,))
                 m = cur.fetchone()
@@ -182,6 +261,25 @@ def parse_and_match_csv(
                         {"product_id": r["id"], "name": r["name"], "brand": r["brand"], "confidence": round(float(r["sm"]), 2)}
                         for r in trgm_matches
                     ]
+
+            # A packet and a loose item are different products: don't merge "Toor Dal 1kg pack" with loose toor dal.
+            if matched_product_id:
+                cur.execute("SELECT unit FROM products WHERE id = %s;", (matched_product_id,))
+                mu = cur.fetchone()
+                if mu and mu["unit"] != unit:
+                    summary["error"] += 1
+                    cur.execute(
+                        """
+                        INSERT INTO import_rows (
+                            id, job_id, tenant_id, row_no, raw, match_type, matched_product_id, error
+                        )
+                        VALUES (%s, %s, %s, %s, %s, 'error', NULL, %s);
+                        """,
+                        (row_id, job_id, tenant_id, row_no, json.dumps(raw_row),
+                         f"This matches an existing product sold as '{'pieces' if mu['unit'] == 'piece' else 'loose'}', "
+                         f"but the row says '{raw_row.get('unit')}'. Fix the unit or remove the barcode."),
+                    )
+                    continue
 
             summary[match_type] += 1
             cur.execute(
@@ -277,8 +375,8 @@ def commit_import_job(
             name = raw["name"].strip()
             brand = (raw.get("brand") or "").strip() or None
             ean = (raw.get("ean") or "").strip() or None
-            unit = (raw.get("unit") or "piece").strip().lower()
-            pack_size = int(raw.get("pack_size") or 1) if raw.get("pack_size") else None
+            unit, unit_qty = parse_unit(raw.get("unit"))
+            pack_size = int(raw.get("pack_size") or 1) if (raw.get("pack_size") and unit == "piece") else None
             cat_info = cat_map.get(raw.get("category", "").strip().lower(), {"id": "cat_grocery", "restricted": False})
             category_id = cat_info["id"]
             is_restricted = cat_info["restricted"]
@@ -286,17 +384,10 @@ def commit_import_job(
             price_paise = rupees_to_paise(raw.get("price_rupees", 0))
             mrp_paise = rupees_to_paise(raw["mrp_rupees"]) if raw.get("mrp_rupees") else None
             cost_paise = rupees_to_paise(raw["cost_rupees"]) if raw.get("cost_rupees") else None
-            stock_qty = int(raw.get("stock") or 0)
+            stock_qty = parse_stock(raw.get("stock"), unit)  # grams/ml for loose items
             store_sku = (raw.get("store_sku") or "").strip() or None
-            tax_str = str(raw.get("tax_rate_percent") or "0").strip()
-            try:
-                dec_tax = Decimal(tax_str)
-                if 0 < dec_tax <= 1:
-                    tax_rate_bps = int((dec_tax * Decimal(10000)).quantize(Decimal("1")))
-                else:
-                    tax_rate_bps = int((dec_tax * Decimal(100)).quantize(Decimal("1")))
-            except Exception:
-                tax_rate_bps = 0
+            # Same parser as validation; rows that failed it never reach commit (match_type='error').
+            tax_rate_bps = parse_tax_rate_bps(raw.get("tax_rate_percent"))
 
             if mrp_paise and price_paise > mrp_paise:
                 raise PlatformError(
@@ -343,18 +434,23 @@ def commit_import_job(
                 """
                 INSERT INTO store_products (
                     tenant_id, store_id, product_id, store_sku, price_paise,
-                    mrp_paise, cost_paise, tax_rate_bps, listed, active
+                    mrp_paise, cost_paise, tax_rate_bps, listed, active,
+                    price_unit_qty, cost_unit_qty
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, true)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s)
                 ON CONFLICT (store_id, product_id) DO UPDATE SET
                     store_sku = COALESCE(EXCLUDED.store_sku, store_products.store_sku),
                     price_paise = EXCLUDED.price_paise,
                     mrp_paise = COALESCE(EXCLUDED.mrp_paise, store_products.mrp_paise),
                     cost_paise = COALESCE(EXCLUDED.cost_paise, store_products.cost_paise),
+                    cost_unit_qty = CASE WHEN EXCLUDED.cost_paise IS NULL THEN store_products.cost_unit_qty
+                                         ELSE EXCLUDED.cost_unit_qty END,
+                    price_unit_qty = EXCLUDED.price_unit_qty,
                     tax_rate_bps = EXCLUDED.tax_rate_bps,
                     updated_at = now();
                 """,
-                (tenant_id, store_id, product_id, store_sku, price_paise, mrp_paise, cost_paise, tax_rate_bps, listed),
+                (tenant_id, store_id, product_id, store_sku, price_paise, mrp_paise, cost_paise, tax_rate_bps, listed,
+                 unit_qty, unit_qty),
             )
 
             # Check existing stock level for re-import logic (§10.2)

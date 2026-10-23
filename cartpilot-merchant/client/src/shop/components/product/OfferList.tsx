@@ -7,6 +7,8 @@ import { PriceTag } from "./PriceTag";
 import { AvailabilityBadge } from "./AvailabilityBadge";
 import { QtyStepper } from "../common/QtyStepper";
 import { formatDistance } from "../../lib/format";
+import { isLoose, perUnitLabel } from "../../lib/loose";
+import { PackAddControl } from "./PackAddControl";
 
 interface OfferListProps {
   offers: ListingOffer[];
@@ -111,14 +113,23 @@ export function OfferList({ offers, product, className = "" }: OfferListProps) {
               </div>
 
               <div className="flex items-center justify-between sm:justify-end gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
-                <PriceTag
-                  pricePaise={offer.price_paise}
-                  mrpPaise={offer.mrp_paise}
-                  size="md"
-                />
+                <div className="flex items-baseline gap-1">
+                  <PriceTag pricePaise={offer.price_paise} mrpPaise={offer.mrp_paise} size="md" />
+                  {isLoose(offer.unit) && <span className="text-xs text-slate-500">{perUnitLabel(offer.unit)}</span>}
+                </div>
 
                 <div className="shrink-0">
-                  {isOutOfStock ? (
+                  {isLoose(offer.unit) ? (
+                    <PackAddControl
+                      product={product}
+                      store={{ slug: offer.store_slug, name: offer.store_name, id: offer.store_id }}
+                      availability={offer.availability}
+                      ratePaise={offer.price_paise}
+                      unit={offer.unit}
+                      priceUnitQty={offer.price_unit_qty || 1000}
+                      packOptions={offer.pack_options}
+                    />
+                  ) : isOutOfStock ? (
                     <span className="text-xs font-medium text-slate-400 px-3 py-1 bg-slate-100 rounded-md">
                       Out of stock
                     </span>

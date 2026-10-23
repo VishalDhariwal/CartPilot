@@ -22,6 +22,21 @@ def haversine_distance_km(lat1: float, lng1: float, lat2: float, lng2: float) ->
     return round(r * c, 2)
 
 
+
+def _delivery_terms(modes, radius_km, lat, lng, fee_paise):
+    """
+    Delivery is only real when the store enabled it AND it can actually be fulfilled
+    (radius set and store location known) -- the same rules orders/service.py enforces.
+    Returns (modes_shown_to_customers, delivery_fee_paise or None when delivery is not offered).
+    A fee of 0 on a store that really delivers means free delivery; None means "no delivery".
+    """
+    modes = list(modes or [])
+    deliverable = "delivery" in modes and radius_km is not None and lat is not None and lng is not None
+    if not deliverable:
+        return [m for m in modes if m != "delivery"], None
+    return modes, int(fee_paise or 0)
+
+
 def is_open_at(
     opening_hours: Optional[Any],
     timezone_str: Optional[str] = "Asia/Kolkata",
@@ -172,7 +187,7 @@ def list_nearby_stores(
             modes = ["pickup"]
 
         deliv_radius = float(s["delivery_radius_km"]) if s.get("delivery_radius_km") is not None else None
-        delivery_fee_paise = int(s.get("delivery_fee_paise") or 0)
+        modes, delivery_fee_paise = _delivery_terms(modes, deliv_radius, s.get("lat"), s.get("lng"), s.get("delivery_fee_paise"))
         min_order_paise = int(s.get("min_order_paise") or 0)
 
         is_open, hours_status = is_open_at(s.get("opening_hours"), s.get("timezone", "Asia/Kolkata"))
@@ -247,7 +262,7 @@ def get_store_profile_by_slug(conn, slug: str) -> Dict[str, Any]:
         modes = ["pickup"]
 
     deliv_radius = float(store["delivery_radius_km"]) if store.get("delivery_radius_km") is not None else None
-    delivery_fee_paise = int(store.get("delivery_fee_paise") or 0)
+    modes, delivery_fee_paise = _delivery_terms(modes, deliv_radius, store.get("lat"), store.get("lng"), store.get("delivery_fee_paise"))
     min_order_paise = int(store.get("min_order_paise") or 0)
 
     is_open, hours_status = is_open_at(store.get("opening_hours"), store.get("timezone", "Asia/Kolkata"))
@@ -429,6 +444,9 @@ def search_marketplace(
                     price_paise,
                     mrp_paise,
                     availability,
+                    unit,
+                    price_unit_qty,
+                    pack_options,
                     store_id,
                     store_slug,
                     store_name,
@@ -478,6 +496,9 @@ def search_marketplace(
                 price_paise,
                 mrp_paise,
                 availability,
+                unit,
+                price_unit_qty,
+                pack_options,
                 store_id,
                 store_slug,
                 store_name,
@@ -513,6 +534,10 @@ def search_marketplace(
                 "price_paise": r["price_paise"],
                 "mrp_paise": r.get("mrp_paise"),
                 "min_price_paise": r["price_paise"],
+                # loose goods: price is per price_unit_qty (1 kg/L); sold online in pack_options sizes
+                "unit": r.get("unit") or "piece",
+                "price_unit_qty": r.get("price_unit_qty") or 1,
+                "pack_options": r.get("pack_options"),
                 "offers": [],
             }
 
@@ -528,6 +553,7 @@ def search_marketplace(
             "price_paise": r["price_paise"],
             "mrp_paise": r.get("mrp_paise"),
             "availability": r["availability"],
+            "pack_options": r.get("pack_options"),
             "distance_km": dist,
         })
 
@@ -548,6 +574,7 @@ def search_marketplace(
             p["availability"] = best["availability"]
             p["best_offer"] = best
             p["store_id"] = best["store_id"]
+            p["pack_options"] = best.get("pack_options")
             p["store_slug"] = best["store_slug"]
             p["store_name"] = best["store_name"]
             p["distance_km"] = best["distance_km"]
@@ -738,7 +765,10 @@ def get_product_details(
                 store_lat,
                 store_lng,
                 price_paise,
-                availability
+                availability,
+                unit,
+                price_unit_qty,
+                pack_options
             FROM listing_search
             WHERE product_id = %s AND visible = true AND store_status = 'live';
             """,
@@ -794,7 +824,10 @@ def get_store_substitutes(
                 category_name,
                 image_url,
                 price_paise,
-                availability
+                availability,
+                unit,
+                price_unit_qty,
+                pack_options
             FROM listing_search
             WHERE store_slug = %s
               AND category_id = %s

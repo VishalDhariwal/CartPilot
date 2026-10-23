@@ -9,7 +9,7 @@ from backend.core.audit import (
 from backend.core.errors import InsufficientStockError
 from backend.core.ids import new_id
 from backend.core.outbox import emit
-from backend.inventory.availability import effective_buffer
+from backend.inventory.availability import LOOSE_UNITS, effective_buffer, normalize_pack_options
 
 
 def record_movement(
@@ -30,6 +30,8 @@ def record_movement(
     batch_id: Optional[str] = None,
     allow_negative: bool = False,
     created_at: Optional[datetime] = None,
+    occurred_at: Optional[datetime] = None,
+    cost_unit_qty: int = 1,
 ) -> Dict[str, Any]:
     """
     The canonical writer for stock movements and on_hand updates.
@@ -130,9 +132,10 @@ def record_movement(
             INSERT INTO stock_movements (
                 id, tenant_id, store_id, product_id, qty_delta, type,
                 batch_id, unit_cost_paise, ref_type, ref_id, reason,
-                actor_type, actor_id, idempotency_key, prev_hash, hash, created_at
+                actor_type, actor_id, idempotency_key, prev_hash, hash, created_at,
+                occurred_at, cost_unit_qty
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING *;
             """,
             (
@@ -153,6 +156,10 @@ def record_movement(
                 prev_hash,
                 computed_hash,
                 effective_created_at,
+                # When it happened in the shop (offline sales sync later). created_at stays the
+                # ledger insert time so the hash chain order never changes.
+                occurred_at or effective_created_at,
+                max(1, int(cost_unit_qty or 1)),
             ),
         )
         movement = cur.fetchone()
@@ -191,8 +198,9 @@ def reserve_items(
     tenant_id: str,
     store_id: str,
     order_id: str,
-    items: List[Tuple[str, int]],
-    ttl: timedelta,
+    items: List[Any],
+    ttl: Optional[timedelta] = None,
+    ttl_minutes: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """
     Atomic all-or-nothing stock reservation.
@@ -203,9 +211,18 @@ def reserve_items(
     """
     if not items:
         return []
+    if ttl is None:
+        ttl = timedelta(minutes=int(ttl_minutes if ttl_minutes is not None else 15))
+
+    # Accept (product_id, qty) tuples or {"product_id", "qty"} dicts; the same product twice
+    # (e.g. 500 g + 1 kg packs of loose dal) is reserved as one total so the stock check is honest.
+    totals: Dict[str, int] = {}
+    for it in items:
+        pid, q = (it["product_id"], it["qty"]) if isinstance(it, dict) else (it[0], it[1])
+        totals[pid] = totals.get(pid, 0) + int(q)
 
     # Sort items by product_id to ensure consistent locking order (Deadlock Prevention)
-    sorted_items = sorted(items, key=lambda x: x[0])
+    sorted_items = sorted(totals.items(), key=lambda x: x[0])
     unavailable = []
     reserved_results = []
     expires_at = datetime.now(timezone.utc) + ttl
@@ -220,7 +237,7 @@ def reserve_items(
             # Query product, category, and store_product settings
             cur.execute(
                 """
-                SELECT sp.listed, sp.active, sp.online_buffer, sp.max_online_qty,
+                SELECT sp.listed, sp.active, sp.online_buffer, sp.max_online_qty, sp.pack_options,
                        c.default_online_buffer, c.restricted, p.unit
                 FROM store_products sp
                 JOIN products p ON p.id = sp.product_id
@@ -231,11 +248,17 @@ def reserve_items(
             )
             meta = cur.fetchone()
 
-            if not meta or not meta["listed"] or not meta["active"] or meta["unit"] != "piece":
+            loose = bool(meta) and meta["unit"] in LOOSE_UNITS
+            if (
+                not meta
+                or not meta["listed"]
+                or not meta["active"]
+                or (loose and not normalize_pack_options(meta["pack_options"]))
+            ):
                 unavailable.append(product_id)
                 continue
 
-            buf = effective_buffer(store_settings, meta, meta)
+            buf = effective_buffer(store_settings, meta, meta, meta["unit"])
 
             # Atomic conditional reservation update
             cur.execute(
@@ -482,3 +505,83 @@ def adjust_to_count(
         reason=reason or "Physical count adjustment",
         allow_negative=True,
     )
+
+
+def repack_stock(
+    conn,
+    *,
+    tenant_id: str,
+    store_id: str,
+    packet_product_id: str,
+    packet_count: int,
+    actor_type: str,
+    actor_id: Optional[str] = None,
+    idempotency_key: str,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """
+    Executes a store repacking action (Spec 09 Section 3.4).
+    Validates packet_product is configured as repack_of a loose product with repack_qty.
+    Deducts loose stock via REPACK_OUT (-packet_count * repack_qty).
+    Adds packet stock via REPACK_IN (+packet_count).
+    Atomic within transaction, preserves ledger balance and audit chain.
+    """
+    if packet_count <= 0:
+        raise ValueError(f"packet_count must be positive, got {packet_count}")
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, name, repack_of_product_id, repack_qty
+            FROM products
+            WHERE id = %s;
+            """,
+            (packet_product_id,),
+        )
+        prod = cur.fetchone()
+        if not prod:
+            raise NotFoundError(f"Product {packet_product_id} not found")
+        if not prod["repack_of_product_id"] or not prod["repack_qty"]:
+            raise ConflictError(
+                f"Product '{prod['name']}' is not configured as a store packet (missing repack_of_product_id or repack_qty)"
+            )
+
+        loose_product_id = prod["repack_of_product_id"]
+        grams_per_packet = prod["repack_qty"]
+        total_loose_delta = -(packet_count * grams_per_packet)
+
+    # 1. Post REPACK_OUT on the bulk/loose product
+    out_mvt = record_movement(
+        conn,
+        tenant_id=tenant_id,
+        store_id=store_id,
+        product_id=loose_product_id,
+        qty_delta=total_loose_delta,
+        type="REPACK_OUT",
+        idempotency_key=f"{idempotency_key}:out",
+        actor_type=actor_type,
+        actor_id=actor_id,
+        ref_type="repack",
+        ref_id=idempotency_key,
+        reason=f"Repacked {packet_count} packets ({grams_per_packet}g each) into {prod['name']}",
+        allow_negative=False,
+    )
+
+    # 2. Post REPACK_IN on the packet product
+    in_mvt = record_movement(
+        conn,
+        tenant_id=tenant_id,
+        store_id=store_id,
+        product_id=packet_product_id,
+        qty_delta=packet_count,
+        type="REPACK_IN",
+        idempotency_key=f"{idempotency_key}:in",
+        actor_type=actor_type,
+        actor_id=actor_id,
+        ref_type="repack",
+        ref_id=idempotency_key,
+        reason=f"Received {packet_count} pre-packed units from loose stock",
+        allow_negative=False,
+    )
+
+    return out_mvt, in_mvt
+

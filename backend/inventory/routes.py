@@ -9,7 +9,7 @@ from backend.core.errors import NotFoundError, PlatformError
 from backend.core.ids import new_id
 from backend.inventory.availability import compute_availability
 from backend.inventory.reconcile import run_store_reconciliation
-from backend.inventory.service import adjust_to_count, record_movement
+from backend.inventory.service import adjust_to_count, record_movement, repack_stock
 
 router = APIRouter(prefix="/api/stores/{store_id}/inventory", tags=["Store Inventory"])
 
@@ -17,6 +17,12 @@ router = APIRouter(prefix="/api/stores/{store_id}/inventory", tags=["Store Inven
 # ---------------------------------------------------------------------------
 # Schemas
 # ---------------------------------------------------------------------------
+
+class RepackStockRequest(BaseModel):
+    packet_product_id: str
+    packet_count: int = Field(..., gt=0)
+    idempotency_key: str = Field(..., min_length=1)
+
 
 class StockAdjustmentRequest(BaseModel):
     product_id: str
@@ -56,7 +62,7 @@ def get_store_stock(
     Returns stock levels for store products, including on_hand, reserved,
     and computed online availability state.
     """
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             query = """
                 SELECT
@@ -71,6 +77,7 @@ def get_store_stock(
                     sp.active,
                     sp.max_online_qty,
                     sp.online_buffer,
+                    sp.pack_options,
                     c.id as category_id,
                     c.name as category_name,
                     c.restricted,
@@ -150,7 +157,7 @@ def get_stock_movements(
 
     where_clause = " AND ".join(conditions)
 
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(f"SELECT COUNT(*) FROM stock_movements WHERE {where_clause};", tuple(params))
             total = cur.fetchone()["count"]
@@ -179,7 +186,7 @@ def create_stock_adjustment(
     Manual stock adjustments (DAMAGE, EXPIRED, RETURN, RECEIPT).
     Requires manager or owner role.
     """
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         movement = record_movement(
             conn,
             tenant_id=store_ctx.tenant_id,
@@ -210,7 +217,7 @@ def start_count_session(
 ):
     """Starts a physical stock count session."""
     session_id = new_id("cnt")
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -233,7 +240,7 @@ def save_count_lines(
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
     """Saves counted shelf quantities for a session (saved, not yet applied)."""
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT status FROM count_sessions WHERE id = %s AND store_id = %s;",
@@ -273,7 +280,7 @@ def apply_count_session(
     - Marks session as applied
     """
     variances = []
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT status FROM count_sessions WHERE id = %s AND store_id = %s FOR UPDATE;",
@@ -350,7 +357,7 @@ def get_latest_reconciliation(
     store_ctx: StoreContext = Depends(require_store_access({"owner"})),
 ):
     """Retrieves the latest reconciliation run for the store (owner only)."""
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -373,10 +380,39 @@ def trigger_reconciliation(
     store_ctx: StoreContext = Depends(require_store_access({"owner"})),
 ):
     """Triggers an on-demand reconciliation run for the store (owner only)."""
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         result = run_store_reconciliation(
             conn,
             tenant_id=store_ctx.tenant_id,
             store_id=store_id,
         )
     return {"message": "Reconciliation completed", "result": result}
+
+
+@router.post("/repack")
+def perform_repack(
+    req: RepackStockRequest,
+    store_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
+):
+    """
+    Records a store repacking operation (Spec 09 Section 3.4).
+    Transfers bulk stock into pre-packed store packets.
+    """
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        out_mvt, in_mvt = repack_stock(
+            conn,
+            tenant_id=store_ctx.tenant_id,
+            store_id=store_id,
+            packet_product_id=req.packet_product_id,
+            packet_count=req.packet_count,
+            actor_type="staff",
+            actor_id=store_ctx.user_id,
+            idempotency_key=req.idempotency_key,
+        )
+    return {
+        "message": "Stock repacked successfully",
+        "repack_out": out_mvt,
+        "repack_in": in_mvt,
+    }
+

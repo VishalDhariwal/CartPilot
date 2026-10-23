@@ -48,7 +48,7 @@ def get_health(
     store_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         health = get_store_ops_health(conn, store_id=store_id)
     return health
 
@@ -63,7 +63,7 @@ def trigger_detection(
     Runs full operational scan (stockout risk, dead stock, near expiry, negative balances)
     and posts proposals to the Approval Inbox. Defaults to auto_execute=False per Calculation Audit C22.
     """
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         res = scan_and_generate_actions(
             conn,
             store_id=store_id,
@@ -87,7 +87,7 @@ def list_actions(
 
     where_sql = " AND ".join(conditions)
 
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 f"""
@@ -117,7 +117,7 @@ def approve_ops_action(
     action_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
 ):
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         res = approve_action(
             conn,
             store_id=store_id,
@@ -134,7 +134,7 @@ def reject_ops_action(
     action_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
 ):
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         res = reject_action(
             conn,
             store_id=store_id,
@@ -150,7 +150,7 @@ def revert_markdowns_endpoint(
     store_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
 ):
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         reverted = revert_expired_markdowns(conn, store_id=store_id)
     return {"message": f"Reverted {len(reverted)} expired markdowns", "reverted": reverted}
 
@@ -160,7 +160,7 @@ def get_policy(
     store_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         policy = get_or_create_policy(conn, store_id, store_ctx.tenant_id)
     return policy
 
@@ -171,6 +171,6 @@ def update_store_policy(
     store_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
 ):
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         updated = update_policy(conn, store_id, req.dict(exclude_unset=True))
     return {"message": "Store policy updated", "policy": updated}

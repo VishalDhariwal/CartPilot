@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, status
 from pydantic import BaseModel, Field
@@ -15,7 +16,8 @@ router = APIRouter(prefix="/api/orders", tags=["Customer Orders"])
 
 class OrderItemPayload(BaseModel):
     product_id: str
-    qty: int = Field(..., gt=0)
+    qty: int = Field(..., gt=0)  # pieces, or number of packs for loose goods
+    pack_qty: Optional[int] = Field(None, gt=0)  # loose goods: grams/ml per pack (one of the store's pack sizes)
 
 
 class CreateOrderRequest(BaseModel):
@@ -31,6 +33,17 @@ class CreateOrderRequest(BaseModel):
     name: Optional[str] = None
 
 
+def _parse_slot(value: Optional[str], field_name: str) -> Optional[datetime]:
+    """ISO-8601 string -> aware datetime (naive values are treated as UTC)."""
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid {field_name}: '{value}'")
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 def place_order(
     req: CreateOrderRequest,
@@ -42,32 +55,18 @@ def place_order(
     - Atomically reserves inventory (15 min for online, 60 min for reserve).
     - If stock unavailable, returns 409 Conflict with short product details.
     """
-    customer_id = customer.customer_id if customer else None
+    # Orders require a logged-in customer (phone OTP). The old guest path attached orders to
+    # whatever phone number was typed (anyone could order "as" someone else) and inserted a
+    # placeholder phone "+910000000000" that collides on the unique phone column.
+    if not customer:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Please log in with your phone number to place an order.",
+        )
+    customer_id = customer.customer_id
 
-    # If guest provided phone, create or link customer record
-    if not customer_id and req.phone:
-        with transaction(bypass_rls=True) as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT id FROM customers WHERE phone = %s;", (req.phone.strip(),))
-                cust = cur.fetchone()
-                if cust:
-                    customer_id = cust["id"]
-                else:
-                    customer_id = new_id("cus")
-                    cur.execute(
-                        "INSERT INTO customers (id, phone, name) VALUES (%s, %s, %s);",
-                        (customer_id, req.phone.strip(), req.name or "Guest Customer"),
-                    )
-
-    if not customer_id:
-        # Generate temporary guest customer id
-        customer_id = new_id("cus")
-        with transaction(bypass_rls=True) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO customers (id, phone, name) VALUES (%s, %s, %s);",
-                    (customer_id, req.phone or "+910000000000", req.name or "Guest Shopper"),
-                )
+    slot_start = _parse_slot(req.slot_start, "slot_start")
+    slot_end = _parse_slot(req.slot_end, "slot_end")
 
     try:
         with transaction(bypass_rls=True) as conn:
@@ -78,6 +77,8 @@ def place_order(
                 fulfillment=req.fulfillment,
                 items=[it.dict() for it in req.items],
                 delivery_address=req.delivery_address,
+                slot_start=slot_start,
+                slot_end=slot_end,
                 idempotency_key=req.idempotency_key,
                 channel="web",
             )
@@ -120,6 +121,38 @@ def list_my_orders(
             )
             rows = [dict(r) for r in cur.fetchall()]
     return {"orders": rows, "count": len(rows)}
+
+
+@router.post("/{order_id}/test-pay")
+def confirm_test_payment(
+    order_id: str = Path(...),
+    customer: Optional[CustomerContext] = Depends(current_customer),
+):
+    """
+    TEST MODE ONLY (BYPASS_RAZORPAY / no Razorpay client): marks the customer's own order as paid
+    through the same handle_payment_captured path a real Razorpay webhook uses. The amount is the
+    order's server-side total; nothing comes from the browser. Returns 404 when not in test mode.
+    """
+    from backend.integrations import razorpay_client
+    from backend.orders.service import handle_payment_captured
+
+    if not razorpay_client.is_bypass_mode():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not available")
+    if not customer:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Login required")
+
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT customer_id, razorpay_order_id FROM orders WHERE id = %s;", (order_id,))
+            row = cur.fetchone()
+        if not row or row["customer_id"] != customer.customer_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+        return handle_payment_captured(
+            conn,
+            razorpay_order_id=row["razorpay_order_id"] or order_id,
+            payment_id=f"pay_test_{new_id('tp')}",
+            custom_order_id=order_id,
+        )
 
 
 @router.get("/{order_id}")

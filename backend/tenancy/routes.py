@@ -1,7 +1,9 @@
+import json
+import secrets
 import re
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from backend.core.auth import (
     StaffContext,
@@ -35,10 +37,17 @@ class CreateStoreRequest(BaseModel):
     lng: Optional[float] = None
     fulfillment_modes: List[str] = Field(default=["pickup"])
     delivery_radius_km: Optional[float] = None
-    delivery_fee_paise: int = 0
-    min_order_paise: int = 0
+    delivery_fee_paise: Optional[int] = None
+    min_order_paise: Optional[int] = 0
     opening_hours: Dict[str, Any] = Field(default_factory=dict)
     settings: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("phone", mode="before")
+    @classmethod
+    def clean_phone(cls, v):
+        if isinstance(v, str):
+            return re.sub(r"[\s\-\(\)]", "", v.strip())
+        return v
 
 
 class UpdateStoreRequest(BaseModel):
@@ -63,7 +72,7 @@ class AddMemberRequest(BaseModel):
     name: str
     phone: Optional[str] = None
     role: str = Field(..., pattern=r"^(manager|staff)$")
-    temporary_password: Optional[str] = "Welcome123!"
+    temporary_password: Optional[str] = Field(None, min_length=8)
 
 
 # ---------------------------------------------------------------------------
@@ -155,12 +164,12 @@ def create_store(req: CreateStoreRequest, staff: StaffContext = Depends(current_
                     req.pincode,
                     req.lat,
                     req.lng,
-                    cur.mogrify("%s", (dict(req.opening_hours),)).decode("utf-8"),
-                    cur.mogrify("%s", (list(req.fulfillment_modes),)).decode("utf-8"),
+                    json.dumps(dict(req.opening_hours)),
+                    json.dumps(list(req.fulfillment_modes)),
                     req.delivery_radius_km,
                     req.delivery_fee_paise,
                     req.min_order_paise,
-                    cur.mogrify("%s", (merged_settings,)).decode("utf-8"),
+                    json.dumps(merged_settings),
                 ),
             )
             store = cur.fetchone()
@@ -204,6 +213,7 @@ def update_store(
 
     for key, val in req.dict(exclude_unset=True).items():
         if key == "settings":
+            _validate_store_settings(val)
             current_settings = store_ctx.store.get("settings") or {}
             merged = {**current_settings, **val}
             fields.append("settings = %s")
@@ -221,7 +231,7 @@ def update_store(
     fields.append("updated_at = now()")
     values.append(store_id)
 
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             set_clause = ", ".join(fields)
             query = f"UPDATE stores SET {set_clause} WHERE id = %s RETURNING *;"
@@ -229,7 +239,7 @@ def update_store(
             formatted_vals = []
             for v in values[:-1]:
                 if isinstance(v, (dict, list)):
-                    formatted_vals.append(cur.mogrify("%s", (v,)).decode("utf-8"))
+                    formatted_vals.append(json.dumps(v))
                 else:
                     formatted_vals.append(v)
             formatted_vals.append(values[-1])
@@ -272,7 +282,7 @@ def store_go_live(
         raise PlatformError("At least one fulfillment mode must be enabled", code="MISSING_FULFILLMENT")
 
     # 4. Listed products check
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -307,7 +317,7 @@ def pause_store(
     store_ctx: StoreContext = Depends(require_store_access({"owner"})),
 ):
     """Pauses store marketplace listings."""
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute("UPDATE stores SET status = 'paused', updated_at = now() WHERE id = %s RETURNING *;", (store_id,))
             updated = cur.fetchone()
@@ -321,12 +331,28 @@ def resume_store(
     store_ctx: StoreContext = Depends(require_store_access({"owner"})),
 ):
     """Resumes paused store back to live."""
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute("UPDATE stores SET status = 'live', updated_at = now() WHERE id = %s RETURNING *;", (store_id,))
             updated = cur.fetchone()
         emit(conn, "store", store_id, "store.changed", {"store_id": store_id, "status": "live"})
     return {"message": "Store resumed", "store": dict(updated)}
+
+
+_UPI_VPA_RE = re.compile(r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,63}$")
+
+
+def _validate_store_settings(settings: Dict[str, Any]) -> None:
+    """Rejects settings that would break the counter or online stock rules."""
+    vpa = settings.get("upi_vpa")
+    if vpa not in (None, ""):
+        if not isinstance(vpa, str) or not _UPI_VPA_RE.match(vpa.strip()):
+            raise PlatformError(code="INVALID_UPI_ID", message="That doesn't look like a UPI ID. It should look like name@bank.")
+        settings["upi_vpa"] = vpa.strip()
+    for k in ("max_staff_discount_paise", "default_loose_buffer_g", "few_left_loose_g"):
+        if k in settings and settings[k] is not None:
+            if not isinstance(settings[k], int) or settings[k] < 0:
+                raise PlatformError(code="INVALID_SETTING", message=f"{k} must be a whole number of 0 or more")
 
 
 @router.post("/api/stores/{store_id}/members")
@@ -340,14 +366,17 @@ def add_store_member(
     If the user does not exist, creates the user account with a temporary password.
     Adds a store-scoped membership row.
     """
-    with transaction(tenant_id=store_ctx.tenant_id) as conn:
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             # Check if user exists
             cur.execute("SELECT id FROM users WHERE email = %s;", (req.email.lower(),))
             user_row = cur.fetchone()
+            temp_password_out = None
             if not user_row:
                 user_id = new_id("usr")
-                pw_hash = hash_password(req.temporary_password or "Welcome123!")
+                # Never a shared default password: use the owner's choice or a random one shown once.
+                temp_password_out = req.temporary_password or secrets.token_urlsafe(9)
+                pw_hash = hash_password(temp_password_out)
                 cur.execute(
                     """
                     INSERT INTO users (id, email, phone, password_hash, name, is_platform_admin)
@@ -373,7 +402,56 @@ def add_store_member(
             )
             membership = cur.fetchone()
 
-    return {"message": f"Member added as {req.role}", "membership": dict(membership)}
+    out = {"message": f"Member added as {req.role}", "membership": dict(membership)}
+    if temp_password_out:
+        out["temporary_password"] = temp_password_out  # shown once; share it privately with the new member
+    return out
+
+
+@router.get("/api/stores/{store_id}/members")
+def list_store_members(
+    store_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner"})),
+):
+    """People who can access this store: store-scoped members plus the business's tenant-wide owners."""
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT m.id, m.role, m.store_id, u.id AS user_id, u.name, u.email, u.phone
+                FROM memberships m
+                JOIN users u ON u.id = m.user_id
+                WHERE m.tenant_id = %s AND (m.store_id = %s OR m.store_id IS NULL)
+                ORDER BY (m.store_id IS NULL) DESC, m.role, u.name;
+                """,
+                (store_ctx.tenant_id, store_id),
+            )
+            rows = [dict(r) for r in cur.fetchall()]
+    for r in rows:
+        r["scope"] = "all_stores" if r["store_id"] is None else "this_store"
+    return {"members": rows}
+
+
+@router.delete("/api/stores/{store_id}/members/{membership_id}")
+def remove_store_member(
+    store_id: str = Path(...),
+    membership_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner"})),
+):
+    """Removes a store-scoped manager/staff membership. Business-wide owners can't be removed here."""
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                DELETE FROM memberships
+                WHERE id = %s AND tenant_id = %s AND store_id = %s AND role <> 'owner'
+                RETURNING id;
+                """,
+                (membership_id, store_ctx.tenant_id, store_id),
+            )
+            if not cur.fetchone():
+                raise NotFoundError("Member not found for this store")
+    return {"message": "Member removed"}
 
 
 # ---------------------------------------------------------------------------

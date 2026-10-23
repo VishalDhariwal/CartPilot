@@ -17,7 +17,7 @@ const PRESET_LOCATIONS = [
 ];
 
 export function LocationPicker({ className = "" }: LocationPickerProps) {
-  const { location, updateLocation, requestBrowserLocation, isLocating } = useCustomerLocation();
+  const { location, isDefaultLocation, updateLocation, requestBrowserLocation, isLocating } = useCustomerLocation();
   const [open, setOpen] = useState(false);
   const [customArea, setCustomArea] = useState("");
   const [customPincode, setCustomPincode] = useState("");
@@ -51,12 +51,17 @@ export function LocationPicker({ className = "" }: LocationPickerProps) {
       <DialogTrigger asChild>
         <button
           type="button"
-          className={`h-9 px-2.5 rounded-lg border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-sm max-w-[190px] truncate ${className}`}
-          aria-label="Change delivery location"
+          className={`h-10 px-2.5 rounded-lg hover:bg-slate-100 text-left inline-flex items-center gap-1.5 transition-colors max-w-[200px] ${className}`}
+          aria-label={isDefaultLocation ? "Set your location" : "Change your location"}
         >
-          <MapPin className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-          <span className="truncate">
-            {location.area || location.pincode || location.address || "Select Location"}
+          <MapPin className="w-4 h-4 text-teal-700 shrink-0" />
+          <span className="min-w-0 leading-tight">
+            <span className="hidden sm:block text-[11px] text-slate-500">
+              {isDefaultLocation ? "Shopping near" : "Delivering to"}
+            </span>
+            <span className={`block truncate text-sm font-semibold ${isDefaultLocation ? "text-teal-700" : "text-slate-900"}`}>
+              {isDefaultLocation ? "Set location" : location.area || location.pincode || location.address}
+            </span>
           </span>
           <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-auto" />
         </button>

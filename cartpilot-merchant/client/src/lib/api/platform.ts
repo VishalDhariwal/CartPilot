@@ -3,26 +3,49 @@
  * Connects to the multi-store platform endpoints under /api/...
  */
 
-const TOKEN_KEY = "cartpilot_token";
+import {
+  getCustomerSession,
+  getStaffSession,
+  setCustomerSession,
+  setStaffSession,
+} from "@/lib/session";
 
+/**
+ * Which sign-in a request uses:
+ *  - "staff":    store management APIs (/api/stores/..., /api/platform/...)
+ *  - "customer": shopper APIs (/api/orders/..., assistant)
+ *  - "none":     public APIs (marketplace browsing, login itself)
+ * Never both: a shopper token is never sent to store APIs and vice versa.
+ */
+export type AuthScope = "staff" | "customer" | "none";
+
+function defaultScope(path: string): AuthScope {
+  if (path.startsWith("/api/stores") || path.startsWith("/api/platform")) return "staff";
+  if (path.startsWith("/api/orders") || path.startsWith("/api/market/assistant")) return "customer";
+  return "none";
+}
+
+/** Staff token (kept for older callers). */
 export function getAuthToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  return getStaffSession()?.token ?? null;
 }
 
-export function setAuthToken(token: string): void {
-  localStorage.setItem(TOKEN_KEY, token);
-}
+/** @deprecated sessions are set through the auth contexts; kept so old imports compile. */
+export function setAuthToken(_token: string): void {}
 
 export function clearAuthToken(): void {
-  localStorage.removeItem(TOKEN_KEY);
+  setStaffSession(null);
 }
 
 export async function apiRequest<T = any>(
   path: string,
-  options: RequestInit = {}
+  options: RequestInit & { auth?: AuthScope } = {}
 ): Promise<T> {
-  const token = getAuthToken();
-  const headers = new Headers(options.headers || {});
+  const { auth, ...fetchOptions } = options;
+  const scope = auth ?? defaultScope(path);
+  const token =
+    scope === "staff" ? getStaffSession()?.token : scope === "customer" ? getCustomerSession()?.token : null;
+  const headers = new Headers(fetchOptions.headers || {});
 
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
@@ -33,9 +56,15 @@ export async function apiRequest<T = any>(
   }
 
   const response = await fetch(path, {
-    ...options,
+    ...fetchOptions,
     headers,
   });
+
+  // Expired or revoked sign-in: drop only the session that was used, so the user is asked to log in again.
+  if (response.status === 401 && token) {
+    if (scope === "staff") setStaffSession(null);
+    if (scope === "customer") setCustomerSession(null);
+  }
 
   if (!response.ok) {
     let errorData: any = {};
@@ -44,11 +73,30 @@ export async function apiRequest<T = any>(
     } catch {
       errorData = { error: { message: response.statusText } };
     }
-    const err = new Error(
-      errorData.error?.message || errorData.detail || "Request failed"
-    );
-    (err as any).code = errorData.error?.code;
-    (err as any).details = errorData.error?.details;
+    let errorMessage = "Request failed";
+    if (errorData.error?.message && typeof errorData.error.message === "string") {
+      errorMessage = errorData.error.message;
+    } else if (typeof errorData.detail === "string") {
+      errorMessage = errorData.detail;
+    } else if (Array.isArray(errorData.detail)) {
+      // Pydantic validation errors: [{loc: [...], msg: "..."}]
+      errorMessage = errorData.detail
+        .map((d: any) => {
+          const field = Array.isArray(d.loc)
+            ? d.loc.filter((p: any) => p !== "body").join(".")
+            : "";
+          return field ? `${field}: ${d.msg}` : d.msg || JSON.stringify(d);
+        })
+        .join("; ");
+    } else if (errorData.detail && typeof errorData.detail === "object") {
+      errorMessage = errorData.detail.msg || errorData.detail.message || JSON.stringify(errorData.detail);
+    } else if (errorData.message && typeof errorData.message === "string") {
+      errorMessage = errorData.message;
+    }
+
+    const err = new Error(errorMessage);
+    (err as any).code = errorData.error?.code || errorData.code;
+    (err as any).details = errorData.error?.details || errorData.detail;
     (err as any).status = response.status;
     throw err;
   }
@@ -75,7 +123,25 @@ export const platformApi = {
     });
   },
   async getMe() {
-    return apiRequest("/api/auth/me");
+    return apiRequest("/api/auth/me", { auth: "staff" });
+  },
+  async getCustomerMe() {
+    return apiRequest("/api/auth/me", { auth: "customer" });
+  },
+  async requestOtp(phone: string) {
+    return apiRequest("/api/auth/otp/request", { method: "POST", body: JSON.stringify({ phone }) });
+  },
+  async verifyOtp(phone: string, code: string) {
+    return apiRequest("/api/auth/otp/verify", { method: "POST", body: JSON.stringify({ phone, code }) });
+  },
+  async getStoreMembers(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/members`);
+  },
+  async addStoreMember(storeId: string, data: { email: string; name: string; phone?: string; role: "manager" | "staff" }) {
+    return apiRequest(`/api/stores/${storeId}/members`, { method: "POST", body: JSON.stringify(data) });
+  },
+  async removeStoreMember(storeId: string, membershipId: string) {
+    return apiRequest(`/api/stores/${storeId}/members/${membershipId}`, { method: "DELETE" });
   },
 
   // Stores
@@ -199,11 +265,35 @@ export const platformApi = {
     if (params.q) qs.set("q", params.q);
     return apiRequest(`/api/stores/${storeId}/pos/lookup?${qs.toString()}`);
   },
+  async posGetTopItems(storeId: string, params?: { limit?: number; category_id?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.category_id) qs.set("category_id", params.category_id);
+    return apiRequest(`/api/stores/${storeId}/pos/top-items?${qs.toString()}`);
+  },
+  async posGetConfig(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/pos/config`);
+  },
   async createPosSale(storeId: string, saleData: any) {
     return apiRequest(`/api/stores/${storeId}/pos/sales`, {
       method: "POST",
       body: JSON.stringify(saleData),
     });
+  },
+  async posQuote(storeId: string, body: { items: any[]; discount_paise?: number }) {
+    return apiRequest(`/api/stores/${storeId}/pos/quote`, { method: "POST", body: JSON.stringify(body) });
+  },
+  async posListSales(storeId: string, params?: { limit?: number; needs_review?: boolean }) {
+    const qs = new URLSearchParams();
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.needs_review !== undefined) qs.set("needs_review", String(params.needs_review));
+    return apiRequest(`/api/stores/${storeId}/pos/sales?${qs.toString()}`);
+  },
+  async posReturn(storeId: string, saleId: string, body: any) {
+    return apiRequest(`/api/stores/${storeId}/pos/sales/${saleId}/returns`, { method: "POST", body: JSON.stringify(body) });
+  },
+  async posMarkReviewed(storeId: string, saleId: string) {
+    return apiRequest(`/api/stores/${storeId}/pos/sales/${saleId}/review`, { method: "POST" });
   },
 
   // Marketplace Public
@@ -314,7 +404,7 @@ export const platformApi = {
   async getOpsHealth(storeId: string) {
     return apiRequest(`/api/stores/${storeId}/ops/health`);
   },
-  async triggerOpsDetect(storeId: string, autoExecute: boolean = true) {
+  async triggerOpsDetect(storeId: string, autoExecute: boolean = false) {
     return apiRequest(`/api/stores/${storeId}/ops/detect?auto_execute=${autoExecute}`, {
       method: "POST",
     });

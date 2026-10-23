@@ -13,6 +13,11 @@ from backend.inventory.service import (
     reserve_items,
 )
 import json
+from backend.core.pricing import (
+    calculate_tax_breakdown,
+    line_total as calc_line_total,
+)
+from backend.inventory.availability import LOOSE_UNITS, normalize_pack_options, pack_label as make_pack_label
 from backend.marketplace.search import haversine_distance_km, is_open_at, is_store_currently_open
 from backend.orders.payments import create_payment_order, refund_payment
 from backend.orders.state_machine import (
@@ -96,6 +101,27 @@ def create_customer_order(
         if not is_open and not slot_start:
             raise ConflictError(f"Store '{store['name']}' is currently closed for instant orders ({hours_status})")
 
+        # Scheduled orders: the slot must be in the future and inside the store's opening hours
+        # (both start and end), checked in the store's own timezone.
+        if slot_start:
+            s_start = slot_start if slot_start.tzinfo else slot_start.replace(tzinfo=timezone.utc)
+            s_end = None
+            if slot_end:
+                s_end = slot_end if slot_end.tzinfo else slot_end.replace(tzinfo=timezone.utc)
+                if s_end <= s_start:
+                    raise ConflictError("Slot end must be after slot start")
+            if s_start <= datetime.now(timezone.utc):
+                raise ConflictError("Selected slot is in the past")
+            tz_name = store.get("timezone") or "Asia/Kolkata"
+            start_open, start_status = is_open_at(store.get("opening_hours"), tz_name, s_start)
+            if not start_open:
+                raise ConflictError(f"Store is closed at the selected slot start ({start_status})")
+            if s_end is not None:
+                # check one minute before the end so a slot ending exactly at closing time is allowed
+                end_open, end_status = is_open_at(store.get("opening_hours"), tz_name, s_end - timedelta(minutes=1))
+                if not end_open:
+                    raise ConflictError(f"Store closes before the selected slot ends ({end_status})")
+
         # Fulfillment mode allowed?
         modes = store.get("fulfillment_modes")
         if isinstance(modes, str):
@@ -140,6 +166,8 @@ def create_customer_order(
                 sp.price_paise,
                 sp.online_price_paise,
                 sp.tax_rate_bps,
+                sp.price_unit_qty,
+                sp.pack_options,
                 sp.listed,
                 sp.active,
                 p.name,
@@ -161,9 +189,9 @@ def create_customer_order(
 
         for it in items:
             pid = it["product_id"]
-            qty = int(it["qty"])
-            if qty <= 0:
-                raise PlatformError(f"Invalid quantity {qty} for product {pid}")
+            count = int(it["qty"])
+            if count <= 0:
+                raise PlatformError(f"Invalid quantity {count} for product {pid}")
 
             sp = sp_rows.get(pid)
             if not sp or not sp["active"] or not sp["listed"]:
@@ -171,20 +199,34 @@ def create_customer_order(
 
             # Determine price: online_price_paise takes precedence for online orders
             unit_price = sp["online_price_paise"] if sp["online_price_paise"] is not None else sp["price_paise"]
-            line_total = unit_price * qty
+            price_unit_qty = sp.get("price_unit_qty") or 1
+
+            if sp["unit"] in LOOSE_UNITS:
+                # Loose goods online are sold only in the store's pack sizes: qty = number of packs.
+                packs = normalize_pack_options(sp.get("pack_options"))
+                pack_qty = it.get("pack_qty")
+                if pack_qty is None and packs:
+                    pack_qty = packs[0]
+                pack_qty = int(pack_qty or 0)
+                if not packs or pack_qty not in packs:
+                    raise ConflictError(
+                        f"'{sp['name']}' is sold online only in these sizes: "
+                        + (", ".join(make_pack_label(p, sp["unit"]) for p in packs) or "none set by the store"),
+                        code="INVALID_PACK_SIZE",
+                    )
+                qty = count * pack_qty  # grams/ml to reserve and ship
+                # Price per pack first, then x count, so "2 x 500 g" costs exactly 2 x the 500 g price shown
+                line_total = count * calc_line_total(pack_qty, unit_price, price_unit_qty)
+                pack_label = f"{count} x {make_pack_label(pack_qty, sp['unit'])}"
+            else:
+                qty = count
+                line_total = calc_line_total(qty, unit_price, price_unit_qty)
+                pack_label = None
             subtotal_paise += line_total
 
-            # GST inclusive calculation (C18): base = round(line_total * 10000 / (10000 + r_bps))
+            # GST inclusive calculation (C18 & Spec 09)
             r_bps = int(sp.get("tax_rate_bps") or 0)
-            if r_bps > 0:
-                base_paise = int(round((line_total * 10000.0) / (10000.0 + r_bps)))
-                tax_paise = line_total - base_paise
-            else:
-                base_paise = line_total
-                tax_paise = 0
-
-            cgst_paise = tax_paise // 2
-            sgst_paise = tax_paise - cgst_paise
+            base_paise, tax_paise, cgst_paise, sgst_paise = calculate_tax_breakdown(line_total, r_bps)
 
             total_tax_paise += tax_paise
             total_cgst_paise += cgst_paise
@@ -197,6 +239,8 @@ def create_customer_order(
                 "qty": qty,
                 "unit_price_paise": unit_price,
                 "line_total_paise": line_total,
+                "price_unit_qty": price_unit_qty,
+                "pack_label": pack_label,
                 "tax_rate_bps": r_bps,
                 "taxable_amount_paise": base_paise,
                 "cgst_paise": cgst_paise,
@@ -271,7 +315,7 @@ def create_customer_order(
                 total_paise,
                 payment_status,
                 pickup_code,
-                None if not delivery_address else cur.mogrify("%s", (delivery_address,)).decode().strip("'"),
+                None if not delivery_address else json.dumps(delivery_address),
                 slot_start,
                 slot_end,
                 expires_at,
@@ -283,10 +327,25 @@ def create_customer_order(
         for itm in order_items_data:
             cur.execute(
                 """
-                INSERT INTO order_items (id, order_id, tenant_id, product_id, name_snapshot, qty, unit_price_paise, line_total_paise, tax_paise)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s);
+                INSERT INTO order_items (
+                    id, order_id, tenant_id, product_id, name_snapshot, qty,
+                    unit_price_paise, line_total_paise, tax_paise, price_unit_qty, pack_label
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
-                (itm["id"], order_id, tenant_id, itm["product_id"], itm["name_snapshot"], itm["qty"], itm["unit_price_paise"], itm["line_total_paise"], itm["tax_paise"]),
+                (
+                    itm["id"],
+                    order_id,
+                    tenant_id,
+                    itm["product_id"],
+                    itm["name_snapshot"],
+                    itm["qty"],
+                    itm["unit_price_paise"],
+                    itm["line_total_paise"],
+                    itm["tax_paise"],
+                    itm["price_unit_qty"],
+                    itm["pack_label"],
+                ),
             )
 
         # 8. Insert Initial Order Event

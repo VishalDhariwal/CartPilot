@@ -32,6 +32,11 @@ import {
 import { toast } from "sonner";
 import StoreAdminLayout from "./StoreAdminLayout";
 import { platformApi } from "@/lib/api/platform";
+import { formatQty } from "@/lib/pricing";
+
+// Loose goods (unit g/ml) are typed in kg/L with cost per kg/L; the API stores grams/ml.
+const isLooseUnit = (u?: string) => u === "g" || u === "ml";
+const bigUnit = (u?: string) => (u === "ml" ? "L" : "kg");
 
 export default function ProcurementPage() {
   const [storeId, setStoreId] = useState("");
@@ -116,7 +121,12 @@ export default function ProcurementPage() {
       toast.error("Please select a vendor");
       return;
     }
-    const validLines = poLines.filter((l) => l.product_id && l.order_qty > 0);
+    const validLines = poLines
+      .filter((l) => l.product_id && l.order_qty > 0)
+      .map((l) => {
+        const unit = storeProducts.find((p) => p.product_id === l.product_id)?.unit;
+        return { ...l, order_qty: isLooseUnit(unit) ? Math.round(l.order_qty * 1000) : Math.round(l.order_qty) };
+      });
     if (validLines.length === 0) {
       toast.error("Add at least one product line");
       return;
@@ -153,7 +163,9 @@ export default function ProcurementPage() {
       (po.items || []).map((it: any) => ({
         product_id: it.product_id,
         name: it.name,
-        received_qty: it.order_qty - it.received_qty,
+        unit: it.unit,
+        // shown in kg/L for loose goods
+        received_qty: isLooseUnit(it.unit) ? (it.order_qty - it.received_qty) / 1000 : it.order_qty - it.received_qty,
         unit_cost_paise: it.unit_cost_paise,
         batch_number: "",
         expiry_date: "",
@@ -168,7 +180,8 @@ export default function ProcurementPage() {
       return;
     }
     for (const it of grnItems) {
-      if (it.received_qty > 0) {
+      // Loose goods from a bori usually have no batch/expiry printed; packed goods must have them.
+      if (it.received_qty > 0 && !isLooseUnit(it.unit)) {
         if (!it.batch_number.trim()) {
           toast.error(`Batch number is required for ${it.name}`);
           return;
@@ -182,7 +195,14 @@ export default function ProcurementPage() {
     try {
       await platformApi.receiveGoods(storeId, grnModalPo.id, {
         supplier_invoice_no: invoiceNo.trim(),
-        received_items: grnItems,
+        received_items: grnItems
+          .filter((it) => it.received_qty > 0)
+          .map(({ unit, name, ...it }) => ({
+            ...it,
+            received_qty: isLooseUnit(unit) ? Math.round(it.received_qty * 1000) : Math.round(it.received_qty),
+            batch_number: it.batch_number || undefined,
+            expiry_date: it.expiry_date || undefined,
+          })),
       });
       toast.success("Goods Receipt Note (GRN) created! Stock updated in ledger.");
       setGrnModalPo(null);
@@ -316,7 +336,8 @@ export default function ProcurementPage() {
                               {it.name}
                             </div>
                             <div className="text-slate-400">
-                              Qty: {it.received_qty} / {it.order_qty}
+                              Got {formatQty(it.received_qty, it.unit || "piece")} of {formatQty(it.order_qty, it.unit || "piece")}
+                              {isLooseUnit(it.unit) ? ` • ₹${(it.unit_cost_paise / 100).toFixed(2)}/${bigUnit(it.unit)}` : ""}
                             </div>
                           </div>
                         ))}
@@ -379,7 +400,7 @@ export default function ProcurementPage() {
                         <tr key={b.id} className="hover:bg-slate-50/50">
                           <td className="p-3 font-mono font-bold text-slate-900 dark:text-white">{b.batch_number}</td>
                           <td className="p-3 font-semibold">{b.product_name}</td>
-                          <td className="p-3">{b.current_qty} units</td>
+                          <td className="p-3">{formatQty(b.current_qty, b.unit || "piece")}</td>
                           <td className="p-3">{b.expiry_date}</td>
                           <td className="p-3">
                             <Badge
@@ -503,7 +524,8 @@ export default function ProcurementPage() {
 
                   <Input
                     type="number"
-                    min={1}
+                    min={0}
+                    step={isLooseUnit(storeProducts.find((p) => p.product_id === line.product_id)?.unit) ? 0.5 : 1}
                     value={line.order_qty}
                     onChange={(e) => {
                       const next = [...poLines];
@@ -513,6 +535,12 @@ export default function ProcurementPage() {
                     className="w-20 text-xs rounded-xl"
                     placeholder="Qty"
                   />
+                  <span className="text-[10px] text-slate-500 w-14">
+                    {(() => {
+                      const u = storeProducts.find((p) => p.product_id === line.product_id)?.unit;
+                      return isLooseUnit(u) ? `${bigUnit(u)}, ₹/${bigUnit(u)}` : "pcs, ₹/pc";
+                    })()}
+                  </span>
 
                   <Input
                     type="number"
@@ -573,7 +601,7 @@ export default function ProcurementPage() {
                     <div className="font-bold text-xs">{item.name}</div>
                     <div className="grid grid-cols-3 gap-2">
                       <div>
-                        <Label className="text-[10px]">Received Qty</Label>
+                        <Label className="text-[10px]">Received {isLooseUnit(item.unit) ? `(${bigUnit(item.unit)})` : "(pcs)"}</Label>
                         <Input
                           type="number"
                           value={item.received_qty}

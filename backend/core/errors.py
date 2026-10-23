@@ -11,11 +11,23 @@ class PlatformError(Exception):
     """
     def __init__(
         self,
-        code: str,
-        message: str,
+        *args: str,
+        code: Optional[str] = None,
+        message: Optional[str] = None,
         status_code: int = 400,
         details: Optional[Dict[str, Any]] = None,
     ):
+        # Accepts PlatformError(code, message), PlatformError(message, code=...) and PlatformError("message").
+        # (Several callers passed only a message positionally, which used to crash with a TypeError → HTTP 500.)
+        if len(args) >= 2:
+            code, message = args[0], args[1]
+        elif len(args) == 1:
+            if message is None:
+                message = args[0]
+            else:
+                code = args[0]
+        code = code or "BAD_REQUEST"
+        message = message or code
         super().__init__(message)
         self.code = code
         self.message = message

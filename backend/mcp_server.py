@@ -614,46 +614,29 @@ def checkout(
         pid = it.get("product_id") or it.get("sku")
         clean_items.append({"product_id": pid, "qty": max(1, int(it.get("qty", 1)))})
 
-    idem_key = idempotency_key or new_id("idemp")
-
-    try:
-        with transaction(bypass_rls=True) as conn:
-            order_res = create_customer_order(
-                conn,
-                customer_id=customer_phone or "mcp_buyer",
-                store_slug=target_store_slug,
-                fulfillment=fulfillment,
-                items=clean_items,
-                delivery_address=delivery_address,
-                idempotency_key=idem_key,
-                channel="mcp_agent"
-            )
-            order_id = order_res["order_id"]
-            pickup_code = order_res.get("pickup_code")
-            total_paise = order_res["total_paise"]
-            razorpay_order_id = order_res.get("razorpay_order_id")
-
-        return {
-            "status": "pending_payment" if fulfillment != "reserve" else "confirmed",
-            "order_id": order_id,
-            "pickup_code": pickup_code,
-            "store_slug": target_store_slug,
-            "fulfillment": fulfillment,
-            "amount_paise": total_paise,
-            "amount_rupees": round(total_paise / 100, 2),
-            "razorpay_order_id": razorpay_order_id,
-            "tracking_url": f"/orders/{order_id}",
-            "instructions": f"Order created successfully! Present the 6-digit pickup code '{pickup_code}' to store staff at handover."
-        }
-    except Exception as e:
-        return {"error": f"Checkout failed: {str(e)}"}
+    # Agents never place orders or hold stock themselves. An order needs a shopper who has logged
+    # in with phone OTP (orders are attached to that customer account), so the agent hands the
+    # basket over to the web store's cart, where the shopper reviews, logs in and pays.
+    from urllib.parse import quote
+    items_param = ",".join(f"{quote(str(it['product_id']))}:{it['qty']}" for it in clean_items if it.get("product_id"))
+    handoff_url = f"/cart?handoff_store={quote(target_store_slug)}&handoff_items={items_param}"
+    return {
+        "status": "ready_for_customer_checkout",
+        "store_slug": target_store_slug,
+        "items": clean_items,
+        "checkout_url": handoff_url,
+        "instructions": (
+            "Open checkout_url in the CartPilot web store. The shopper logs in with their phone number, "
+            "reviews live prices and stock, and places the order there. Prices are confirmed at checkout."
+        ),
+    }
 
 
 @buyer_mcp.tool()
 def check_order_status(order_id: str) -> Dict[str, Any]:
     """
-    Live tracking for a customer order.
-    Returns status timeline, fulfillment state, 6-digit pickup code, and item list.
+    Status of an order by id (public tool: no pickup code, items, address or contact details,
+    since anyone holding an order id could otherwise collect someone else's order).
     """
     try:
         from backend.core.db import transaction
@@ -664,19 +647,10 @@ def check_order_status(order_id: str) -> Dict[str, Any]:
                 "order_id": details["id"],
                 "status": details["status"],
                 "fulfillment": details["fulfillment"],
-                "pickup_code": details.get("pickup_code"),
-                "total_paise": details["total_paise"],
-                "total_rupees": round(details["total_paise"] / 100, 2),
                 "payment_status": details["payment_status"],
-                "store": {
-                    "id": details.get("store_id"),
-                    "name": details.get("store_name"),
-                    "phone": details.get("store_phone"),
-                    "address": details.get("store_address"),
-                },
-                "items_count": len(details.get("items", [])),
-                "items": details.get("items", []),
-                "timeline": details.get("timeline", [])
+                "store": {"name": details.get("store_name")},
+                "tracking_url": f"/orders/{details['id']}",
+                "note": "The shopper sees full details and the pickup code after logging in to the web store.",
             }
     except Exception as e:
         return {"error": f"Order lookup failed: {str(e)}"}

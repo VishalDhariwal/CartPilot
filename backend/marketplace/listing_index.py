@@ -3,7 +3,8 @@ import sys
 from typing import Any, Dict, Optional
 
 from backend.core.db import transaction
-from backend.inventory.availability import compute_availability
+from backend.inventory.availability import compute_availability, normalize_pack_options
+from psycopg2.extras import Json
 
 
 def refresh_listing(conn, store_id: str, product_id: str) -> Optional[Dict[str, Any]]:
@@ -41,6 +42,8 @@ def refresh_listing(conn, store_id: str, product_id: str) -> Optional[Dict[str, 
                 sp.active,
                 sp.online_buffer,
                 sp.max_online_qty,
+                sp.pack_options,
+                sp.price_unit_qty,
                 COALESCE(sl.on_hand, 0) as on_hand,
                 COALESCE(sl.reserved, 0) as reserved
             FROM store_products sp
@@ -70,6 +73,7 @@ def refresh_listing(conn, store_id: str, product_id: str) -> Optional[Dict[str, 
                 "active": row["active"],
                 "online_buffer": row["online_buffer"],
                 "max_online_qty": row["max_online_qty"],
+                "pack_options": row["pack_options"],
             },
             category={
                 "restricted": row["restricted"],
@@ -97,13 +101,14 @@ def refresh_listing(conn, store_id: str, product_id: str) -> Optional[Dict[str, 
                 store_id, product_id, tenant_id, store_slug, store_name,
                 store_lat, store_lng, store_status, product_name, brand,
                 category_id, category_name, image_url, price_paise, mrp_paise,
-                availability, available_qty, visible, search_tsv, updated_at
+                availability, available_qty, visible, unit, price_unit_qty, pack_options,
+                search_tsv, updated_at
             )
             VALUES (
                 %s, %s, %s, %s, %s,
                 %s, %s, %s, %s, %s,
                 %s, %s, %s, %s, %s,
-                %s, %s, %s,
+                %s, %s, %s, %s, %s, %s,
                 to_tsvector('english', %s || ' ' || coalesce(%s, '') || ' ' || %s),
                 now()
             )
@@ -124,6 +129,9 @@ def refresh_listing(conn, store_id: str, product_id: str) -> Optional[Dict[str, 
                 availability = EXCLUDED.availability,
                 available_qty = EXCLUDED.available_qty,
                 visible = EXCLUDED.visible,
+                unit = EXCLUDED.unit,
+                price_unit_qty = EXCLUDED.price_unit_qty,
+                pack_options = EXCLUDED.pack_options,
                 search_tsv = EXCLUDED.search_tsv,
                 updated_at = now()
             RETURNING *;
@@ -147,6 +155,9 @@ def refresh_listing(conn, store_id: str, product_id: str) -> Optional[Dict[str, 
                 avail.state,
                 avail.available_qty,
                 avail.visible,
+                row["unit"],
+                row["price_unit_qty"] or 1,
+                Json(normalize_pack_options(row["pack_options"])) if row["unit"] in ("g", "ml") else None,
                 row["product_name"],
                 row["brand"] or "",
                 row["category_name"],

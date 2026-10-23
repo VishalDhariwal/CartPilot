@@ -6,6 +6,7 @@ import { useCart } from "@/contexts/CartContext";
 import { formatINR } from "../lib/format";
 import { ImageWithFallback } from "../components/common/ImageWithFallback";
 import { QtyStepper } from "../components/common/QtyStepper";
+import { isLoose, packLabel, packOptionsOf, packPricePaise } from "../lib/loose";
 
 interface BasketLine {
   product: ListingCard;
@@ -29,10 +30,15 @@ export function ProposedBasketCard({
   const [lines, setLines] = useState<BasketLine[]>(initialLines);
   const [added, setAdded] = useState(false);
 
-  const currentSubtotal = lines.reduce(
-    (sum, l) => sum + l.product.price_paise * l.qty,
-    0
-  );
+  // Loose goods: the basket uses the store's smallest online pack (e.g. 500 g of dal)
+  const lineUnit = (l: any) => {
+    const pack = isLoose(l.product.unit) ? packOptionsOf(l.product.pack_options)[0] : undefined;
+    return {
+      pack,
+      price: pack ? packPricePaise(pack, l.product.price_paise, l.product.price_unit_qty || 1000) : l.product.price_paise,
+    };
+  };
+  const currentSubtotal = lines.reduce((sum, l) => sum + lineUnit(l).price * l.qty, 0);
 
   const handleQtyChange = (productId: string, newQty: number) => {
     if (newQty <= 0) {
@@ -54,15 +60,21 @@ export function ProposedBasketCard({
       name: storeName,
     };
 
-    const cartItems = lines.map((l) => ({
-      productId: l.product.product_id,
-      name: l.product.product_name || l.product.name,
-      brand: l.product.brand,
-      pricePaise: l.product.price_paise,
-      qty: l.qty,
-      availability: l.product.availability || "in_stock",
-      imageUrl: l.product.image_url,
-    }));
+    const cartItems = lines
+      .filter((l) => !isLoose(l.product.unit) || lineUnit(l).pack)
+      .map((l) => {
+        const { pack, price } = lineUnit(l);
+        return {
+          productId: l.product.product_id,
+          name: l.product.product_name || l.product.name,
+          brand: l.product.brand,
+          pricePaise: price,
+          qty: l.qty,
+          availability: l.product.availability || "in_stock",
+          imageUrl: l.product.image_url,
+          ...(pack ? { packQty: pack, packLabel: packLabel(pack, l.product.unit), unit: l.product.unit, ratePaise: l.product.price_paise } : {}),
+        };
+      });
 
     const res = replaceItems(storeMeta, cartItems);
 
@@ -135,7 +147,7 @@ export function ProposedBasketCard({
                   {line.product.product_name || line.product.name}
                 </div>
                 <div className="text-[11px] font-bold text-slate-700">
-                  {formatINR(line.product.price_paise)}
+                  {formatINR(lineUnit(line).price)}{lineUnit(line).pack ? ` · ${packLabel(lineUnit(line).pack!, line.product.unit)}` : ""}
                 </div>
               </div>
             </div>

@@ -1,269 +1,308 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
-import {
-  Sparkles,
-  ArrowRight,
-  Store as StoreIcon,
-  ShoppingBag,
-  Zap,
-  TrendingUp,
-  ShieldCheck,
-  ChevronLeft,
-  ChevronRight,
-} from "lucide-react";
-import { HERO_BANNERS } from "../config/banners";
+import { MapPin, Bike, ShoppingBag, Sparkles, ChevronRight, X } from "lucide-react";
 import { getCategories, getNearbyStores, searchCatalog } from "../api/market";
 import { useCustomerLocation } from "../hooks/useCustomerLocation";
-import type { CategoryItem, StoreProfile, ListingCard } from "../api/types";
-import { StoreCard } from "../components/store/StoreCard";
+import { useStoreSelection } from "../hooks/useStoreSelection";
+import { LocationPicker } from "../components/store/LocationPicker";
 import { ProductCard } from "../components/product/ProductCard";
-import { ProductGridSkeleton } from "../components/common/Skeletons";
+import { ProductCardSkeleton } from "../components/common/Skeletons";
+import { formatDistance, formatINR } from "../lib/format";
+import type { CategoryItem, StoreProfile, ListingCard } from "../api/types";
+
+// Soft tints for category tiles (cycled), so the grid reads as distinct aisles.
+const TILE_TINTS = [
+  "bg-emerald-50 text-emerald-900",
+  "bg-amber-50 text-amber-900",
+  "bg-sky-50 text-sky-900",
+  "bg-rose-50 text-rose-900",
+  "bg-violet-50 text-violet-900",
+  "bg-lime-50 text-lime-900",
+];
 
 export function HomePage() {
-  const { location } = useCustomerLocation();
-  const [currentSlide, setCurrentSlide] = useState(0);
+  const { location, isDefaultLocation } = useCustomerLocation();
+  const { selectedStore, selectStore, clearStore } = useStoreSelection();
+  const storeSlug = selectedStore?.slug;
+
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [stores, setStores] = useState<StoreProfile[]>([]);
-  const [popularProducts, setPopularProducts] = useState<ListingCard[]>([]);
+  const [popular, setPopular] = useState<ListingCard[]>([]);
+  const [rails, setRails] = useState<Array<{ category: CategoryItem; items: ListingCard[] }>>([]);
   const [loading, setLoading] = useState(true);
 
-  // Auto-advance hero carousel
+  // Stores + categories depend only on location
   useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentSlide((prev) => (prev + 1) % HERO_BANNERS.length);
-    }, 6000);
-    return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    setLoading(true);
+    let alive = true;
     Promise.all([
       getCategories({ lat: location.lat, lng: location.lng }),
       getNearbyStores({ lat: location.lat, lng: location.lng, radius_km: 25 }),
-      searchCatalog({
-        lat: location.lat,
-        lng: location.lng,
-        in_stock_only: true,
-        page_size: 10,
-        sort: "relevance",
-      }),
     ])
-      .then(([catRes, storeRes, prodRes]) => {
+      .then(([catRes, storeRes]) => {
+        if (!alive) return;
         setCategories(catRes.categories || []);
         setStores(storeRes.stores || []);
-        setPopularProducts(prodRes.items || []);
       })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
   }, [location.lat, location.lng]);
 
-  const activeBanner = HERO_BANNERS[currentSlide];
+  // Products depend on location, the store filter and the top categories
+  const topCategories = useMemo(
+    () => [...categories].sort((a, b) => b.product_count - a.product_count).slice(0, 3),
+    [categories]
+  );
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    searchCatalog({ lat: location.lat, lng: location.lng, in_stock_only: true, store: storeSlug, page_size: 12, sort: "relevance" })
+      .then((res) => alive && setPopular(res.items || []))
+      .catch(() => alive && setPopular([]))
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [location.lat, location.lng, storeSlug]);
+
+  useEffect(() => {
+    if (topCategories.length === 0) return;
+    let alive = true;
+    const base = { lat: location.lat, lng: location.lng, in_stock_only: true, store: storeSlug, page_size: 12, sort: "relevance" as const };
+    Promise.all(topCategories.map((c) => searchCatalog({ ...base, category: c.id })))
+      .then((results) => {
+        if (!alive) return;
+        setRails(
+          topCategories
+            .map((c, i) => ({ category: c, items: results[i]?.items || [] }))
+            .filter((r) => r.items.length > 0)
+        );
+      })
+      .catch(() => alive && setRails([]));
+    return () => {
+      alive = false;
+    };
+  }, [location.lat, location.lng, storeSlug, topCategories]);
+
+  const openStores = stores.filter((s) => s.is_open);
+  const activeStore = storeSlug ? stores.find((s) => s.slug === storeSlug) : undefined;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-8 md:space-y-12">
-      {/* 1. Hero Banner Carousel */}
-      <div className="relative rounded-2xl md:rounded-3xl overflow-hidden shadow-md">
-        <div
-          className={`p-6 sm:p-10 md:p-14 bg-gradient-to-r ${activeBanner.bgGradient} text-white flex flex-col justify-between min-h-[220px] sm:min-h-[280px] transition-all duration-500`}
-        >
-          <div className="max-w-2xl space-y-3">
-            <span
-              className={`inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-white/10 backdrop-blur-md ${activeBanner.accentColor}`}
-            >
-              <Sparkles className="w-3.5 h-3.5 animate-pulse" />
-              <span>{activeBanner.badge}</span>
-            </span>
-
-            <h1 className="text-xl sm:text-3xl md:text-4xl font-black tracking-tight text-white leading-tight">
-              {activeBanner.title}
-            </h1>
-
-            <p className="text-xs sm:text-sm text-slate-200/90 leading-relaxed max-w-xl">
-              {activeBanner.subtitle}
-            </p>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-10 sm:space-y-12">
+      {/* Hero: where am I shopping from? */}
+      {selectedStore ? (
+        <section className="rounded-2xl bg-teal-800 text-white p-6 sm:p-8 flex flex-col sm:flex-row sm:items-end gap-5 justify-between">
+          <div className="space-y-2">
+            <p className="text-sm text-teal-100">You're shopping at</p>
+            <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight">{selectedStore.name}</h1>
+            {activeStore && (
+              <p className="text-sm text-teal-100 flex flex-wrap gap-x-4 gap-y-1">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className={`w-2 h-2 rounded-full ${activeStore.is_open ? "bg-emerald-300" : "bg-slate-400"}`} />
+                  {activeStore.is_open ? "Open now" : "Closed now"}
+                </span>
+                {activeStore.delivery_fee_paise != null && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Bike className="w-4 h-4" />
+                    {activeStore.delivery_fee_paise === 0 ? "Free delivery" : `Delivery ${formatINR(activeStore.delivery_fee_paise)}`}
+                  </span>
+                )}
+                {(activeStore.fulfillment_modes || []).includes("pickup") && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <ShoppingBag className="w-4 h-4" /> Pickup
+                  </span>
+                )}
+              </p>
+            )}
           </div>
-
-          <div className="pt-4 flex items-center justify-between">
+          <div className="flex gap-2">
             <Link
-              href={activeBanner.ctaLink}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-slate-900 font-bold text-xs sm:text-sm hover:bg-slate-100 transition-all shadow-md active:scale-95"
+              href={`/s/${selectedStore.slug}`}
+              className="h-10 px-4 rounded-lg bg-white text-teal-900 text-sm font-semibold inline-flex items-center hover:bg-teal-50 transition-colors"
             >
-              <span>{activeBanner.ctaText}</span>
-              <ArrowRight className="w-4 h-4" />
+              Store details
             </Link>
-
-            {/* Slider controls */}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  setCurrentSlide(
-                    (prev) => (prev - 1 + HERO_BANNERS.length) % HERO_BANNERS.length
-                  )
-                }
-                className="w-8 h-8 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center text-white backdrop-blur-xs transition-colors"
-                aria-label="Previous slide"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-
-              <div className="flex gap-1.5 px-2">
-                {HERO_BANNERS.map((_, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => setCurrentSlide(idx)}
-                    className={`h-2 rounded-full transition-all ${
-                      idx === currentSlide ? "w-6 bg-white" : "w-2 bg-white/40"
-                    }`}
-                    aria-label={`Go to slide ${idx + 1}`}
-                  />
-                ))}
-              </div>
-
-              <button
-                type="button"
-                onClick={() =>
-                  setCurrentSlide((prev) => (prev + 1) % HERO_BANNERS.length)
-                }
-                className="w-8 h-8 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center text-white backdrop-blur-xs transition-colors"
-                aria-label="Next slide"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={clearStore}
+              className="h-10 px-4 rounded-lg border border-white/40 text-white text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-white/10 transition-colors"
+            >
+              <X className="w-4 h-4" /> All stores
+            </button>
           </div>
-        </div>
-      </div>
-
-      {/* 2. Category Tiles Grid */}
-      {categories.length > 0 && (
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
-                Shop by Category
-              </h2>
-              <p className="text-xs text-slate-500">
-                Fresh produce, daily dairy, snacks, and home essentials
+        </section>
+      ) : (
+        <section className="grid lg:grid-cols-[1.15fr_1fr] gap-6 items-stretch">
+          <div className="rounded-2xl bg-teal-800 text-white p-6 sm:p-9 flex flex-col justify-between gap-6">
+            <div className="space-y-3">
+              <h1 className="font-display text-3xl sm:text-[44px] leading-[1.05] font-extrabold tracking-tight max-w-lg">
+                Everyday shopping from the stores around you
+              </h1>
+              <p className="text-teal-100 text-[15px] max-w-md">
+                {isDefaultLocation
+                  ? "Set your location to see which stores near you are open, and what's on their shelves right now."
+                  : `${openStores.length} of ${stores.length} store${stores.length === 1 ? "" : "s"} near ${
+                      location.area || location.address
+                    } ${openStores.length === 1 ? "is" : "are"} open now. Order for pickup or delivery.`}
               </p>
             </div>
-            <Link
-              href="/search"
-              className="text-xs font-bold text-teal-700 hover:text-teal-800 flex items-center gap-1 hover:underline"
-            >
-              <span>View All</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              {isDefaultLocation ? (
+                <div className="bg-white rounded-lg">
+                  <LocationPicker />
+                </div>
+              ) : (
+                <Link
+                  href="/search"
+                  className="h-11 px-5 rounded-lg bg-amber-400 text-slate-950 text-sm font-bold inline-flex items-center hover:bg-amber-300 transition-colors"
+                >
+                  Browse everything in stock
+                </Link>
+              )}
+              <Link
+                href="/assistant"
+                className="h-11 px-4 rounded-lg border border-white/40 text-white text-sm font-semibold inline-flex items-center gap-2 hover:bg-white/10 transition-colors"
+              >
+                <Sparkles className="w-4 h-4 text-amber-300" /> Plan a basket with the assistant
+              </Link>
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 sm:gap-4">
-            {categories.slice(0, 6).map((c) => (
+          {/* Nearest stores: the thing that makes this marketplace local */}
+          <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 flex flex-col">
+            <div className="flex items-baseline justify-between mb-3">
+              <h2 className="font-display text-lg font-extrabold text-slate-900">Stores near you</h2>
+              <span className="text-xs text-slate-500">Pick one to shop its shelf</span>
+            </div>
+            {stores.length === 0 ? (
+              <p className="text-sm text-slate-500 py-6">
+                No stores are live near this location yet. Try another area.
+              </p>
+            ) : (
+              <ul className="divide-y divide-slate-100 -mx-2">
+                {stores.slice(0, 5).map((s) => (
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      onClick={() => selectStore({ slug: s.slug, name: s.name })}
+                      className="w-full flex items-center gap-3 px-2 py-3 rounded-lg text-left hover:bg-slate-50 transition-colors group"
+                    >
+                      <span className="w-10 h-10 rounded-lg bg-slate-100 text-slate-700 grid place-items-center font-display font-extrabold shrink-0">
+                        {s.name.slice(0, 1).toUpperCase()}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-semibold text-slate-900 truncate">{s.name}</span>
+                        <span className="block text-xs text-slate-500 truncate">
+                          <span className={s.is_open ? "text-emerald-700" : "text-slate-500"}>
+                            {s.is_open ? "Open now" : "Closed"}
+                          </span>
+                          {!isDefaultLocation && s.distance_km != null && `, ${formatDistance(s.distance_km)}`}
+                          {s.delivery_fee_paise != null &&
+                            (s.delivery_fee_paise === 0 ? ", free delivery" : `, delivery ${formatINR(s.delivery_fee_paise)}`)}
+                        </span>
+                      </span>
+                      <span className="text-xs font-semibold text-teal-700 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity shrink-0">
+                        Shop here
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Aisles */}
+      {categories.length > 0 && (
+        <section aria-labelledby="aisles" className="space-y-4">
+          <h2 id="aisles" className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">
+            Shop by aisle
+          </h2>
+          <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 sm:gap-3">
+            {categories.slice(0, 12).map((c, i) => (
               <Link
                 key={c.id}
                 href={`/c/${c.id}`}
-                className="group p-4 bg-white rounded-2xl border border-slate-200/90 hover:border-teal-600/50 hover:shadow-md transition-all text-center flex flex-col items-center justify-between min-h-[110px]"
+                className={`rounded-xl px-3 py-4 sm:py-5 ${TILE_TINTS[i % TILE_TINTS.length]} hover:brightness-95 transition`}
               >
-                <div className="w-12 h-12 rounded-2xl bg-teal-50 border border-teal-100 flex items-center justify-center text-teal-800 font-bold group-hover:scale-105 transition-transform mb-2">
-                  <ShoppingBag className="w-6 h-6" />
-                </div>
-                <div className="min-w-0 w-full">
-                  <h4 className="text-xs font-bold text-slate-800 group-hover:text-teal-700 transition-colors truncate">
-                    {c.name}
-                  </h4>
-                  <span className="text-[10px] text-slate-400">
-                    {c.product_count} in stock
-                  </span>
-                </div>
+                <span className="block text-sm sm:text-[15px] font-semibold leading-snug">{c.name}</span>
+                <span className="block text-xs opacity-70 mt-1 tabular-nums">{c.product_count} items</span>
               </Link>
             ))}
           </div>
         </section>
       )}
 
-      {/* 3. Stores Near You Rail */}
-      {stores.length > 0 && (
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-                <StoreIcon className="w-5 h-5 text-teal-700" />
-                <span>Stores Near You</span>
-              </h2>
-              <p className="text-xs text-slate-500">
-                Fulfill orders directly from trusted neighborhood merchants
-              </p>
-            </div>
-          </div>
+      <ProductRail
+        title={selectedStore ? `In stock at ${selectedStore.name}` : "In stock near you"}
+        href="/search"
+        items={popular}
+        loading={loading}
+      />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {stores.slice(0, 3).map((s) => (
-              <StoreCard key={s.id} store={s} />
-            ))}
-          </div>
+      {rails.map((r) => (
+        <ProductRail key={r.category.id} title={r.category.name} href={`/c/${r.category.id}`} items={r.items} loading={false} />
+      ))}
+
+      {!loading && popular.length === 0 && (
+        <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-3">
+          <h2 className="font-display text-lg font-extrabold text-slate-900">Nothing in stock here yet</h2>
+          <p className="text-sm text-slate-500 max-w-md mx-auto">
+            {selectedStore
+              ? `${selectedStore.name} hasn't listed items that are in stock right now. Try all stores near you.`
+              : "No store near this location has listed in-stock items. Try a different area."}
+          </p>
+          {selectedStore && (
+            <button
+              type="button"
+              onClick={clearStore}
+              className="h-10 px-4 rounded-lg bg-teal-700 text-white text-sm font-semibold hover:bg-teal-800"
+            >
+              Show all stores
+            </button>
+          )}
         </section>
       )}
-
-      {/* 4. Assistant Promo Card */}
-      <section className="relative rounded-2xl bg-gradient-to-r from-teal-900 via-teal-800 to-indigo-950 p-6 sm:p-8 text-white shadow-md overflow-hidden">
-        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-          <div className="space-y-2 max-w-xl">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300 uppercase tracking-wider bg-white/10 px-2.5 py-0.5 rounded-full">
-              <Sparkles className="w-3.5 h-3.5 animate-pulse" />
-              <span>Smart Shopping Assistant</span>
-            </span>
-            <h3 className="text-lg sm:text-2xl font-black tracking-tight">
-              Tell us what you need, we'll build the basket
-            </h3>
-            <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
-              Planning a party, cooking a special dinner, or need monthly staples under ₹1,000? Our assistant finds in-stock items from a single local store with guaranteed prices.
-            </p>
-          </div>
-
-          <Link
-            href="/assistant"
-            className="shrink-0 px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs sm:text-sm transition-all shadow-md flex items-center justify-center gap-2 active:scale-95 text-center"
-          >
-            <span>Try AI Basket</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
-        </div>
-      </section>
-
-      {/* 5. Popular Products Near You Rail */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-              <TrendingUp className="w-5 h-5 text-teal-700" />
-              <span>Popular Near You</span>
-            </h2>
-            <p className="text-xs text-slate-500">
-              Trending grocery items in high demand today
-            </p>
-          </div>
-          <Link
-            href="/search?sort=relevance"
-            className="text-xs font-bold text-teal-700 hover:text-teal-800 flex items-center gap-1 hover:underline"
-          >
-            <span>Browse All</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-
-        {loading ? (
-          <ProductGridSkeleton count={5} />
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 md:gap-4">
-            {popularProducts.map((p) => (
-              <ProductCard
-                key={`${p.product_id}-${p.store_slug}`}
-                item={p}
-              />
-            ))}
-          </div>
-        )}
-      </section>
     </div>
+  );
+}
+
+function ProductRail({
+  title,
+  href,
+  items,
+  loading,
+}: {
+  title: string;
+  href: string;
+  items: ListingCard[];
+  loading: boolean;
+}) {
+  if (!loading && items.length === 0) return null;
+  return (
+    <section className="space-y-4">
+      <div className="flex items-baseline justify-between gap-4">
+        <h2 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">{title}</h2>
+        <Link href={href} className="text-sm font-semibold text-teal-700 hover:text-teal-900 inline-flex items-center gap-0.5 shrink-0">
+          See all <ChevronRight className="w-4 h-4" />
+        </Link>
+      </div>
+      <div className="-mx-4 sm:mx-0 px-4 sm:px-0 flex gap-3 overflow-x-auto scrollbar-none snap-x snap-mandatory pb-1">
+        {loading
+          ? Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="w-[46%] sm:w-52 shrink-0">
+                <ProductCardSkeleton />
+              </div>
+            ))
+          : items.map((p) => (
+              <div key={`${p.product_id}-${p.store_slug}`} className="w-[46%] sm:w-52 shrink-0 snap-start">
+                <ProductCard item={p} />
+              </div>
+            ))}
+      </div>
+    </section>
   );
 }
