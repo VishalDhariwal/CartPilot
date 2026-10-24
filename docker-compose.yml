@@ -42,7 +42,7 @@ services:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/catalog/ingest/status"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/readyz"]
       interval: 20s
       timeout: 5s
       retries: 3
@@ -65,6 +65,12 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; from backend.core.db import transaction; conn=transaction(bypass_rls=True).__enter__(); cur=conn.cursor(); cur.execute(\"SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM worker_heartbeats WHERE name='main'\"); r=cur.fetchone(); sys.exit(0 if r and r['age'] is not None and float(r['age']) < 90 else 1)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
 volumes:
   postgres_data:

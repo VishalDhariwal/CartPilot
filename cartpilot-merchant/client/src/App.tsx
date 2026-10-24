@@ -38,6 +38,7 @@ import { OrderTrackingPage } from "./shop/pages/OrderTrackingPage";
 import { AssistantPage } from "./shop/pages/AssistantPage";
 import { LoginPage } from "./shop/pages/LoginPage";
 import { AccountPage } from "./shop/pages/AccountPage";
+import { HelpPage } from "./shop/pages/HelpPage";
 import { NotFoundPage } from "./shop/pages/NotFoundPage";
 
 const queryClient = new QueryClient({
@@ -165,6 +166,7 @@ function ShopRoutes() {
             <AccountPage />
           </RequireCustomer>
         </Route>
+        <Route path="/help" component={HelpPage} />
         <Route component={NotFoundPage} />
       </Switch>
     </ShopLayout>

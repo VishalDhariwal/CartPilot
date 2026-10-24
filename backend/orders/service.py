@@ -628,6 +628,36 @@ def get_order_details(conn, order_id: str, customer_id: Optional[str] = None) ->
         )
         events = [dict(e) for e in cur.fetchall()]
 
+        # Load rating if submitted (Spec 13 §3)
+        cur.execute(
+            """
+            SELECT stars, tags, comment, store_reply, store_replied_at, created_at, updated_at
+            FROM order_ratings
+            WHERE order_id = %s;
+            """,
+            (order_id,),
+        )
+        r = cur.fetchone()
+        order["rating"] = dict(r) if r else None
+
+        # Load issues (Spec 13 §4)
+        cur.execute(
+            """
+            SELECT id, kind, item_ids, message, status, resolution, store_note, created_at
+            FROM order_issues
+            WHERE order_id = %s
+            ORDER BY created_at DESC;
+            """,
+            (order_id,),
+        )
+        order["issues"] = [dict(iss) for iss in cur.fetchall()]
+
+    for it in items:
+        it["product_name"] = it.get("name_snapshot") or "Product"
+        it["total_paise"] = it.get("line_total_paise") or (it.get("unit_price_paise", 0) * it.get("qty", 1))
+
     order["items"] = items
+    order["lines"] = items
     order["events"] = events
+    order["display_id"] = order.get("short_code") or order["id"][-4:].upper()
     return order

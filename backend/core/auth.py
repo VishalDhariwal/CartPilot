@@ -27,6 +27,8 @@ class StaffContext(BaseModel):
     name: str
     is_platform_admin: bool = False
     memberships: List[Dict[str, Any]] = []
+    token_version: int = 0
+    must_change_password: bool = False
 
 
 class CustomerContext(BaseModel):
@@ -74,6 +76,7 @@ def create_access_token(
     subject: str,
     kind: str,
     expires_delta_hours: Optional[int] = None,
+    token_version: Optional[int] = None,
 ) -> str:
     """
     Issues a signed JWT access token.
@@ -82,12 +85,14 @@ def create_access_token(
     settings = get_settings()
     ttl = expires_delta_hours if expires_delta_hours is not None else settings.jwt_ttl_hours
     expire = datetime.now(timezone.utc) + timedelta(hours=ttl)
-    payload = {
+    payload: Dict[str, Any] = {
         "sub": subject,
         "kind": kind,
         "iat": datetime.now(timezone.utc),
         "exp": expire,
     }
+    if token_version is not None:
+        payload["tv"] = token_version
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
@@ -161,7 +166,9 @@ def current_staff(token: str = Depends(get_token_from_credentials)) -> StaffCont
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, email, phone, name, is_platform_admin
+                SELECT id, email, phone, name, is_platform_admin,
+                       COALESCE(token_version, 0) AS token_version,
+                       COALESCE(must_change_password, false) AS must_change_password
                 FROM users WHERE id = %s;
                 """,
                 (user_id,),
@@ -169,6 +176,12 @@ def current_staff(token: str = Depends(get_token_from_credentials)) -> StaffCont
             user_row = cur.fetchone()
             if not user_row:
                 raise UnauthorizedError("User does not exist or has been deleted", code="USER_NOT_FOUND")
+
+            # Invalidate session if token_version has been incremented
+            token_tv = payload.get("tv")
+            db_tv = user_row["token_version"]
+            if token_tv is not None and token_tv != db_tv:
+                raise UnauthorizedError("Session has expired. Please log in again.", code="SESSION_REVOKED")
 
             cur.execute(
                 """
@@ -186,6 +199,8 @@ def current_staff(token: str = Depends(get_token_from_credentials)) -> StaffCont
         name=user_row["name"],
         is_platform_admin=bool(user_row["is_platform_admin"]),
         memberships=memberships,
+        token_version=user_row["token_version"],
+        must_change_password=bool(user_row["must_change_password"]),
     )
 
 
@@ -243,6 +258,12 @@ def require_store_access(roles: Optional[Set[str]] = None):
         store_id: str = Path(...),
         staff: StaffContext = Depends(current_staff),
     ) -> StoreContext:
+        if staff.must_change_password:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "PASSWORD_CHANGE_REQUIRED", "message": "Password change required before accessing the system."},
+            )
+
         with transaction(bypass_rls=True) as conn:
             with conn.cursor() as cur:
                 cur.execute(

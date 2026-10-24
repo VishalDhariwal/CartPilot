@@ -16,7 +16,7 @@ class Settings:
         self.database_admin_url: Optional[str] = os.getenv(
             "DATABASE_ADMIN_URL", os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/cartpilot")
         )
-        self.db_pool_max: int = int(os.getenv("DB_POOL_MAX", "10"))
+        self.db_pool_max: int = int(os.getenv("DB_POOL_MAX", "20"))
         self.test_database_url: Optional[str] = os.getenv("TEST_DATABASE_URL")
 
         # Security & Auth

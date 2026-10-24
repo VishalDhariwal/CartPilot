@@ -48,11 +48,13 @@ export async function searchCatalog(filters: SearchFilters = {}): Promise<Search
 }
 
 export async function getNearbyStores(params: {
+  q?: string;
   lat?: number;
   lng?: number;
   radius_km?: number;
 } = {}): Promise<{ stores: StoreProfile[]; count: number }> {
   const qs = new URLSearchParams();
+  if (params.q?.trim()) qs.set("q", params.q.trim());
   if (params.lat !== undefined) qs.set("lat", String(params.lat));
   if (params.lng !== undefined) qs.set("lng", String(params.lng));
   if (params.radius_km !== undefined) qs.set("radius_km", String(params.radius_km));

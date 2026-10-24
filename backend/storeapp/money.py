@@ -919,21 +919,25 @@ def get_supplier_dues(
                     s.name,
                     s.phone,
                     s.payment_terms_days,
-                    s.delivery_lead_days,
-                    s.note,
-                    COALESCE(SUM(line_total(gi.received_qty, gi.unit_cost_paise, gi.cost_unit_qty)), 0) AS total_received_paise,
+                    s.address AS note,
+                    NULL::int AS delivery_lead_days,
                     COALESCE(
-                        (SELECT SUM(sp.amount_paise) FROM supplier_payments sp WHERE sp.store_id = s.store_id AND sp.supplier_id = s.id AND sp.deleted_at IS NULL),
+                        SUM(ROUND((gi.received_qty::numeric * gi.unit_cost_paise::numeric) / COALESCE(NULLIF(gi.cost_unit_qty, 0), 1))),
                         0
-                    ) AS total_paid_paise,
-                    MIN(g.received_at) FILTER (WHERE gi.id IS NOT NULL) AS oldest_grn_date
+                    )::bigint AS total_received_paise,
+                    COALESCE(
+                        (SELECT SUM(sp.amount_paise) FROM supplier_payments sp WHERE sp.store_id = %s AND sp.supplier_id = s.id AND sp.deleted_at IS NULL),
+                        0
+                    )::bigint AS total_paid_paise,
+                    MIN(gr.received_at) FILTER (WHERE gi.id IS NOT NULL) AS oldest_grn_date
                 FROM suppliers s
-                LEFT JOIN goods_received_notes g ON g.store_id = s.store_id AND g.supplier_id = s.id
-                LEFT JOIN grn_items gi ON gi.grn_id = g.id
-                WHERE s.store_id = %s
-                GROUP BY s.id, s.name, s.phone, s.payment_terms_days, s.delivery_lead_days, s.note, s.store_id;
+                LEFT JOIN purchase_orders po ON po.supplier_id = s.id AND po.store_id = %s
+                LEFT JOIN goods_receipts gr ON gr.po_id = po.id AND gr.store_id = %s
+                LEFT JOIN grn_items gi ON gi.grn_id = gr.id
+                WHERE s.active = true
+                GROUP BY s.id, s.name, s.phone, s.payment_terms_days, s.address;
                 """,
-                (store_id,),
+                (store_id, store_id, store_id),
             )
             rows = cur.fetchall()
 

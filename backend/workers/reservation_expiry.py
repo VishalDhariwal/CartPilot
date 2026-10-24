@@ -46,6 +46,13 @@ def process_expired_reservations(batch_size: int = 200) -> int:
                         actor_type=ACTOR_SYSTEM,
                         note="Hold deadline reached; reservation expired",
                     )
+                elif order_row and order_row["status"] in ("CONFIRMED", "PICKING", "READY_FOR_PICKUP"):
+                    # Paid order still being handled: keep holding its stock. Releasing here would let the
+                    # same goods be sold again and the final handover would never deduct stock.
+                    from backend.inventory.service import extend_reservations
+                    extend_reservations(conn, order_id=order_id, extend_by_minutes=1440)
+                    logger.warning(f"Order {order_id} still {order_row['status']} after hold deadline; hold extended 24h")
+                    continue
                 else:
                     # Direct reservation release fallback
                     release_reservations(

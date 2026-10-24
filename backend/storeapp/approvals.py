@@ -90,7 +90,7 @@ def list_approvals(
                 # 2. Pending ops_actions (supplier orders, discounts)
                 cur.execute(
                     """
-                    SELECT id, action_type, title, description, payload, created_at
+                    SELECT id, action_type, detector_type, explanation, payload, created_at
                     FROM ops_actions
                     WHERE store_id = %s AND status = 'pending'
                     ORDER BY created_at DESC
@@ -99,12 +99,13 @@ def list_approvals(
                     (store_id,),
                 )
                 for oa in cur.fetchall():
+                    action_label = (oa["action_type"] or "").replace("_", " ").title()
                     items.append({
                         "source": "ops_action",
                         "id": oa["id"],
                         "kind": oa["action_type"],
-                        "title": oa["title"] or "Suggestion from Assistant",
-                        "subtitle": oa["description"] or "",
+                        "title": f"Ops Suggestion: {action_label}",
+                        "subtitle": oa["explanation"] or "",
                         "amount_paise": None,
                         "requested_by": "Assistant",
                         "status": "pending",

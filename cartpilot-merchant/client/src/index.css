@@ -55,3 +55,36 @@ a { color:inherit; text-decoration:none; }
   transform: scale(1.04);
 }
 
+/* --- Thermal Receipt Print Styles (Spec 13 §10.5) --- */
+@media print {
+  body.printing-receipt * {
+    visibility: hidden !important;
+  }
+  body.printing-receipt #thermal-receipt,
+  body.printing-receipt #thermal-receipt * {
+    visibility: visible !important;
+  }
+  body.printing-receipt #thermal-receipt {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 58mm;
+    margin: 0;
+    padding: 2mm 3mm;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.25;
+    color: #000000 !important;
+    background: #ffffff !important;
+    display: block !important;
+  }
+  body.printing-receipt.receipt-80mm #thermal-receipt {
+    width: 80mm;
+    padding: 3mm 5mm;
+  }
+  @page {
+    size: auto;
+    margin: 0;
+  }
+}
+

@@ -218,6 +218,9 @@ export const platformApi = {
       method: "POST",
     });
   },
+  async getCategories(storeId?: string) {
+    return apiRequest("/api/market/categories");
+  },
 
   // Inventory & Counts
   async getStock(storeId: string, params: Record<string, any> = {}) {
@@ -603,6 +606,159 @@ export const platformApi = {
     return apiRequest(`/api/stores/${storeId}/ask`, {
       method: "POST",
       body: JSON.stringify({ q }),
+    });
+  },
+
+  // Products Add / Lookup / Archive / Restore (Spec 13 §1 & §2)
+  async lookupProducts(storeId: string, params: { ean?: string; q?: string }) {
+    const qs = new URLSearchParams();
+    if (params.ean) qs.set("ean", params.ean);
+    if (params.q) qs.set("q", params.q);
+    return apiRequest(`/api/stores/${storeId}/products/lookup?${qs.toString()}`);
+  },
+  async addProduct(storeId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/products`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async archiveProduct(storeId: string, productId: string) {
+    return apiRequest(`/api/stores/${storeId}/products/${productId}/archive`, {
+      method: "POST",
+    });
+  },
+  async restoreProduct(storeId: string, productId: string) {
+    return apiRequest(`/api/stores/${storeId}/products/${productId}/restore`, {
+      method: "POST",
+    });
+  },
+
+  // Ratings & Reviews (Spec 13 §3)
+  async getRatings(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/ratings`);
+  },
+  async replyRating(storeId: string, orderId: string, reply: string) {
+    return apiRequest(`/api/stores/${storeId}/ratings/${orderId}/reply`, {
+      method: "POST",
+      body: JSON.stringify({ reply }),
+    });
+  },
+  async getStorePublicRatings(slug: string, page = 1) {
+    return apiRequest(`/api/market/stores/${slug}/ratings?page=${page}`);
+  },
+  async rateOrder(orderId: string, data: { stars: number; tags?: string[]; comment?: string }) {
+    return apiRequest(`/api/orders/${orderId}/rating`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  // Problems & Issues (Spec 13 §4)
+  async getStoreIssues(storeId: string, status?: string) {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+    return apiRequest(`/api/stores/${storeId}/issues${qs}`);
+  },
+  async updateIssue(storeId: string, issueId: string, data: { status: string; resolution?: string; store_note?: string }) {
+    return apiRequest(`/api/stores/${storeId}/issues/${issueId}`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async reportOrderIssue(orderId: string, data: { kind: string; item_ids?: string[]; message?: string }) {
+    return apiRequest(`/api/orders/${orderId}/issues`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async getOrderIssues(orderId: string) {
+    return apiRequest(`/api/orders/${orderId}/issues`);
+  },
+
+  // Staff additions (Spec 13 §8)
+  async updateMemberRole(storeId: string, membershipId: string, role: string) {
+    return apiRequest(`/api/stores/${storeId}/members/${membershipId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ role }),
+    });
+  },
+  async resetMemberPassword(storeId: string, membershipId: string) {
+    return apiRequest(`/api/stores/${storeId}/members/${membershipId}/reset-password`, {
+      method: "POST",
+    });
+  },
+  async logoutMemberDevices(storeId: string, membershipId: string) {
+    return apiRequest(`/api/stores/${storeId}/members/${membershipId}/logout-all`, {
+      method: "POST",
+    });
+  },
+  async changePassword(data: { current_password: string; new_password: string }) {
+    return apiRequest("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async logoutAllDevices() {
+    return apiRequest("/api/auth/logout-all", {
+      method: "POST",
+    });
+  },
+
+  // Web Push (Spec 13 §7)
+  async getVapidPublicKey() {
+    return apiRequest("/api/push/vapid-public-key");
+  },
+  async subscribePush(storeId: string, data: { endpoint: string; p256dh: string; auth: string; user_agent?: string }) {
+    return apiRequest(`/api/stores/${storeId}/push/subscribe`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async unsubscribePush(storeId: string, endpoint: string) {
+    return apiRequest(`/api/stores/${storeId}/push/subscribe`, {
+      method: "DELETE",
+      body: JSON.stringify({ endpoint }),
+    });
+  },
+
+  // Saved Addresses (Spec 13 §10.2)
+  async getSavedAddresses() {
+    return apiRequest("/api/customers/me/addresses");
+  },
+  async addSavedAddress(data: any) {
+    return apiRequest("/api/customers/me/addresses", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async updateSavedAddress(addressId: string, data: any) {
+    return apiRequest(`/api/customers/me/addresses/${addressId}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+  },
+  async deleteSavedAddress(addressId: string) {
+    return apiRequest(`/api/customers/me/addresses/${addressId}`, {
+      method: "DELETE",
+    });
+  },
+
+  // Customer Account Deletion (Spec 13 §10.4)
+  async deleteCustomerAccount() {
+    return apiRequest("/api/customers/me", {
+      method: "DELETE",
+    });
+  },
+
+  // Customer Regulars (Spec 13 §10.1)
+  async getCustomerRegulars() {
+    return apiRequest("/api/customers/me/regulars");
+  },
+
+  // Supplier Returns (Spec 13 §10.6)
+  async recordSupplierReturn(storeId: string, supplierId: string, data: { items: any[]; note?: string }) {
+    return apiRequest(`/api/stores/${storeId}/buying/suppliers/${supplierId}/returns`, {
+      method: "POST",
+      body: JSON.stringify(data),
     });
   },
 };

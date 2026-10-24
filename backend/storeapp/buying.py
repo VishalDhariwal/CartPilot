@@ -1,15 +1,33 @@
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Path
+from pydantic import BaseModel, Field
 
+from backend.core.activity import log_activity
 from backend.core.auth import StoreContext, require_store_access
 from backend.core.db import transaction
+from backend.core.errors import NotFoundError, PlatformError
+from backend.core.ids import new_id
 from backend.core.pricing import line_total
 from backend.inventory.availability import compute_availability
+from backend.inventory.service import record_movement
 from backend.ops_agent.forecasting import compute_sales_velocity
 
 router = APIRouter(prefix="/api/stores/{store_id}/buying", tags=["Store Buying"])
+
+
+class SupplierReturnItem(BaseModel):
+    product_id: str
+    qty: int = Field(..., gt=0)
+    unit_cost_paise: int = Field(..., ge=0)
+    cost_unit_qty: Optional[int] = 1
+
+
+class SupplierReturnRequest(BaseModel):
+    items: List[SupplierReturnItem] = Field(..., min_length=1)
+    note: Optional[str] = None
 
 
 def _format_qty_helper(qty: int, unit: str) -> str:
@@ -43,9 +61,9 @@ def get_shopping_list(
             # 1. Fetch pending ops actions of type stockout_risk
             cur.execute(
                 """
-                SELECT id, action_type, payload
+                SELECT id, action_type, detector_type, payload
                 FROM ops_actions
-                WHERE store_id = %s AND status = 'pending' AND action_type = 'stockout_risk';
+                WHERE store_id = %s AND status = 'pending' AND (action_type = 'draft_po' OR detector_type = 'stockout_risk');
                 """,
                 (store_id,),
             )
@@ -270,8 +288,9 @@ def get_deliveries(
                         JOIN products p ON p.id = gi.product_id
                         WHERE gi.grn_id = grn.id
                     ) AS items
-                FROM goods_received_notes grn
-                JOIN suppliers s ON s.id = grn.supplier_id
+                FROM goods_receipts grn
+                JOIN purchase_orders po ON po.id = grn.po_id
+                JOIN suppliers s ON s.id = po.supplier_id
                 WHERE grn.store_id = %s AND grn.received_at >= now() - interval '30 days'
                 ORDER BY grn.received_at DESC;
                 """,
@@ -282,7 +301,24 @@ def get_deliveries(
                 if rec.get("received_at"):
                     rec["received_at"] = rec["received_at"].isoformat()
 
-    return {"expected": expected, "received": received}
+            # Returns to suppliers
+            cur.execute(
+                """
+                SELECT
+                    sr.id, sr.supplier_id, s.name AS supplier_name, sr.items, sr.value_paise, sr.note, sr.created_at
+                FROM supplier_returns sr
+                JOIN suppliers s ON s.id = sr.supplier_id
+                WHERE sr.store_id = %s AND sr.created_at >= now() - interval '30 days'
+                ORDER BY sr.created_at DESC;
+                """,
+                (store_id,),
+            )
+            returns = [dict(r) for r in cur.fetchall()]
+            for ret in returns:
+                if ret.get("created_at"):
+                    ret["created_at"] = ret["created_at"].isoformat()
+
+    return {"expected": expected, "received": received, "returns": returns}
 
 
 @router.get("/suppliers-summary")
@@ -299,24 +335,38 @@ def get_suppliers_summary(
                 """
                 SELECT
                     s.id, s.name, s.phone, s.contact_person, s.payment_terms_days,
-                    s.delivery_lead_days, s.note,
-                    COALESCE(SUM(line_total(gi.received_qty, gi.unit_cost_paise, gi.cost_unit_qty)), 0) AS total_received_paise,
+                    s.address AS note,
+                    NULL::int AS delivery_lead_days,
                     COALESCE(
-                        (SELECT SUM(sp.amount_paise) FROM supplier_payments sp WHERE sp.store_id = s.store_id AND sp.supplier_id = s.id AND sp.deleted_at IS NULL),
+                        SUM(ROUND((gi.received_qty::numeric * gi.unit_cost_paise::numeric) / COALESCE(NULLIF(gi.cost_unit_qty, 0), 1))),
                         0
-                    ) AS total_paid_paise
+                    )::bigint AS total_received_paise,
+                    COALESCE(
+                        (SELECT SUM(sp.amount_paise) FROM supplier_payments sp WHERE sp.store_id = %s AND sp.supplier_id = s.id AND sp.deleted_at IS NULL),
+                        0
+                    )::bigint AS total_paid_paise,
+                    COALESCE(
+                        (SELECT SUM(sr.value_paise) FROM supplier_returns sr WHERE sr.store_id = %s AND sr.supplier_id = s.id),
+                        0
+                    )::bigint AS total_returned_paise
                 FROM suppliers s
-                LEFT JOIN goods_received_notes g ON g.store_id = s.store_id AND g.supplier_id = s.id
-                LEFT JOIN grn_items gi ON gi.grn_id = g.id
-                WHERE s.store_id = %s
-                GROUP BY s.id, s.name, s.phone, s.contact_person, s.payment_terms_days, s.delivery_lead_days, s.note, s.store_id
+                LEFT JOIN purchase_orders po ON po.supplier_id = s.id AND po.store_id = %s
+                LEFT JOIN goods_receipts gr ON gr.po_id = po.id AND gr.store_id = %s
+                LEFT JOIN grn_items gi ON gi.grn_id = gr.id
+                WHERE s.active = true
+                GROUP BY s.id, s.name, s.phone, s.contact_person, s.payment_terms_days, s.address
                 ORDER BY s.name ASC;
                 """,
-                (store_id,),
+                (store_id, store_id, store_id, store_id),
             )
             suppliers = [dict(r) for r in cur.fetchall()]
             for s in suppliers:
-                s["due_paise"] = max(0, int(s["total_received_paise"] or 0) - int(s["total_paid_paise"] or 0))
+                s["due_paise"] = max(
+                    0,
+                    int(s["total_received_paise"] or 0)
+                    - int(s["total_paid_paise"] or 0)
+                    - int(s.get("total_returned_paise") or 0),
+                )
 
             # Fetch supplier products
             cur.execute(
@@ -353,3 +403,85 @@ def get_suppliers_summary(
             })
 
     return {"suppliers": suppliers, "items": items_raw, "price_comparisons": price_comparisons}
+
+
+@router.post("/suppliers/{supplier_id}/returns")
+def record_supplier_return(
+    req: SupplierReturnRequest,
+    store_id: str = Path(...),
+    supplier_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
+):
+    """
+    Records a return of goods to a supplier (Spec 13 §10.6).
+    Reduces stock levels via stock_movements and decreases supplier dues via supplier_returns.
+    """
+    return_id = new_id("sret")
+    total_value_paise = sum(
+        line_total(it.unit_cost_paise, it.qty, cost_unit_qty=it.cost_unit_qty or 1)
+        for it in req.items
+    )
+
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            # Check supplier exists
+            cur.execute("SELECT name FROM suppliers WHERE id = %s AND store_id = %s;", (supplier_id, store_id))
+            sup = cur.fetchone()
+            if not sup:
+                raise NotFoundError("Supplier not found for this store")
+
+            # 1. Record stock movements (reducing on_hand)
+            for it in req.items:
+                record_movement(
+                    conn,
+                    tenant_id=store_ctx.tenant_id,
+                    store_id=store_id,
+                    product_id=it.product_id,
+                    qty_delta=-abs(it.qty),
+                    type="RETURN_TO_SUPPLIER",
+                    idempotency_key=f"ret:{store_id}:{return_id}:{it.product_id}",
+                    actor_type="staff",
+                    actor_id=store_ctx.staff.user_id,
+                    reason=f"Returned to supplier {sup['name']}: {req.note or ''}".strip(),
+                    unit_cost_paise=it.unit_cost_paise,
+                    cost_unit_qty=it.cost_unit_qty or 1,
+                )
+
+            # 2. Insert into supplier_returns
+            items_json = json.dumps([it.dict() for it in req.items])
+            cur.execute(
+                """
+                INSERT INTO supplier_returns (
+                    id, tenant_id, store_id, supplier_id, items, value_paise, note, created_by, created_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())
+                RETURNING *;
+                """,
+                (
+                    return_id,
+                    store_ctx.tenant_id,
+                    store_id,
+                    supplier_id,
+                    items_json,
+                    total_value_paise,
+                    req.note,
+                    store_ctx.staff.user_id,
+                ),
+            )
+            ret_row = cur.fetchone()
+
+            log_activity(
+                conn,
+                store_ctx.staff,
+                action="supplier_return",
+                summary=f"{store_ctx.staff.user_name} returned items worth ₹{total_value_paise / 100:.2f} to {sup['name']}",
+                entity_type="supplier",
+                entity_id=supplier_id,
+                amount_paise=total_value_paise,
+            )
+
+    return {
+        "message": "Supplier return recorded successfully",
+        "return": dict(ret_row),
+        "value_paise": total_value_paise,
+    }

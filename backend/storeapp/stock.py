@@ -107,18 +107,22 @@ def get_stock_overview(
                     (
                         SELECT MIN(b.expiry_date)
                         FROM batches b
-                        WHERE b.store_id = sp.store_id AND b.product_id = sp.product_id AND b.qty_remaining > 0
+                        WHERE b.store_id = sp.store_id AND b.product_id = sp.product_id AND b.current_qty > 0
                     ) AS nearest_expiry
                 FROM store_products sp
                 JOIN products p ON p.id = sp.product_id
                 JOIN categories c ON c.id = p.category_id
                 LEFT JOIN stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
-                WHERE sp.store_id = %s AND sp.active = true
+                WHERE sp.store_id = %s AND sp.active = %s
                 ORDER BY p.name ASC;
                 """,
-                (store_id,),
+                (store_id, False if filter == "archived" else True),
             )
             raw_products = [dict(r) for r in cur.fetchall()]
+
+            cur.execute("SELECT count(*) AS count FROM store_products WHERE store_id = %s AND active = false;", (store_id,))
+            cnt_row = cur.fetchone()
+            tile_archived = (cnt_row["count"] if cnt_row else 0) or 0
 
     tile_in_stock = 0
     tile_low = 0
@@ -236,6 +240,7 @@ def get_stock_overview(
             "not_selling": tile_not_selling,
             "expiring": tile_expiring,
             "online_off": tile_online_off,
+            "archived": tile_archived,
         },
         "items": paged_items,
         "total": total,
@@ -540,9 +545,9 @@ def get_stock_batches(
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT b.id, b.batch_number, b.expiry_date, b.qty_received, b.qty_remaining, b.unit_cost_paise, b.received_at
+                SELECT b.id, b.batch_number, b.expiry_date, b.initial_qty AS qty_received, b.current_qty AS qty_remaining, b.cost_paise AS unit_cost_paise, b.created_at AS received_at
                 FROM batches b
-                WHERE b.store_id = %s AND b.product_id = %s AND b.qty_remaining > 0
+                WHERE b.store_id = %s AND b.product_id = %s AND b.current_qty > 0
                 ORDER BY b.expiry_date ASC NULLS LAST;
                 """,
                 (store_id, product_id),

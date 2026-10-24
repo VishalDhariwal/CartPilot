@@ -9,6 +9,8 @@ from pydantic import BaseModel, EmailStr, Field
 from backend.core.auth import (
     StaffContext,
     CustomerContext,
+    current_staff,
+    current_customer,
     create_access_token,
     decode_access_token,
     get_sms_sender,
@@ -18,7 +20,7 @@ from backend.core.auth import (
 )
 from backend.core.config import get_settings
 from backend.core.db import transaction
-from backend.core.errors import ConflictError, NotFoundError, PlatformError, UnauthorizedError
+from backend.core.errors import ConflictError, ForbiddenError, NotFoundError, PlatformError, UnauthorizedError
 from backend.core.ids import new_id
 
 router = APIRouter(prefix="/api/auth", tags=["Platform Authentication"])
@@ -126,6 +128,11 @@ def staff_signup(req: StaffSignupRequest):
     )
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(..., min_length=8)
+
+
 @router.post("/login", response_model=AuthTokenResponse)
 def staff_login(req: StaffLoginRequest):
     """
@@ -136,7 +143,9 @@ def staff_login(req: StaffLoginRequest):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, email, phone, password_hash, name, is_platform_admin
+                SELECT id, email, phone, password_hash, name, is_platform_admin,
+                       COALESCE(token_version, 0) AS token_version,
+                       COALESCE(must_change_password, false) AS must_change_password
                 FROM users WHERE email = %s;
                 """,
                 (req.email.lower(),),
@@ -146,15 +155,60 @@ def staff_login(req: StaffLoginRequest):
     if not user or not verify_password(req.password, user["password_hash"]):
         raise UnauthorizedError("Invalid email or password", code="INVALID_CREDENTIALS")
 
-    token = create_access_token(subject=user["id"], kind="staff")
+    token = create_access_token(subject=user["id"], kind="staff", token_version=user["token_version"])
     user_info = {
         "id": user["id"],
         "email": user["email"],
         "phone": user["phone"],
         "name": user["name"],
         "is_platform_admin": bool(user["is_platform_admin"]),
+        "must_change_password": bool(user["must_change_password"]),
     }
     return AuthTokenResponse(token=token, user=user_info)
+
+
+@router.post("/change-password")
+def change_password(
+    req: ChangePasswordRequest,
+    staff: StaffContext = Depends(current_staff),
+):
+    """
+    User changes their own password. Clears must_change_password flag and updates token_version (Spec 13 §8).
+    """
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT password_hash, token_version FROM users WHERE id = %s;", (staff.user_id,))
+            user = cur.fetchone()
+            if not user or not verify_password(req.current_password, user["password_hash"]):
+                raise UnauthorizedError("Current password is incorrect", code="INVALID_CREDENTIALS")
+
+            new_hash = hash_password(req.new_password)
+            new_tv = user["token_version"] + 1
+            cur.execute(
+                """
+                UPDATE users
+                SET password_hash = %s, must_change_password = false, token_version = %s, updated_at = now()
+                WHERE id = %s;
+                """,
+                (new_hash, new_tv, staff.user_id),
+            )
+
+    new_token = create_access_token(subject=staff.user_id, kind="staff", token_version=new_tv)
+    return {"message": "Password changed successfully", "token": new_token}
+
+
+@router.post("/logout-all")
+def logout_all_sessions(staff: StaffContext = Depends(current_staff)):
+    """
+    Invalidates all currently active JWT tokens for this staff member (Spec 13 §8).
+    """
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE users SET token_version = token_version + 1, updated_at = now() WHERE id = %s;",
+                (staff.user_id,),
+            )
+    return {"message": "Logged out of all devices successfully"}
 
 
 @router.post("/otp/request")
@@ -293,7 +347,7 @@ def get_current_user_profile(token: str = Depends(get_token_from_credentials)):
             if kind == "staff":
                 cur.execute(
                     """
-                    SELECT id, email, phone, name, is_platform_admin, created_at
+                    SELECT id, email, phone, name, is_platform_admin, must_change_password, created_at
                     FROM users WHERE id = %s;
                     """,
                     (subject_id,),
@@ -339,9 +393,11 @@ def get_current_user_profile(token: str = Depends(get_token_from_credentials)):
                             roles.append(tenant_wide[srow["tenant_id"]])
                         stores.append({**dict(srow), "role": max(roles, key=lambda r: rank.get(r, 0))})
 
+                user_dict = dict(user)
+                user_dict["must_change_password"] = bool(user.get("must_change_password", False))
                 return {
                     "kind": "staff",
-                    "user": dict(user),
+                    "user": user_dict,
                     "memberships": memberships,
                     "stores": stores,
                 }
@@ -365,3 +421,47 @@ def get_current_user_profile(token: str = Depends(get_token_from_credentials)):
 
             else:
                 raise UnauthorizedError("Unknown token kind")
+
+
+@router.delete("/me")
+def delete_customer_account(token: str = Depends(get_token_from_credentials)):
+    """
+    Anonymises customer profile after verifying no open orders exist (Spec 13 §10.4).
+    """
+    payload = decode_access_token(token)
+    if payload.get("kind") != "customer":
+        raise ForbiddenError("Only customer accounts can be deleted here")
+    customer_id = payload.get("sub")
+    if not customer_id:
+        raise UnauthorizedError("Invalid token")
+
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            # Check for open orders
+            cur.execute(
+                """
+                SELECT count(*) as open_count FROM orders
+                WHERE customer_id = %s AND status NOT IN ('COMPLETED', 'CANCELLED', 'EXPIRED', 'VOIDED');
+                """,
+                (customer_id,),
+            )
+            row = cur.fetchone()
+            if row and row["open_count"] > 0:
+                raise PlatformError(
+                    "Cannot delete account while you have active orders in progress",
+                    code="ACTIVE_ORDERS_EXIST",
+                )
+
+            # Anonymise customer
+            cur.execute(
+                """
+                UPDATE customers
+                SET phone = CONCAT('deleted:', id), name = NULL, email = NULL, default_address = NULL, updated_at = now()
+                WHERE id = %s;
+                """,
+                (customer_id,),
+            )
+            # Delete saved addresses
+            cur.execute("DELETE FROM customer_addresses WHERE customer_id = %s;", (customer_id,))
+
+    return {"message": "Account deleted successfully"}

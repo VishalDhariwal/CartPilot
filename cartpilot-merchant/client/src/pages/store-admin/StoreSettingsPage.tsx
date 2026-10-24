@@ -50,6 +50,121 @@ export default function StoreSettingsPage() {
   const [eveningSummaryHour, setEveningSummaryHour] = useState("21");
   const [closeDayReminder, setCloseDayReminder] = useState(true);
 
+  // Web Push Subscription state (Spec 13 §7.1)
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushLoading, setPushLoading] = useState(false);
+  const [downloadingExport, setDownloadingExport] = useState<string | null>(null);
+
+  useEffect(() => {
+    if ("serviceWorker" in navigator && "PushManager" in window) {
+      navigator.serviceWorker.getRegistration().then((reg) => {
+        reg?.pushManager.getSubscription().then((sub) => {
+          setPushSubscribed(Boolean(sub));
+        });
+      });
+    }
+  }, []);
+
+  const urlBase64ToUint8Array = (base64String: string) => {
+    const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/\-/g, "+").replace(/_/g, "/");
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; ++i) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
+  };
+
+  const handleTogglePush = async () => {
+    if (!storeId) return;
+    if (!("serviceWorker" in navigator && "PushManager" in window)) {
+      toast.error("Web Push is not supported in this browser");
+      return;
+    }
+
+    try {
+      setPushLoading(true);
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+
+      const existingSub = await reg.pushManager.getSubscription();
+      if (existingSub) {
+        // Unsubscribe
+        await existingSub.unsubscribe();
+        await platformApi.unsubscribePush(storeId, existingSub.endpoint);
+        setPushSubscribed(false);
+        toast.success("Web Push notifications disabled for this device");
+      } else {
+        // Subscribe
+        const perm = await Notification.requestPermission();
+        if (perm !== "granted") {
+          toast.error("Notification permission was denied");
+          return;
+        }
+
+        const vapidRes = await platformApi.getVapidPublicKey();
+        const vapidKey = vapidRes.public_key;
+        if (!vapidKey) {
+          toast.error("VAPID public key not configured on server");
+          return;
+        }
+
+        const convertedKey = urlBase64ToUint8Array(vapidKey);
+        const newSub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: convertedKey,
+        });
+
+        const subJson = newSub.toJSON();
+        await platformApi.subscribePush(storeId, {
+          endpoint: newSub.endpoint,
+          p256dh: subJson.keys?.p256dh || "",
+          auth: subJson.keys?.auth || "",
+          user_agent: navigator.userAgent,
+        });
+
+        setPushSubscribed(true);
+        toast.success("Web Push notifications enabled! You'll receive real-time alerts.");
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update push subscription");
+    } finally {
+      setPushLoading(false);
+    }
+  };
+
+  const handleDownloadExport = async (type: "items" | "sales-daily" | "bills" | "supplier-dues", filename: string) => {
+    if (!storeId) return;
+    try {
+      setDownloadingExport(type);
+      const token = localStorage.getItem("cartpilot_staff_token") || localStorage.getItem("token");
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
+      const res = await fetch(`/api/stores/${storeId}/export/${type}`, { headers });
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(errText || `Export failed (${res.status})`);
+      }
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      toast.success("CSV export downloaded successfully");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to download export");
+    } finally {
+      setDownloadingExport(null);
+    }
+  };
+
   const loadSettings = useCallback(async () => {
     if (!storeId) return;
     setLoading(true);
@@ -353,6 +468,24 @@ export default function StoreSettingsPage() {
             />
           </div>
 
+          <div className="flex items-center justify-between p-3 bg-teal-50/50 border border-teal-200/80 rounded-xl">
+            <div>
+              <span className="font-bold text-slate-900 block flex items-center gap-1.5">
+                <Bell className="w-3.5 h-3.5 text-teal-700" />
+                Web Push Alerts for Orders (This Device)
+              </span>
+              <span className="text-slate-500 text-[11px]">
+                Receive instant browser notifications for new orders even when this tab is minimized.
+              </span>
+            </div>
+            <Switch
+              checked={pushSubscribed}
+              disabled={pushLoading}
+              onCheckedChange={handleTogglePush}
+              className="data-[state=checked]:bg-teal-700"
+            />
+          </div>
+
           <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100">
             <Button
               type="button"
@@ -364,27 +497,16 @@ export default function StoreSettingsPage() {
               <Volume2 className="w-3.5 h-3.5 text-teal-600" />
               Test Order Chime
             </Button>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleRequestBrowserNotifications}
-              className="text-xs font-bold gap-1.5"
-            >
-              <Bell className="w-3.5 h-3.5 text-teal-600" />
-              Enable Browser Notifications
-            </Button>
           </div>
         </CardContent>
       </Card>
 
-      {/* 5. Data Export */}
+      {/* 5. Data Export (Spec 13 §10.7) */}
       <Card className="border-slate-200 rounded-2xl shadow-sm">
         <CardHeader className="pb-3 border-b border-slate-100">
           <CardTitle className="text-base font-bold flex items-center gap-2">
             <Download className="w-4 h-4 text-teal-700" />
-            Data Export
+            Data Export & Reports
           </CardTitle>
           <CardDescription className="text-xs text-slate-500">
             Download raw CSV copies of your store data. Your data belongs to you.
@@ -395,31 +517,48 @@ export default function StoreSettingsPage() {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => handleExportData("items")}
+            disabled={!isOwner || Boolean(downloadingExport)}
+            onClick={() => handleDownloadExport("items", `products_stock_${storeId}.csv`)}
             className="text-xs font-bold gap-1.5"
           >
             <Download className="w-3.5 h-3.5" />
-            Export Products CSV
+            {downloadingExport === "items" ? "Downloading..." : "Export Products & Stock CSV"}
           </Button>
+
           <Button
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => handleExportData("sales")}
+            disabled={!isOwner || Boolean(downloadingExport)}
+            onClick={() => handleDownloadExport("sales-daily", `sales_daily_${storeId}.csv`)}
             className="text-xs font-bold gap-1.5"
           >
             <Download className="w-3.5 h-3.5" />
-            Export Sales CSV
+            {downloadingExport === "sales-daily" ? "Downloading..." : "Export Daily Sales CSV"}
           </Button>
+
           <Button
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => handleExportData("expenses")}
+            disabled={!isOwner || Boolean(downloadingExport)}
+            onClick={() => handleDownloadExport("bills", `bills_itemized_${storeId}.csv`)}
             className="text-xs font-bold gap-1.5"
           >
             <Download className="w-3.5 h-3.5" />
-            Export Expenses CSV
+            {downloadingExport === "bills" ? "Downloading..." : "Export Detailed Bills CSV"}
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!isOwner || Boolean(downloadingExport)}
+            onClick={() => handleDownloadExport("supplier-dues", `supplier_dues_${storeId}.csv`)}
+            className="text-xs font-bold gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" />
+            {downloadingExport === "supplier-dues" ? "Downloading..." : "Export Supplier Dues CSV"}
           </Button>
         </CardContent>
       </Card>

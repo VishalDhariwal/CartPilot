@@ -1,10 +1,40 @@
 import json
 import math
+import time
 import zoneinfo
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.core.errors import NotFoundError
+
+
+class SimpleTtlCache:
+    def __init__(self, ttl_seconds: float = 60.0, max_entries: int = 500):
+        self.ttl = ttl_seconds
+        self.max_entries = max_entries
+        self.cache: Dict[str, Tuple[Any, float]] = {}
+
+    def get(self, key: str) -> Optional[Any]:
+        now = time.time()
+        if key in self.cache:
+            val, expiry = self.cache[key]
+            if now < expiry:
+                return val
+            del self.cache[key]
+        return None
+
+    def set(self, key: str, val: Any) -> None:
+        now = time.time()
+        if len(self.cache) >= self.max_entries:
+            oldest_key = min(self.cache.keys(), key=lambda k: self.cache[k][1])
+            del self.cache[oldest_key]
+        self.cache[key] = (val, now + self.ttl)
+
+    def clear(self) -> None:
+        self.cache.clear()
+
+
+search_cache = SimpleTtlCache(ttl_seconds=60.0, max_entries=500)
 
 
 def haversine_distance_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -146,22 +176,35 @@ def list_nearby_stores(
     lat: Optional[float] = None,
     lng: Optional[float] = None,
     radius_km: float = 25.0,
+    q: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Returns all live stores reading strictly from store table columns (C3 & C4).
+    If q provided, matches store name via ILIKE or trigram similarity.
     If lat/lng provided, calculates distance and filters by radius.
     """
+    where_clauses = ["status = 'live'"]
+    params: List[Any] = []
+    clean_q = q.strip() if q else None
+    if clean_q:
+        where_clauses.append("(name ILIKE %s OR similarity(name, %s) >= 0.25)")
+        params.extend([f"%{clean_q}%", clean_q])
+
+    where_sql = " AND ".join(where_clauses)
+
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             SELECT
                 id, slug, name, phone, address_line, city, state, pincode,
                 lat, lng, status, settings, timezone, opening_hours,
                 fulfillment_modes, delivery_radius_km, delivery_fee_paise, min_order_paise,
+                rating_avg, rating_count,
                 created_at
             FROM stores
-            WHERE status = 'live';
-            """
+            WHERE {where_sql};
+            """,
+            tuple(params),
         )
         rows = [dict(r) for r in cur.fetchall()]
 
@@ -207,6 +250,8 @@ def list_nearby_stores(
             "delivery_radius_km": deliv_radius,
             "delivery_fee_paise": delivery_fee_paise,
             "min_order_paise": min_order_paise,
+            "rating_avg": float(s["rating_avg"]) if s.get("rating_avg") is not None else None,
+            "rating_count": int(s.get("rating_count") or 0),
         })
 
     if lat is not None and lng is not None:
@@ -227,7 +272,8 @@ def get_store_profile_by_slug(conn, slug: str) -> Dict[str, Any]:
             SELECT
                 id, slug, name, phone, address_line, city, state, pincode,
                 lat, lng, status, settings, timezone, opening_hours,
-                fulfillment_modes, delivery_radius_km, delivery_fee_paise, min_order_paise
+                fulfillment_modes, delivery_radius_km, delivery_fee_paise, min_order_paise,
+                rating_avg, rating_count
             FROM stores
             WHERE slug = %s AND status = 'live';
             """,
@@ -281,6 +327,8 @@ def get_store_profile_by_slug(conn, slug: str) -> Dict[str, Any]:
         "delivery_radius_km": deliv_radius,
         "delivery_fee_paise": delivery_fee_paise,
         "min_order_paise": min_order_paise,
+        "rating_avg": float(store["rating_avg"]) if store.get("rating_avg") is not None else None,
+        "rating_count": int(store.get("rating_count") or 0),
         "categories": categories,
     }
 
@@ -309,6 +357,17 @@ def search_marketplace(
     """
     page_size = max(1, min(page_size, 60))
     page = max(1, page)
+
+    # 0. Check in-process TTL cache (60s) for non-store multi-store queries
+    cache_key = None
+    if not store_slug:
+        rlat = round(lat, 2) if lat is not None else None
+        rlng = round(lng, 2) if lng is not None else None
+        b_str = ",".join(sorted(brands or []))
+        cache_key = f"srch:{q}:{rlat}:{rlng}:{radius_km}:{category_id}:{in_stock_only}:{sort}:{min_price_paise}:{max_price_paise}:{b_str}:{page}:{page_size}"
+        cached = search_cache.get(cache_key)
+        if cached is not None:
+            return cached
 
     # 1. Base conditions (before brand and price filters, for facets)
     base_conditions = ["visible = true", "store_status = 'live'"]
@@ -482,10 +541,52 @@ def search_marketplace(
             "facets": facets,
         }
 
-    # 6. Multi-store grouped search
+    # 6. Multi-store grouped search with SQL bounding box, haversine, best-offer ranking, and pagination
+    has_coords = lat is not None and lng is not None
+    distance_select = "NULL::numeric"
+    distance_args: List[Any] = []
+
+    if has_coords:
+        distance_select = """
+            ROUND((6371.0 * 2.0 * ASIN(SQRT(
+                POWER(SIN(RADIANS(store_lat - %s) / 2.0), 2) +
+                COS(RADIANS(%s)) * COS(RADIANS(store_lat)) *
+                POWER(SIN(RADIANS(store_lng - %s) / 2.0), 2)
+            )))::numeric, 2)
+        """
+        distance_args = [lat, lat, lng]
+
+    # Bounding box filter when radius_km and coords are given
+    if has_coords and radius_km:
+        lat_delta = radius_km / 111.0
+        lng_delta = radius_km / (111.0 * max(0.001, math.cos(math.radians(lat))))
+        item_conditions.append("store_lat BETWEEN %s AND %s")
+        item_params.extend([lat - lat_delta, lat + lat_delta])
+        item_conditions.append("store_lng BETWEEN %s AND %s")
+        item_params.extend([lng - lng_delta, lng + lng_delta])
+
+    item_where_sql = " AND ".join(item_conditions)
+
+    # Order By SQL on grouped products
+    if sort == "price_asc":
+        grouped_order_by = "min_price_paise ASC, product_name ASC"
+    elif sort == "price_desc":
+        grouped_order_by = "min_price_paise DESC, product_name ASC"
+    elif sort == "distance" and has_coords:
+        grouped_order_by = "distance_km ASC NULLS LAST, product_name ASC"
+    else:
+        grouped_order_by = "avail_rank ASC, distance_km ASC NULLS LAST, product_name ASC"
+
+    # Query for best offer per product and total count
+    offset = (page - 1) * page_size
+    query_params = distance_args + item_params
+    radius_filter = ""
+    if has_coords and radius_km:
+        radius_filter = f"WHERE fo.distance_km <= {float(radius_km)}"
+
     with conn.cursor() as cur:
-        cur.execute(
-            f"""
+        sql = f"""
+        WITH filtered_offers AS (
             SELECT
                 product_id,
                 product_name,
@@ -503,50 +604,94 @@ def search_marketplace(
                 store_slug,
                 store_name,
                 store_lat,
-                store_lng
+                store_lng,
+                {distance_select} AS distance_km,
+                CASE availability
+                    WHEN 'in_stock' THEN 1
+                    WHEN 'few_left' THEN 2
+                    ELSE 3
+                END AS avail_rank
             FROM listing_search
             WHERE {item_where_sql}
-            ORDER BY product_name ASC;
-            """,
-            tuple(item_params),
+        ),
+        ranked_offers AS (
+            SELECT
+                fo.*,
+                ROW_NUMBER() OVER (
+                    PARTITION BY fo.product_id
+                    ORDER BY fo.avail_rank ASC, fo.distance_km ASC NULLS LAST, fo.price_paise ASC
+                ) AS rn,
+                COUNT(*) OVER (PARTITION BY fo.product_id) AS offer_count,
+                MIN(fo.price_paise) OVER (PARTITION BY fo.product_id) AS min_price_paise
+            FROM filtered_offers fo
+            {radius_filter}
+        ),
+        best_offers AS (
+            SELECT
+                ro.*,
+                COUNT(*) OVER () AS total_count
+            FROM ranked_offers ro
+            WHERE ro.rn = 1
         )
-        all_rows = [dict(r) for r in cur.fetchall()]
+        SELECT *
+        FROM best_offers
+        ORDER BY {grouped_order_by}
+        LIMIT %s OFFSET %s;
+        """
+        cur.execute(sql, tuple(query_params + [page_size, offset]))
+        page_rows = [dict(r) for r in cur.fetchall()]
 
-    # Group by product_id
-    grouped_products: Dict[str, Dict[str, Any]] = {}
-    for r in all_rows:
+        total_count = page_rows[0]["total_count"] if page_rows else 0
+
+        # Now fetch top 3 offers for the products on this page
+        offers_by_pid: Dict[str, List[Dict[str, Any]]] = {}
+        if page_rows:
+            pids = [r["product_id"] for r in page_rows]
+            offers_sql = f"""
+            WITH page_offers AS (
+                SELECT
+                    product_id,
+                    store_id,
+                    store_slug,
+                    store_name,
+                    price_paise,
+                    mrp_paise,
+                    availability,
+                    pack_options,
+                    {distance_select} AS distance_km,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY product_id
+                        ORDER BY (CASE availability WHEN 'in_stock' THEN 1 WHEN 'few_left' THEN 2 ELSE 3 END) ASC,
+                                 {distance_select} ASC NULLS LAST,
+                                 price_paise ASC
+                    ) AS rn
+                FROM listing_search
+                WHERE product_id = ANY(%s) AND visible = true AND store_status = 'live'
+            )
+            SELECT product_id, store_id, store_slug, store_name, price_paise, mrp_paise, availability, pack_options, distance_km
+            FROM page_offers
+            WHERE rn <= 3;
+            """
+            cur.execute(offers_sql, tuple(distance_args + distance_args + [pids]))
+            for o in cur.fetchall():
+                pid = o["product_id"]
+                offers_by_pid.setdefault(pid, []).append({
+                    "store_id": o["store_id"],
+                    "store_slug": o["store_slug"],
+                    "store_name": o["store_name"],
+                    "price_paise": o["price_paise"],
+                    "mrp_paise": o.get("mrp_paise"),
+                    "availability": o["availability"],
+                    "pack_options": o.get("pack_options"),
+                    "distance_km": float(o["distance_km"]) if o.get("distance_km") is not None else None,
+                })
+
+    # Assemble response items
+    items = []
+    for r in page_rows:
         pid = r["product_id"]
-        dist = None
-        if lat is not None and lng is not None and r.get("store_lat") and r.get("store_lng"):
-            dist = haversine_distance_km(lat, lng, r["store_lat"], r["store_lng"])
-            if radius_km and dist > radius_km:
-                continue
-
-        if pid not in grouped_products:
-            grouped_products[pid] = {
-                "product_id": pid,
-                "name": r["product_name"],
-                "product_name": r["product_name"],
-                "brand": r["brand"],
-                "category_id": r["category_id"],
-                "category_name": r["category_name"],
-                "image_url": r["image_url"],
-                "price_paise": r["price_paise"],
-                "mrp_paise": r.get("mrp_paise"),
-                "min_price_paise": r["price_paise"],
-                # loose goods: price is per price_unit_qty (1 kg/L); sold online in pack_options sizes
-                "unit": r.get("unit") or "piece",
-                "price_unit_qty": r.get("price_unit_qty") or 1,
-                "pack_options": r.get("pack_options"),
-                "offers": [],
-            }
-
-        prod = grouped_products[pid]
-        prod["min_price_paise"] = min(prod["min_price_paise"], r["price_paise"])
-        if r.get("mrp_paise") and not prod.get("mrp_paise"):
-            prod["mrp_paise"] = r["mrp_paise"]
-
-        prod["offers"].append({
+        dist = float(r["distance_km"]) if r.get("distance_km") is not None else None
+        best = {
             "store_id": r["store_id"],
             "store_slug": r["store_slug"],
             "store_name": r["store_name"],
@@ -555,60 +700,46 @@ def search_marketplace(
             "availability": r["availability"],
             "pack_options": r.get("pack_options"),
             "distance_km": dist,
+        }
+        prod_offers = offers_by_pid.get(pid, [best])
+        items.append({
+            "product_id": pid,
+            "name": r["product_name"],
+            "product_name": r["product_name"],
+            "brand": r["brand"],
+            "category_id": r["category_id"],
+            "category_name": r["category_name"],
+            "image_url": r["image_url"],
+            "price_paise": r["price_paise"],
+            "mrp_paise": r.get("mrp_paise"),
+            "min_price_paise": r["min_price_paise"],
+            "availability": r["availability"],
+            "unit": r.get("unit") or "piece",
+            "price_unit_qty": r.get("price_unit_qty") or 1,
+            "pack_options": r.get("pack_options"),
+            "store_id": r["store_id"],
+            "store_slug": r["store_slug"],
+            "store_name": r["store_name"],
+            "distance_km": dist,
+            "best_offer": best,
+            "offers": prod_offers,
         })
 
-    # Sort offers within each product: in_stock first, then nearest, then cheapest
-    avail_order = {"in_stock": 0, "few_left": 1, "out_of_stock": 2}
-    product_list = list(grouped_products.values())
-    for p in product_list:
-        p["offers"].sort(
-            key=lambda o: (
-                avail_order.get(o["availability"], 9),
-                o["distance_km"] if o["distance_km"] is not None else 99999,
-                o["price_paise"],
-            )
-        )
-        if p["offers"]:
-            best = p["offers"][0]
-            p["price_paise"] = best["price_paise"]
-            p["availability"] = best["availability"]
-            p["best_offer"] = best
-            p["store_id"] = best["store_id"]
-            p["pack_options"] = best.get("pack_options")
-            p["store_slug"] = best["store_slug"]
-            p["store_name"] = best["store_name"]
-            p["distance_km"] = best["distance_km"]
-
-    # Sort products
-    if sort == "price_asc":
-        product_list.sort(key=lambda x: x["price_paise"])
-    elif sort == "price_desc":
-        product_list.sort(key=lambda x: x["price_paise"], reverse=True)
-    elif sort == "distance" and lat is not None and lng is not None:
-        product_list.sort(key=lambda x: (x.get("distance_km") if x.get("distance_km") is not None else 99999))
-    else:
-        # Default: in-stock first, then product name
-        product_list.sort(
-            key=lambda x: (
-                avail_order.get(x.get("availability", "in_stock"), 9),
-                x["product_name"],
-            )
-        )
-
-    total_products = len(product_list)
-    start = (page - 1) * page_size
-    paged_items = product_list[start : start + page_size]
-
-    return {
+    result = {
         "mode": "marketplace",
-        "items": paged_items,
-        "products": paged_items,
-        "total": total_products,
-        "count": len(paged_items),
+        "items": items,
+        "products": items,
+        "total": total_count,
+        "count": len(items),
         "page": page,
         "page_size": page_size,
         "facets": facets,
     }
+
+    if cache_key:
+        search_cache.set(cache_key, result)
+
+    return result
 
 
 def list_marketplace_categories(
@@ -619,7 +750,13 @@ def list_marketplace_categories(
 ) -> List[Dict[str, Any]]:
     """
     Returns the category tree with count of visible items. Hides empty categories.
+    Cached for 60s.
     """
+    cache_key = f"cat:{round(lat, 2) if lat is not None else None}:{round(lng, 2) if lng is not None else None}:{radius_km}"
+    cached = search_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -637,6 +774,7 @@ def list_marketplace_categories(
             """
         )
         rows = [dict(r) for r in cur.fetchall()]
+        search_cache.set(cache_key, rows)
         return rows
 
 
@@ -649,10 +787,16 @@ def suggest_autocomplete(
 ) -> List[Dict[str, Any]]:
     """
     Fast (<150ms) autocomplete suggestions across products, categories, brands, and stores.
+    Cached for 60s.
     """
     clean_q = (q or "").strip()
     if not clean_q or len(clean_q) < 2:
         return []
+
+    cache_key = f"sug:{clean_q.lower()}:{limit}"
+    cached = search_cache.get(cache_key)
+    if cached is not None:
+        return cached
 
     pattern = f"%{clean_q}%"
     results: List[Dict[str, Any]] = []
@@ -712,25 +856,29 @@ def suggest_autocomplete(
                 "id_or_slug": r["id"],
             })
 
-        # 4. Store suggestions (max 2)
+        # 4. Store suggestions (max 3, includes rating)
         cur.execute(
             """
-            SELECT slug, name
+            SELECT slug, name, rating_avg, rating_count
             FROM stores
-            WHERE status = 'live' AND name ILIKE %s
-            ORDER BY name ASC
-            LIMIT 2;
+            WHERE status = 'live' AND (name ILIKE %s OR similarity(name, %s) >= 0.25)
+            ORDER BY similarity(name, %s) DESC, name ASC
+            LIMIT 3;
             """,
-            (pattern,)
+            (pattern, clean_q, clean_q)
         )
         for r in cur.fetchall():
             results.append({
                 "type": "store",
                 "label": r["name"],
                 "id_or_slug": r["slug"],
+                "rating_avg": float(r["rating_avg"]) if r.get("rating_avg") is not None else None,
+                "rating_count": int(r.get("rating_count") or 0),
             })
 
-    return results[:limit]
+    out = results[:limit]
+    search_cache.set(cache_key, out)
+    return out
 
 
 def get_product_details(

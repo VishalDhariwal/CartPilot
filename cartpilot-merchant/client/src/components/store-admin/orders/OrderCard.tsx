@@ -134,9 +134,27 @@ export function OrderCard({
       ? "completed. Thank you for shopping with us"
       : "updated";
 
-  const waText = encodeURIComponent(
-    `Namaste ${order.customer_name || "Customer"}, your order #${order.short_code} from ${storeName} is ${statusInWords}.`
-  );
+  const getWaStatusMessage = () => {
+    const cust = order.customer_name || "Customer";
+    if (order.status === "CONFIRMED" || order.status === "RESERVED") {
+      return `Namaste ${cust}, your order #${order.short_code} is confirmed by ${storeName} and is being packed. Total: ${rupees(order.total_paise)}.`;
+    }
+    if (order.status === "PICKING") {
+      return `Namaste ${cust}, your order #${order.short_code} is being packed right now at ${storeName}. We will notify you once ready!`;
+    }
+    if (order.status === "READY_FOR_PICKUP") {
+      return `Namaste ${cust}, your order #${order.short_code} is packed and READY FOR PICKUP at ${storeName}! Please show your pickup code at the counter.`;
+    }
+    if (order.status === "OUT_FOR_DELIVERY") {
+      return `Namaste ${cust}, your order #${order.short_code} from ${storeName} is OUT FOR DELIVERY to your address!`;
+    }
+    if (order.status === "COMPLETED") {
+      return `Namaste ${cust}, your order #${order.short_code} from ${storeName} has been delivered / completed. Thank you for shopping with us!`;
+    }
+    return `Namaste ${cust}, update on your order #${order.short_code} from ${storeName}: ${statusInWords}.`;
+  };
+
+  const waText = encodeURIComponent(getWaStatusMessage());
 
   const handleCopyPhone = () => {
     if (order.customer_phone) {
@@ -560,6 +578,18 @@ export function OrderCard({
           <div className="w-full py-2 text-center text-xs font-semibold text-slate-500 bg-slate-50 rounded-lg">
             Order {order.status.toLowerCase()}
           </div>
+        )}
+
+        {phoneRaw && (
+          <a
+            href={`https://wa.me/${phoneClean}?text=${encodeURIComponent(getWaStatusMessage())}`}
+            target="_blank"
+            rel="noreferrer"
+            className="w-full h-8 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold transition-colors"
+          >
+            <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
+            Tell customer on WhatsApp
+          </a>
         )}
       </div>
 

@@ -194,6 +194,27 @@ def transition_order(
         params.append(collected_mode)
         updates.append("payment_status = 'paid'")
 
+    # Paid online and now cancelled: give the money back (the customer never gets the goods)
+    if (
+        to_status == STATUS_CANCELLED
+        and order.get("payment_status") == "paid"
+        and order.get("razorpay_payment_id")
+        and not collected_mode
+    ):
+        from backend.orders.payments import refund_payment
+        try:
+            refund = refund_payment(
+                payment_id=order["razorpay_payment_id"],
+                amount_paise=int(order["total_paise"]),
+                reason=note or "Order cancelled",
+            )
+            processed = str((refund or {}).get("status", "")).lower() == "processed"
+            updates.append("payment_status = %s")
+            params.append("refunded" if processed else "refund_pending")
+        except Exception:
+            # Cancellation still goes through; the refund is retried/handled manually from refund_pending
+            updates.append("payment_status = 'refund_pending'")
+
     params.append(order_id)
     with conn.cursor() as cur:
         cur.execute(

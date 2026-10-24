@@ -108,6 +108,10 @@ export default function PosScreen() {
   const [storeId, setStoreId] = useState<string>("");
   const [storeConfig, setStoreConfig] = useState<{
     store_name?: string;
+    name?: string;
+    address?: string;
+    phone?: string;
+    gstin?: string;
     upi_vpa: string | null;
     upi_payee_name?: string;
     max_staff_discount_paise: number;
@@ -713,7 +717,13 @@ export default function PosScreen() {
     window.open(`https://wa.me/91${cleanPhone}?text=${encodeURIComponent(t)}`, "_blank");
   };
 
-  const printThermalBill = () => window.print();
+  const printThermalBill = () => {
+    document.body.classList.add("printing-receipt");
+    window.print();
+    setTimeout(() => {
+      document.body.classList.remove("printing-receipt");
+    }, 1000);
+  };
 
   const weighPresets: number[] =
     Array.isArray(weighingProduct?.quick_weights) && weighingProduct.quick_weights.length
@@ -1571,6 +1581,77 @@ export default function PosScreen() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Thermal Receipt Print Container (Spec 13 §10.5) */}
+      {lastCompletedSale && (
+        <div id="thermal-receipt" className="hidden print:block">
+          <div style={{ textAlign: "center", paddingBottom: "6px", borderBottom: "1px dashed #000" }}>
+            <div style={{ fontWeight: 800, fontSize: "13px" }}>
+              {storeConfig.store_name || storeConfig.name || "CARTPILOT STORE"}
+            </div>
+            {storeConfig.address && <div>{storeConfig.address}</div>}
+            {storeConfig.phone && <div>Tel: {storeConfig.phone}</div>}
+            {storeConfig.gstin && <div>GSTIN: {storeConfig.gstin}</div>}
+          </div>
+          <div style={{ padding: "4px 0", borderBottom: "1px dashed #000", display: "flex", justifyContent: "space-between", fontSize: "10px" }}>
+            <span>#{lastCompletedSale.txnId.slice(0, 8).toUpperCase()}</span>
+            <span>
+              {new Date(lastCompletedSale.soldAt || Date.now()).toLocaleDateString("en-IN", {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+            </span>
+          </div>
+          <table style={{ width: "100%", margin: "6px 0", borderCollapse: "collapse", fontSize: "10px" }}>
+            <thead>
+              <tr style={{ borderBottom: "1px solid #000" }}>
+                <th style={{ textAlign: "left", padding: "2px 0" }}>Item</th>
+                <th style={{ textAlign: "right", padding: "2px 0" }}>Qty</th>
+                <th style={{ textAlign: "right", padding: "2px 0" }}>Amt</th>
+              </tr>
+            </thead>
+            <tbody>
+              {lastCompletedSale.lines.map((l: any, i: number) => (
+                <tr key={i} style={{ borderBottom: "1px dashed #ccc" }}>
+                  <td style={{ padding: "2px 0", maxWidth: "120px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {l.name}
+                  </td>
+                  <td style={{ textAlign: "right", padding: "2px 0" }}>{formatQty(l.qty, l.unit)}</td>
+                  <td style={{ textAlign: "right", padding: "2px 0" }}>{rupees(l.line_total_paise)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div style={{ paddingTop: "4px", borderTop: "1px dashed #000", fontSize: "10px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span>Subtotal:</span>
+              <span>{rupees(lastCompletedSale.lines.reduce((s: number, l: any) => s + l.line_total_paise, 0))}</span>
+            </div>
+            {lastCompletedSale.discountPaise > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span>Discount:</span>
+                <span>-{rupees(lastCompletedSale.discountPaise)}</span>
+              </div>
+            )}
+            {lastCompletedSale.roundOffPaise !== 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span>Round off:</span>
+                <span>{lastCompletedSale.roundOffPaise > 0 ? "+" : ""}{rupees(lastCompletedSale.roundOffPaise)}</span>
+              </div>
+            )}
+            <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, fontSize: "12px", paddingTop: "4px", borderTop: "1px solid #000" }}>
+              <span>TOTAL:</span>
+              <span>{rupees(lastCompletedSale.totalPaise)}</span>
+            </div>
+            <div style={{ textAlign: "center", fontSize: "9px", paddingTop: "4px" }}>
+              Paid by {lastCompletedSale.paymentMode.toUpperCase()}
+            </div>
+            <div style={{ textAlign: "center", fontSize: "9px", paddingTop: "4px", borderTop: "1px dashed #000", marginTop: "4px" }}>
+              Thank you! Visit again.
+            </div>
+          </div>
+        </div>
+      )}
     </StoreAdminLayout>
   );
 }

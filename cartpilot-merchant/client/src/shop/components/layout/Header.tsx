@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
-import { ShoppingBag, User, Package, LogOut, ChevronDown, Store } from "lucide-react";
+import { ShoppingBag, User, Package, LogOut, ChevronDown, Store, HelpCircle } from "lucide-react";
 import { useCart } from "@/contexts/CartContext";
 import { useAuth, useStaffAuth } from "@/contexts/AuthContext";
 import { SearchBox } from "../search/SearchBox";
@@ -95,6 +95,10 @@ export function Header({ onOpenCart }: HeaderProps) {
                   <DropdownMenuItem onClick={() => setLocation("/account")} className="cursor-pointer text-sm">
                     <User className="w-4 h-4 mr-2 text-slate-500" />
                     Account
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setLocation("/help")} className="cursor-pointer text-sm">
+                    <HelpCircle className="w-4 h-4 mr-2 text-slate-500" />
+                    Help & FAQs
                   </DropdownMenuItem>
                   {isStaff && (
                     <DropdownMenuItem onClick={() => setLocation("/store-admin")} className="cursor-pointer text-sm">

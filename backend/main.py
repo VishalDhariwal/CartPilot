@@ -38,10 +38,29 @@ from backend.storeapp.buying import router as storeapp_buying_router
 from backend.storeapp.approvals import router as storeapp_approvals_router
 from backend.storeapp.staff import router as storeapp_staff_router
 from backend.storeapp.ask import router as storeapp_ask_router
+from backend.storeapp.issues_ratings import router as storeapp_issues_ratings_router
+from backend.storeapp.push import router as storeapp_push_router
+from backend.customers.addresses import router as customer_addresses_router, customer_me_router
+from backend.storeapp.export import router as storeapp_export_router
+from backend.core.ratelimit import RateLimitMiddleware
 
-
-
-
+# Sentry Error Tracking (Spec 13 §5.2)
+sentry_dsn = os.environ.get("SENTRY_DSN")
+if sentry_dsn:
+    try:
+        import sentry_sdk
+        def _scrub_sentry_data(event, hint):
+            if "request" in event and "data" in event["request"]:
+                event["request"]["data"] = "[REDACTED]"
+            return event
+        sentry_sdk.init(
+            dsn=sentry_dsn,
+            traces_sample_rate=0.1,
+            before_send=_scrub_sentry_data,
+            send_default_pii=False,
+        )
+    except Exception as e:
+        print(f"⚠️ Sentry initialization note: {e}")
 
 app = FastAPI(title="CartPilot API")
 
@@ -52,6 +71,38 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RateLimitMiddleware)
+
+import time
+import logging
+access_logger = logging.getLogger("cartpilot.access")
+
+@app.middleware("http")
+async def structured_access_logging(request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    duration_ms = (time.perf_counter() - start) * 1000.0
+
+    store_id = None
+    path = request.url.path
+    parts = path.strip("/").split("/")
+    if len(parts) >= 3 and parts[0] == "api" and parts[1] == "stores":
+        store_id = parts[2]
+
+    log_data = {
+        "method": request.method,
+        "path": path,
+        "status": response.status_code,
+        "duration_ms": round(duration_ms, 2),
+    }
+    if store_id:
+        log_data["store_id"] = store_id
+
+    if duration_ms > 1000.0:
+        access_logger.warning(f"SLOW_REQUEST: {log_data}")
+    else:
+        access_logger.info(f"{log_data}")
+    return response
 
 app.add_exception_handler(PlatformError, platform_error_handler)
 
@@ -142,34 +193,11 @@ def startup_event():
                 from backend.recommendations.scalable_engine import generate_category_compatibility
                 generate_category_compatibility()
 
-        # Pre-warm embedding model in memory
-        try:
-            from backend.recommendations.embedding_engine import get_model
-            get_model()
-        except Exception as e:
-            print(f"⚠️ Error warming embedding model: {e}")
-
     except Exception as e:
         print(f"⚠️ Error during startup check: {e}")
 
-    # Precompute missing catalog embeddings & train item2vec in background thread
-    import threading
-    def _bg_embeddings():
-        try:
-            import time
-            time.sleep(2)
-            from backend.recommendations.embedding_engine import precompute_catalog_embeddings
-            precompute_catalog_embeddings()
-            from backend.recommendations.scalable_engine import train_co_purchase_embeddings
-            train_co_purchase_embeddings(min_orders=50)
-        except Exception as e:
-            print(f"⚠️ Non-blocking recommendation precomputation note: {e}")
-    threading.Thread(target=_bg_embeddings, daemon=True).start()
-
-    # Legacy Autonomous AI Growth Worker unmounted per Calculation Audit C21
-    # import asyncio
-    # from backend.agents.growth_worker import run_autonomous_growth_worker
-    # asyncio.create_task(run_autonomous_growth_worker(interval_seconds=300))
+    # Note: Recommendations embeddings training has been moved out of API startup into the worker loop
+    # per Spec 13 §5.2 so the API starts in < 5 seconds.
 
 
 # Include routers
@@ -201,6 +229,72 @@ app.include_router(storeapp_buying_router)
 app.include_router(storeapp_approvals_router)
 app.include_router(storeapp_staff_router)
 app.include_router(storeapp_ask_router)
+app.include_router(storeapp_issues_ratings_router)
+app.include_router(storeapp_push_router)
+app.include_router(customer_addresses_router)
+app.include_router(customer_me_router)
+app.include_router(storeapp_export_router)
+
+
+@app.get("/healthz", tags=["Health"])
+def healthz():
+    """Liveness probe: fast 200 if process is up. No DB call (Spec 13 §5.2)."""
+    return {"ok": True}
+
+
+@app.get("/readyz", tags=["Health"])
+def readyz():
+    """
+    Readiness probe: checks DB connectivity, RLS safety, worker heartbeat, and outbox backlog.
+    Returns 503 if any check fails (Spec 13 §5.2).
+    """
+    from backend.core.db import get_pool, rls_role_status
+    from fastapi.responses import JSONResponse
+    failures = []
+
+    # 1. DB ping (< 1s)
+    try:
+        pool = get_pool()
+        conn = pool.getconn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1;")
+                cur.fetchone()
+        finally:
+            pool.putconn(conn)
+    except Exception:
+        failures.append("db_unreachable")
+
+    # 2. RLS safety
+    try:
+        status = rls_role_status()
+        if not status.get("effective", False):
+            failures.append("rls_bypass_detected")
+    except Exception:
+        failures.append("rls_check_failed")
+
+    # 3. Worker heartbeat (<90s) & 4. Outbox backlog (<5000)
+    try:
+        from backend.core.db import transaction
+        with transaction(bypass_rls=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age_sec FROM worker_heartbeats WHERE name = 'main';"
+                )
+                row = cur.fetchone()
+                if not row or row["age_sec"] is None or float(row["age_sec"]) > 90:
+                    failures.append("worker_heartbeat_stale")
+
+                cur.execute("SELECT COUNT(*) as backlog FROM outbox WHERE processed_at IS NULL;")
+                ob_row = cur.fetchone()
+                if ob_row and int(ob_row["backlog"]) >= 5000:
+                    failures.append("outbox_backlog_excessive")
+    except Exception:
+        failures.append("worker_or_outbox_check_failed")
+
+    if failures:
+        return JSONResponse(status_code=503, content={"ok": False, "failures": failures})
+    return {"ok": True}
 
 # Mount Remote Model Context Protocol (MCP) Servers
 from backend.mcp_server import buyer_mcp, merchant_mcp

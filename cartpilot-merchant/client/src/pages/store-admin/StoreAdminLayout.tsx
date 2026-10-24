@@ -33,6 +33,18 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { toast } from "sonner";
 import { platformApi } from "@/lib/api/platform";
 import { useOfflineSync } from "@/lib/offlineQueue";
 import { getActiveStoreId, setActiveStoreId, useActiveStoreId } from "@/lib/activeStore";
@@ -141,8 +153,60 @@ function AdminShell({ children }: { children: React.ReactNode }) {
   const { staff: user, stores, refresh, logout: staffLogout } = useStaffAuth();
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [moreExpanded, setMoreExpanded] = useState(true);
-  const { isOnline, pendingCount, failedCount, triggerSync } = useOfflineSync(activeStoreId);
+  const { isOnline, apiDegraded, pendingCount, failedCount, triggerSync } = useOfflineSync(activeStoreId);
   const { waitingCount } = useOrderInbox();
+
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [currentPw, setCurrentPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [submittingPw, setSubmittingPw] = useState(false);
+
+  const isEnforcingNewPassword = (user as any)?.must_change_password === true;
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentPw || !newPw) {
+      toast.error("Please enter both current and new password");
+      return;
+    }
+    if (newPw.length < 8) {
+      toast.error("New password must be at least 8 characters long");
+      return;
+    }
+    if (newPw !== confirmPw) {
+      toast.error("New passwords do not match");
+      return;
+    }
+    setSubmittingPw(true);
+    try {
+      await platformApi.changePassword({
+        current_password: currentPw,
+        new_password: newPw,
+      });
+      toast.success("Password updated successfully!");
+      setChangePasswordOpen(false);
+      setCurrentPw("");
+      setNewPw("");
+      setConfirmPw("");
+      await refresh();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update password");
+    } finally {
+      setSubmittingPw(false);
+    }
+  };
+
+  const handleLogoutAllDevices = async () => {
+    if (!confirm("Are you sure you want to log out from all devices? You will be signed out here as well.")) return;
+    try {
+      await platformApi.logoutAllDevices();
+      toast.success("All device sessions logged out");
+      staffLogout();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to logout all devices");
+    }
+  };
 
   const [extraCounts, setExtraCounts] = useState<{
     stockAlerts: number;
@@ -391,9 +455,31 @@ function AdminShell({ children }: { children: React.ReactNode }) {
             {pendingCount} offline sale{pendingCount > 1 ? "s" : ""} waiting. Sync now
           </button>
         ) : (
-          <div className={`h-8 px-2.5 flex items-center gap-2 text-xs ${isOnline ? "text-emerald-700" : "text-amber-700"}`}>
-            {isOnline ? <Wifi className="w-4 h-4" /> : <WifiOff className="w-4 h-4" />}
-            {isOnline ? "Online, all sales synced" : "Offline. Billing still works"}
+          <div
+            className={`h-8 px-2.5 flex items-center gap-2 text-xs rounded-lg ${
+              !isOnline
+                ? "text-amber-800 bg-amber-50"
+                : apiDegraded
+                ? "text-amber-800 bg-amber-50"
+                : "text-emerald-700 bg-emerald-50/50"
+            }`}
+          >
+            {!isOnline ? (
+              <>
+                <WifiOff className="w-4 h-4 text-amber-600" />
+                <span>Offline. Billing still works</span>
+              </>
+            ) : apiDegraded ? (
+              <>
+                <WifiOff className="w-4 h-4 text-amber-600" />
+                <span>Server degraded (offline mode)</span>
+              </>
+            ) : (
+              <>
+                <Wifi className="w-4 h-4 text-emerald-600" />
+                <span>Online, all sales synced</span>
+              </>
+            )}
           </div>
         )}
         <a
@@ -405,22 +491,53 @@ function AdminShell({ children }: { children: React.ReactNode }) {
           <ExternalLink className="w-4 h-4 text-slate-400" />
           View storefront
         </a>
-        <div className="flex items-center gap-2.5 px-2.5 pt-1">
-          <span className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 grid place-items-center text-xs font-bold shrink-0">
-            {(user?.name || user?.email || "U").slice(0, 1).toUpperCase()}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-xs font-semibold text-slate-900 truncate">{user?.name || "Signed in"}</span>
-            {user?.email && <span className="block text-[11px] text-slate-500 truncate">{user.email}</span>}
-          </span>
-          <button
-            type="button"
-            onClick={logout}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-            aria-label="Sign out"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+        <div className="flex items-center justify-between px-2 pt-1">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="flex items-center gap-2 min-w-0 flex-1 p-1.5 rounded-lg hover:bg-slate-100 text-left transition-colors"
+              >
+                <span className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 grid place-items-center text-xs font-bold shrink-0">
+                  {(user?.name || user?.email || "U").slice(0, 1).toUpperCase()}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs font-semibold text-slate-900 truncate">
+                    {user?.name || "Signed in"}
+                  </span>
+                  {user?.email && (
+                    <span className="block text-[11px] text-slate-500 truncate">{user.email}</span>
+                  )}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuLabel className="text-xs">My Account</DropdownMenuLabel>
+              <DropdownMenuItem
+                onClick={() => setChangePasswordOpen(true)}
+                className="cursor-pointer text-xs"
+              >
+                <Lock className="w-3.5 h-3.5 mr-2 text-slate-600" />
+                Change password
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={handleLogoutAllDevices}
+                className="cursor-pointer text-xs text-amber-700 focus:text-amber-700 focus:bg-amber-50"
+              >
+                <LogOut className="w-3.5 h-3.5 mr-2" />
+                Log out all devices
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={logout}
+                className="cursor-pointer text-xs text-rose-600 focus:text-rose-600 focus:bg-rose-50"
+              >
+                <LogOut className="w-3.5 h-3.5 mr-2" />
+                Sign out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
     </div>
@@ -564,21 +681,151 @@ function AdminShell({ children }: { children: React.ReactNode }) {
                 );
               })}
             </div>
-            <div className="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-between">
+            <div className="p-4 border-t border-slate-100 bg-slate-50 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700">
+                  {user?.name || user?.email || "Account"}
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  {!isOnline ? "Offline" : apiDegraded ? "Degraded" : "Online"}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    setChangePasswordOpen(true);
+                  }}
+                  className="h-8 text-xs font-bold gap-1"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  Password
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    handleLogoutAllDevices();
+                  }}
+                  className="h-8 text-xs font-bold gap-1 text-amber-700 hover:text-amber-800"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Logout devices
+                </Button>
+              </div>
               <button
                 type="button"
                 onClick={logout}
-                className="text-xs text-rose-600 font-bold flex items-center gap-1.5"
+                className="w-full pt-2 text-center text-xs text-rose-600 font-bold flex items-center justify-center gap-1.5"
               >
-                <LogOut className="w-4 h-4" />
-                Sign out
+                <LogOut className="w-3.5 h-3.5" />
+                Sign out of CartPilot
               </button>
-              <div className="text-[11px] text-slate-400">
-                {isOnline ? "Online" : "Offline"}
-              </div>
             </div>
           </SheetContent>
         </Sheet>
+
+        {/* Change Password Dialog (Enforced when must_change_password is true) */}
+        <Dialog
+          open={isEnforcingNewPassword || changePasswordOpen}
+          onOpenChange={(open) => {
+            // Cannot close if enforcing password
+            if (!isEnforcingNewPassword) {
+              setChangePasswordOpen(open);
+              if (!open) {
+                setCurrentPw("");
+                setNewPw("");
+                setConfirmPw("");
+              }
+            }
+          }}
+        >
+          <DialogContent
+            className="sm:max-w-md"
+            onPointerDownOutside={(e) => {
+              if (isEnforcingNewPassword) e.preventDefault();
+            }}
+            onEscapeKeyDown={(e) => {
+              if (isEnforcingNewPassword) e.preventDefault();
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Lock className="w-5 h-5 text-teal-700" />
+                {isEnforcingNewPassword ? "Set Your New Password" : "Change Password"}
+              </DialogTitle>
+              <DialogDescription>
+                {isEnforcingNewPassword
+                  ? "Your account was issued a temporary password. For safety, you must set your new permanent password before proceeding."
+                  : "Enter your current password and your new secure password (at least 8 characters)."}
+              </DialogDescription>
+            </DialogHeader>
+
+            <form onSubmit={handleChangePassword} className="space-y-4 py-2">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-slate-700">
+                  {isEnforcingNewPassword ? "Temporary Password" : "Current Password"}
+                </Label>
+                <Input
+                  type="password"
+                  placeholder="Enter current password..."
+                  value={currentPw}
+                  onChange={(e) => setCurrentPw(e.target.value)}
+                  className="h-9 text-xs"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-slate-700">New Password (min 8 chars)</Label>
+                <Input
+                  type="password"
+                  placeholder="Create new password..."
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
+                  className="h-9 text-xs"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-slate-700">Confirm New Password</Label>
+                <Input
+                  type="password"
+                  placeholder="Re-enter new password..."
+                  value={confirmPw}
+                  onChange={(e) => setConfirmPw(e.target.value)}
+                  className="h-9 text-xs"
+                  required
+                />
+              </div>
+
+              <DialogFooter className="gap-2 sm:gap-0 pt-2">
+                {!isEnforcingNewPassword && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setChangePasswordOpen(false)}
+                    disabled={submittingPw}
+                    className="h-9 text-xs"
+                  >
+                    Cancel
+                  </Button>
+                )}
+                <Button
+                  type="submit"
+                  disabled={submittingPw || !currentPw || !newPw || !confirmPw}
+                  className="h-9 text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white"
+                >
+                  {submittingPw ? "Saving..." : "Save New Password"}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
       </div>
     </InsideAdminLayout.Provider>
   );

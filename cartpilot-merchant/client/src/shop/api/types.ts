@@ -48,6 +48,8 @@ export interface StoreProfile {
   delivery_radius_km: number | null;
   delivery_fee_paise: number | null; // null = store does not deliver; 0 = free delivery
   min_order_paise: number;
+  rating_avg?: number | null;
+  rating_count?: number;
   categories: Array<{ category_id: string; category_name: string }>;
 }
 

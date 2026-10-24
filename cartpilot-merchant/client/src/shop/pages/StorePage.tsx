@@ -9,11 +9,13 @@ import {
   ShoppingBag,
   ArrowLeft,
   Search,
+  Star,
 } from "lucide-react";
 import { getStoreProfile, searchCatalog } from "../api/market";
 import type { StoreProfile, ListingCard } from "../api/types";
 import { ProductGrid } from "../components/product/ProductGrid";
 import { formatINR } from "../lib/format";
+import { platformApi } from "@/lib/api/platform";
 
 export function StorePage() {
   const params = useParams<{ slug: string }>();
@@ -25,6 +27,19 @@ export function StorePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reviewsData, setReviewsData] = useState<{
+    avg?: number | null;
+    count?: number;
+    distribution?: Record<string, number>;
+    recent?: Array<{
+      stars: number;
+      tags: string[];
+      comment?: string;
+      store_reply?: string;
+      created_at: string;
+      customer_first_name?: string;
+    }>;
+  } | null>(null);
 
   useEffect(() => {
     if (!slug) return;
@@ -44,6 +59,11 @@ export function StorePage() {
         setError(err.message || "Store not found.");
       })
       .finally(() => setLoading(false));
+
+    platformApi
+      .getStorePublicRatings(slug)
+      .then((data: any) => setReviewsData(data))
+      .catch(() => {});
   }, [slug]);
 
   const handleCategorySelect = (catId: string | null) => {
@@ -115,9 +135,18 @@ export function StorePage() {
                 <Store className="w-7 h-7" />
               </div>
               <div className="space-y-1">
-                <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                  {profile.name}
-                </h1>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                    {profile.name}
+                  </h1>
+                  {(profile.rating_count ?? 0) >= 3 && profile.rating_avg != null && (
+                    <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-900 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                      <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                      <span>{profile.rating_avg}</span>
+                      <span className="text-amber-700 font-normal">({profile.rating_count})</span>
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs sm:text-sm text-slate-500 flex items-center gap-1.5">
                   <MapPin className="w-4 h-4 text-slate-400 shrink-0" />
                   <span>{profile.address}</span>
@@ -242,6 +271,68 @@ export function StorePage() {
           emptyTitle="No products found in this store"
           emptyDescription="Try selecting another category or searching for different keywords."
         />
+
+        {/* Customer Reviews Section (Spec 13 §3.3) */}
+        {reviewsData && reviewsData.count != null && reviewsData.count >= 3 && (
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 shadow-xs space-y-6 mt-8">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+              <div>
+                <h3 className="text-lg font-black text-slate-900 tracking-tight">Customer Reviews</h3>
+                <p className="text-xs text-slate-500">Verified shopper feedback on completed orders</p>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1.5 text-amber-500 font-extrabold text-xl">
+                  <Star className="w-5 h-5 fill-amber-500" />
+                  <span className="text-slate-900">{reviewsData.avg}</span>
+                </div>
+                <span className="text-xs text-slate-400 font-medium">({reviewsData.count} ratings)</span>
+              </div>
+            </div>
+
+            {reviewsData.recent && reviewsData.recent.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {reviewsData.recent.map((rev: any, idx: number) => (
+                  <div key={idx} className="p-4 rounded-2xl bg-slate-50 border border-slate-200/70 space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-900">{rev.customer_first_name || "Shopper"}</span>
+                      <div className="flex items-center gap-0.5">
+                        {[1, 2, 3, 4, 5].map((s) => (
+                          <Star
+                            key={s}
+                            className={`w-3.5 h-3.5 ${
+                              s <= rev.stars ? "text-amber-400 fill-amber-400" : "text-slate-200"
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    {rev.tags && rev.tags.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {rev.tags.map((t: string) => (
+                          <span
+                            key={t}
+                            className="px-2 py-0.5 rounded-full bg-white text-slate-600 text-[10px] font-semibold border border-slate-200"
+                          >
+                            #{t.replace(/_/g, " ")}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {rev.comment && <p className="text-slate-700 italic leading-relaxed">"{rev.comment}"</p>}
+                    {rev.store_reply && (
+                      <div className="p-2.5 bg-white border border-teal-200 rounded-xl space-y-0.5 text-[11px] mt-1">
+                        <span className="font-bold text-teal-900">Reply from Store:</span>
+                        <p className="text-teal-950">{rev.store_reply}</p>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400 italic">No text reviews written yet.</p>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

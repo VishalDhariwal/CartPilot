@@ -104,15 +104,18 @@ def ask_assistant(
                 cur.execute(
                     """
                     SELECT s.id, s.name, s.payment_terms_days,
-                           COALESCE(SUM(line_total(gi.received_qty, gi.unit_cost_paise, gi.cost_unit_qty)), 0) -
-                           COALESCE((SELECT SUM(amount_paise) FROM supplier_payments WHERE store_id = s.store_id AND supplier_id = s.id AND deleted_at IS NULL), 0) AS due_paise
+                           (
+                               COALESCE(SUM(ROUND((gi.received_qty::numeric * gi.unit_cost_paise::numeric) / COALESCE(NULLIF(gi.cost_unit_qty, 0), 1))), 0) -
+                               COALESCE((SELECT SUM(sp.amount_paise) FROM supplier_payments sp WHERE sp.store_id = %s AND sp.supplier_id = s.id AND sp.deleted_at IS NULL), 0)
+                           )::bigint AS due_paise
                     FROM suppliers s
-                    LEFT JOIN goods_received_notes g ON g.store_id = s.store_id AND g.supplier_id = s.id
-                    LEFT JOIN grn_items gi ON gi.grn_id = g.id
-                    WHERE s.store_id = %s
-                    GROUP BY s.id, s.name, s.payment_terms_days, s.store_id;
+                    LEFT JOIN purchase_orders po ON po.supplier_id = s.id AND po.store_id = %s
+                    LEFT JOIN goods_receipts gr ON gr.po_id = po.id AND gr.store_id = %s
+                    LEFT JOIN grn_items gi ON gi.grn_id = gr.id
+                    WHERE s.active = true
+                    GROUP BY s.id, s.name, s.payment_terms_days;
                     """,
-                    (store_id,),
+                    (store_id, store_id, store_id),
                 )
                 sups = cur.fetchall()
                 matching = []

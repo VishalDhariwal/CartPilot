@@ -58,6 +58,56 @@ def process_outbox_batch(batch_size: int = 100) -> int:
                         for s_id in stores:
                             refresh_listing(conn, s_id, product_id)
 
+                    elif event_type == "order.changed":
+                        # Push notification for store members on new order
+                        new_status = payload.get("status")
+                        store_id = payload.get("store_id")
+                        if new_status in ("CONFIRMED", "RESERVED") and store_id:
+                            order_id = payload.get("order_id") or aggregate_id
+                            cur.execute(
+                                """
+                                SELECT o.total_amount_paise, o.channel, o.order_code,
+                                       COALESCE(c.name, 'Customer') AS customer_name,
+                                       (SELECT count(*) FROM order_items WHERE order_id = o.id) AS item_count
+                                FROM orders o
+                                LEFT JOIN customers c ON c.id = o.customer_id
+                                WHERE o.id = %s;
+                                """,
+                                (order_id,),
+                            )
+                            ord_info = cur.fetchone()
+                            if ord_info:
+                                rupees = round(ord_info["total_amount_paise"] / 100.0)
+                                cust = ord_info["customer_name"].split()[0]
+                                channel = ord_info["channel"].capitalize()
+                                items = ord_info["item_count"]
+                                title = f"New order ₹{rupees}"
+                                body = f"{cust} · {channel} · {items} items"
+                                from backend.storeapp.push import send_store_push_notification
+                                send_store_push_notification(store_id, title, body, "/store-admin/orders?tab=new")
+
+                    elif event_type == "issue.created":
+                        store_id = payload.get("store_id")
+                        if store_id:
+                            cust = payload.get("customer_name", "Customer")
+                            code = payload.get("order_code", "")
+                            kind = payload.get("kind", "issue").replace("_", " ")
+                            title = f"Problem reported: {kind}"
+                            body = f"{cust} reported an issue on #{code}"
+                            from backend.storeapp.push import send_store_push_notification
+                            send_store_push_notification(store_id, title, body, "/store-admin/orders?tab=issues")
+
+                    elif event_type == "rating.created":
+                        store_id = payload.get("store_id")
+                        stars = payload.get("stars", 5)
+                        if store_id and stars <= 2:
+                            cust = payload.get("customer_name", "Customer")
+                            comment = payload.get("comment", "")
+                            title = f"Low rating received: {stars}★"
+                            body = f"{cust}: {comment[:60] if comment else 'Needs attention'}"
+                            from backend.storeapp.push import send_store_push_notification
+                            send_store_push_notification(store_id, title, body, "/store-admin/orders?tab=ratings")
+
                     # Mark event as processed
                     cur.execute(
                         "UPDATE outbox SET processed_at = now() WHERE id = %s;",

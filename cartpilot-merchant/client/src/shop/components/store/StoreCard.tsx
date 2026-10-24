@@ -1,6 +1,6 @@
 import React from "react";
 import { Link } from "wouter";
-import { Store, MapPin, Clock, Bike, ShoppingBag } from "lucide-react";
+import { Store, MapPin, Clock, Bike, ShoppingBag, Star } from "lucide-react";
 import type { StoreProfile } from "../../api/types";
 import { formatDistance, formatINR } from "../../lib/format";
 
@@ -13,6 +13,7 @@ export function StoreCard({ store, className = "" }: StoreCardProps) {
   const modes = store.fulfillment_modes || ["delivery", "pickup"];
   const hasDelivery = modes.includes("delivery");
   const hasPickup = modes.includes("pickup");
+  const hasRating = (store.rating_count ?? 0) >= 3 && store.rating_avg != null;
 
   return (
     <Link
@@ -20,14 +21,23 @@ export function StoreCard({ store, className = "" }: StoreCardProps) {
       className={`group block p-4 bg-white rounded-xl border border-slate-200/90 hover:border-teal-600/50 hover:shadow-md transition-all ${className}`}
     >
       <div className="flex items-start justify-between gap-3 mb-2.5">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-teal-50 border border-teal-100/80 flex items-center justify-center text-teal-800 font-bold text-lg group-hover:bg-teal-700 group-hover:text-white transition-colors">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 rounded-xl bg-teal-50 border border-teal-100/80 flex items-center justify-center text-teal-800 font-bold text-lg group-hover:bg-teal-700 group-hover:text-white transition-colors shrink-0">
             <Store className="w-6 h-6" />
           </div>
-          <div>
-            <h4 className="font-bold text-slate-900 text-sm sm:text-base group-hover:text-teal-700 transition-colors line-clamp-1">
-              {store.name}
-            </h4>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h4 className="font-bold text-slate-900 text-sm sm:text-base group-hover:text-teal-700 transition-colors truncate">
+                {store.name}
+              </h4>
+              {hasRating && (
+                <span className="inline-flex items-center gap-0.5 text-xs font-bold text-amber-800 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200 shrink-0">
+                  <Star className="w-3 h-3 text-amber-500 fill-amber-500" />
+                  <span>{store.rating_avg}</span>
+                  <span className="text-[10px] text-amber-600 font-normal">({store.rating_count})</span>
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
               {store.address}
             </p>

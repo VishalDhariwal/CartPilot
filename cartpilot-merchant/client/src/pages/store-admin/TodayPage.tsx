@@ -358,6 +358,29 @@ export default function TodayPage() {
         </Link>
       </div>
 
+      {/* Ratings this week line (Spec 13 §3.3) */}
+      {data?.ratings_week?.count > 0 && (
+        <div className="flex items-center justify-between px-4 py-2.5 bg-amber-50/80 border border-amber-200/70 rounded-2xl text-xs text-amber-900 shadow-sm">
+          <div className="flex items-center gap-2">
+            <span className="text-amber-500 font-extrabold text-sm">★</span>
+            <span className="font-bold">Ratings this week:</span>
+            <span className="font-extrabold text-slate-900 bg-white px-2 py-0.5 rounded-md border border-amber-200 shadow-xs">
+              ★ {data.ratings_week.avg}
+            </span>
+            <span className="text-amber-800 text-[11px]">
+              ({data.ratings_week.count} review{data.ratings_week.count > 1 ? "s" : ""})
+            </span>
+          </div>
+          <Link
+            href="/store-admin/orders?tab=ratings"
+            className="text-xs font-extrabold text-amber-900 hover:text-amber-950 hover:underline flex items-center gap-0.5"
+          >
+            <span>Reviews</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      )}
+
       {/* 5.1 (3) NeedsYouNow: Priority Action List */}
       {fullNeedsYou.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">

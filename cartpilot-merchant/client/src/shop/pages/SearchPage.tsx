@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from "react";
 import { useParams, useLocation } from "wouter";
-import { searchCatalog } from "../api/market";
+import { searchCatalog, getNearbyStores } from "../api/market";
 import { useCustomerLocation } from "../hooks/useCustomerLocation";
 import { useStoreSelection } from "../hooks/useStoreSelection";
 import { useSearchParamsState } from "../hooks/useSearchParamsState";
-import type { SearchResponse, ListingCard, SearchFacets } from "../api/types";
+import type { SearchResponse, ListingCard, SearchFacets, StoreProfile } from "../api/types";
 import { FilterSidebar } from "../components/search/FilterSidebar";
 import { SortBar } from "../components/search/SortBar";
 import { ProductGrid } from "../components/product/ProductGrid";
+import { StoreCard } from "../components/store/StoreCard";
+import { Store } from "lucide-react";
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from "@/components/ui/pagination";
 
 interface SearchPageProps {
@@ -34,6 +36,7 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
   const selectedBrands = searchParams.getAll("brand");
 
   const [searchData, setSearchData] = useState<SearchResponse | null>(null);
+  const [matchingStores, setMatchingStores] = useState<StoreProfile[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -57,6 +60,14 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
       })
       .catch(() => {})
       .finally(() => setLoading(false));
+
+    if (q.trim()) {
+      getNearbyStores({ q: q.trim(), lat: custLoc.lat, lng: custLoc.lng })
+        .then((res) => setMatchingStores(res.stores || []))
+        .catch(() => setMatchingStores([]));
+    } else {
+      setMatchingStores([]);
+    }
   }, [
     q,
     activeCategoryId,
@@ -153,6 +164,22 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
               setParams({ min_price_paise: null, max_price_paise: null })
             }
           />
+
+          {matchingStores.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs space-y-3">
+              <div className="flex items-center gap-2">
+                <Store className="w-4 h-4 text-teal-700" />
+                <h3 className="font-bold text-xs uppercase tracking-wider text-slate-700">
+                  Matching Shops ({matchingStores.length})
+                </h3>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {matchingStores.slice(0, 3).map((st) => (
+                  <StoreCard key={st.id} store={st} />
+                ))}
+              </div>
+            </div>
+          )}
 
           <ProductGrid
             items={items}

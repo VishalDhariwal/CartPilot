@@ -1,14 +1,18 @@
 import React, { useState, useEffect } from "react";
-import { Link } from "wouter";
-import { Package, Store, Clock, ArrowRight, ArrowLeft } from "lucide-react";
+import { Link, useLocation } from "wouter";
+import { Package, Store, Clock, ArrowRight, ArrowLeft, Repeat, Star } from "lucide-react";
 import { listCustomerOrders } from "../api/orders";
 import type { CustomerOrder } from "../api/types";
 import { formatINR, formatDate } from "../lib/format";
 import { OrderCardSkeleton } from "../components/common/Skeletons";
+import { useCart, CartItem } from "@/contexts/CartContext";
+import { toast } from "sonner";
 
 export function OrdersListPage() {
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [loading, setLoading] = useState(true);
+  const { clearAndReplaceItems } = useCart();
+  const [, setLocation] = useLocation();
 
   useEffect(() => {
     setLoading(true);
@@ -19,6 +23,36 @@ export function OrdersListPage() {
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
+
+  const handleBuyAgain = (ord: any) => {
+    if (!ord.lines || ord.lines.length === 0) {
+      toast.error("No items found in this order");
+      return;
+    }
+
+    const cartItems: CartItem[] = ord.lines.map((l: any) => ({
+      productId: l.product_id,
+      name: l.product_name,
+      pricePaise: l.unit_price_paise,
+      qty: l.qty || 1,
+      packQty: l.pack_qty,
+      packLabel: l.pack_label,
+      unit: l.unit,
+      availability: "in_stock",
+    }));
+
+    clearAndReplaceItems(
+      {
+        slug: ord.store_slug || ord.store_id,
+        name: ord.store_name || "Local Store",
+        id: ord.store_id,
+      },
+      cartItems
+    );
+
+    toast.success(`Re-added ${cartItems.length} items to cart from ${ord.store_name || "store"}`);
+    setLocation("/cart");
+  };
 
   const getStatusBadge = (status: CustomerOrder["status"]) => {
     const config: Record<string, { label: string; bg: string; text: string }> = {
@@ -57,7 +91,7 @@ export function OrdersListPage() {
           My Past Orders
         </h1>
         <p className="text-xs text-slate-500 mt-1">
-          Review and track all your neighborhood store purchases
+          Review, rate, reorder, or track all your neighborhood store purchases
         </p>
       </div>
 
@@ -84,8 +118,10 @@ export function OrdersListPage() {
         </div>
       ) : (
         <div className="space-y-4">
-          {orders.map((ord) => {
+          {orders.map((ord: any) => {
             const lineCount = ord.lines?.length || 0;
+            const isCompleted = ord.status === "completed";
+
             return (
               <div
                 key={ord.id}
@@ -116,6 +152,28 @@ export function OrdersListPage() {
                       {lineCount} {lineCount === 1 ? "item" : "items"}
                     </span>
                   </div>
+
+                  {/* Actions for completed orders: Buy again & Rate */}
+                  {isCompleted && (
+                    <div className="flex items-center gap-2 pt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleBuyAgain(ord)}
+                        className="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Repeat className="w-3 h-3 text-teal-600" />
+                        Buy again
+                      </button>
+
+                      <Link
+                        href={`/orders/${ord.id}`}
+                        className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Star className="w-3 h-3 text-amber-500 fill-amber-500" />
+                        Rate
+                      </Link>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between sm:justify-end gap-5 pt-3 sm:pt-0 border-t sm:border-t-0 border-slate-100">

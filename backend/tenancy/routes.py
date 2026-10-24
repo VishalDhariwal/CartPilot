@@ -1,5 +1,6 @@
 import json
 import secrets
+import string
 import re
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
@@ -13,12 +14,17 @@ from backend.core.auth import (
     require_platform_admin,
     require_store_access,
 )
+from backend.core.activity import log_activity
 from backend.core.db import transaction
 from backend.core.errors import ConflictError, ForbiddenError, NotFoundError, PlatformError
 from backend.core.ids import new_id
 from backend.core.outbox import emit
 
 router = APIRouter(tags=["Stores & Tenancy"])
+
+
+class UpdateMemberRoleRequest(BaseModel):
+    role: str = Field(..., pattern=r"^(owner|manager|staff)$")
 
 
 # ---------------------------------------------------------------------------
@@ -463,6 +469,173 @@ def list_store_members(
     return {"members": rows}
 
 
+@router.patch("/api/stores/{store_id}/members/{membership_id}")
+def update_store_member_role(
+    req: UpdateMemberRoleRequest,
+    store_id: str = Path(...),
+    membership_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner"})),
+):
+    """
+    Changes a member's role (owner only).
+    Cannot change own role, and cannot demote the last owner.
+    """
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT m.id, m.user_id, m.role, u.name as user_name
+                FROM memberships m
+                JOIN users u ON u.id = m.user_id
+                WHERE m.id = %s AND m.tenant_id = %s AND (m.store_id = %s OR m.store_id IS NULL);
+                """,
+                (membership_id, store_ctx.tenant_id, store_id),
+            )
+            member = cur.fetchone()
+            if not member:
+                raise NotFoundError("Member not found")
+
+            target_user_id = member["user_id"]
+            current_role = member["role"]
+            user_name = member["user_name"]
+
+            # Can't change own role
+            if target_user_id == store_ctx.staff.user_id:
+                raise PlatformError("You cannot change your own role", code="SELF_ROLE_CHANGE_FORBIDDEN")
+
+            # Can't remove/demote last owner
+            if current_role == "owner" and req.role != "owner":
+                cur.execute(
+                    "SELECT COUNT(*) FROM memberships WHERE tenant_id = %s AND role = 'owner';",
+                    (store_ctx.tenant_id,),
+                )
+                owner_cnt = cur.fetchone()["count"]
+                if owner_cnt <= 1:
+                    raise PlatformError("Cannot demote the last owner of the business", code="LAST_OWNER_REQUIRED")
+
+            cur.execute(
+                """
+                UPDATE memberships
+                SET role = %s, updated_at = now()
+                WHERE id = %s
+                RETURNING *;
+                """,
+                (req.role, membership_id),
+            )
+            updated = cur.fetchone()
+
+            log_activity(
+                conn,
+                store_ctx.staff,
+                action="team_change",
+                summary=f"{store_ctx.staff.user_name} changed {user_name}'s role to {req.role}",
+                entity_type="membership",
+                entity_id=membership_id,
+            )
+
+    return {"message": "Role updated successfully", "membership": dict(updated)}
+
+
+@router.post("/api/stores/{store_id}/members/{membership_id}/reset-password")
+def reset_member_password(
+    store_id: str = Path(...),
+    membership_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner"})),
+):
+    """
+    Generates an 8-character temporary password, forces must_change_password=True,
+    increments token_version (invalidating active sessions), and returns the temp password once.
+    """
+    chars = string.ascii_letters + string.digits
+    temp_password = "".join(secrets.choice(chars) for _ in range(8))
+    pw_hash = hash_password(temp_password)
+
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT m.id, m.user_id, u.name as user_name
+                FROM memberships m
+                JOIN users u ON u.id = m.user_id
+                WHERE m.id = %s AND m.tenant_id = %s AND (m.store_id = %s OR m.store_id IS NULL);
+                """,
+                (membership_id, store_ctx.tenant_id, store_id),
+            )
+            member = cur.fetchone()
+            if not member:
+                raise NotFoundError("Member not found")
+
+            target_user_id = member["user_id"]
+            user_name = member["user_name"]
+
+            cur.execute(
+                """
+                UPDATE users
+                SET password_hash = %s,
+                    must_change_password = true,
+                    token_version = token_version + 1,
+                    updated_at = now()
+                WHERE id = %s;
+                """,
+                (pw_hash, target_user_id),
+            )
+
+            log_activity(
+                conn,
+                store_ctx.staff,
+                action="staff_reset_password",
+                summary=f"{store_ctx.staff.user_name} reset password for {user_name}",
+                entity_type="user",
+                entity_id=target_user_id,
+            )
+
+    return {
+        "message": "Temporary password generated successfully",
+        "temporary_password": temp_password,
+    }
+
+
+@router.post("/api/stores/{store_id}/members/{membership_id}/logout-all")
+def logout_member_devices(
+    store_id: str = Path(...),
+    membership_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner"})),
+):
+    """
+    Logs out all active sessions for a staff member by incrementing token_version.
+    """
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT m.id, m.user_id, u.name as user_name
+                FROM memberships m
+                JOIN users u ON u.id = m.user_id
+                WHERE m.id = %s AND m.tenant_id = %s AND (m.store_id = %s OR m.store_id IS NULL);
+                """,
+                (membership_id, store_ctx.tenant_id, store_id),
+            )
+            member = cur.fetchone()
+            if not member:
+                raise NotFoundError("Member not found")
+
+            cur.execute(
+                "UPDATE users SET token_version = token_version + 1, updated_at = now() WHERE id = %s;",
+                (member["user_id"],),
+            )
+
+            log_activity(
+                conn,
+                store_ctx.staff,
+                action="team_change",
+                summary=f"{store_ctx.staff.user_name} logged out all devices for {member['user_name']}",
+                entity_type="user",
+                entity_id=member["user_id"],
+            )
+
+    return {"message": "All devices logged out successfully"}
+
+
 @router.delete("/api/stores/{store_id}/members/{membership_id}")
 def remove_store_member(
     store_id: str = Path(...),
@@ -474,14 +647,36 @@ def remove_store_member(
         with conn.cursor() as cur:
             cur.execute(
                 """
-                DELETE FROM memberships
-                WHERE id = %s AND tenant_id = %s AND store_id = %s AND role <> 'owner'
-                RETURNING id;
+                SELECT m.id, m.user_id, u.name as user_name
+                FROM memberships m
+                JOIN users u ON u.id = m.user_id
+                WHERE m.id = %s AND m.tenant_id = %s AND m.store_id = %s AND m.role <> 'owner';
                 """,
                 (membership_id, store_ctx.tenant_id, store_id),
             )
-            if not cur.fetchone():
+            member = cur.fetchone()
+            if not member:
                 raise NotFoundError("Member not found for this store")
+
+            cur.execute(
+                "DELETE FROM memberships WHERE id = %s;",
+                (membership_id,),
+            )
+            # Invalidate tokens for removed user
+            cur.execute(
+                "UPDATE users SET token_version = token_version + 1, updated_at = now() WHERE id = %s;",
+                (member["user_id"],),
+            )
+
+            log_activity(
+                conn,
+                store_ctx.staff,
+                action="team_change",
+                summary=f"{store_ctx.staff.user_name} removed {member['user_name']} from store",
+                entity_type="membership",
+                entity_id=membership_id,
+            )
+
     return {"message": "Member removed"}
 
 

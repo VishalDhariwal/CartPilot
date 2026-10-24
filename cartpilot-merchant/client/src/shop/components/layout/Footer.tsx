@@ -77,6 +77,11 @@ export function Footer() {
                   Saved Delivery Addresses
                 </Link>
               </li>
+              <li>
+                <Link href="/help" className="hover:text-white transition-colors">
+                  Help Center & FAQs
+                </Link>
+              </li>
             </ul>
           </div>
 

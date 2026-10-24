@@ -197,3 +197,357 @@ def cancel_order(
             note="Customer requested cancellation",
         )
     return {"message": "Order cancelled successfully", "order": updated}
+
+
+# ---------------------------------------------------------------------------
+# Ratings & Issues (Spec 13 §3, §4, §10.3)
+# ---------------------------------------------------------------------------
+
+ALLOWED_RATING_TAGS = {"fresh", "quick", "well_packed", "polite", "late", "missing_item", "wrong_item", "damaged"}
+
+
+class RateOrderRequest(BaseModel):
+    stars: int = Field(..., ge=1, le=5)
+    tags: List[str] = Field(default_factory=list)
+    comment: Optional[str] = Field(None, max_length=500)
+
+
+class ReportIssueRequest(BaseModel):
+    kind: str = Field(..., pattern=r"^(missing_item|wrong_item|damaged_item|quality|late|other)$")
+    item_ids: Optional[List[str]] = None
+    message: str = Field(..., min_length=3, max_length=1000)
+    photo_url: Optional[str] = None
+
+
+@router.post("/{order_id}/rating")
+def rate_order(
+    req: RateOrderRequest,
+    order_id: str = Path(...),
+    customer: CustomerContext = Depends(current_customer),
+):
+    """
+    Submits or updates a customer rating on a completed order (Spec 13 §3).
+    """
+    clean_tags = [t for t in req.tags if t in ALLOWED_RATING_TAGS]
+    now = datetime.now(timezone.utc)
+
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, tenant_id, store_id, customer_id, status, updated_at
+                FROM orders
+                WHERE id = %s;
+                """,
+                (order_id,),
+            )
+            order = cur.fetchone()
+            if not order:
+                raise NotFoundError(f"Order '{order_id}' not found")
+            if order["customer_id"] != customer.customer_id:
+                raise HTTPException(status_code=403, detail="Not authorized to rate this order")
+            if order["status"] != "COMPLETED":
+                raise ConflictError("Only completed orders can be rated", code="ORDER_NOT_COMPLETED")
+
+            # Check 14 days limit
+            order_completed_time = order["updated_at"]
+            if (now - order_completed_time).total_seconds() > 14 * 86400:
+                raise ConflictError("Ratings must be submitted within 14 days of completion", code="RATING_EXPIRED")
+
+            # Check existing rating
+            cur.execute("SELECT created_at FROM order_ratings WHERE order_id = %s;", (order_id,))
+            existing = cur.fetchone()
+            if existing:
+                if (now - existing["created_at"]).total_seconds() > 86400:
+                    raise ConflictError("Ratings can only be edited within 24 hours of submission", code="RATING_LOCKED")
+
+                cur.execute(
+                    """
+                    UPDATE order_ratings
+                    SET stars = %s, tags = %s, comment = %s, updated_at = now()
+                    WHERE order_id = %s;
+                    """,
+                    (req.stars, clean_tags, req.comment.strip() if req.comment else None, order_id),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO order_ratings (
+                        order_id, tenant_id, store_id, customer_id, stars, tags, comment
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s);
+                    """,
+                    (
+                        order_id,
+                        order["tenant_id"],
+                        order["store_id"],
+                        customer.customer_id,
+                        req.stars,
+                        clean_tags,
+                        req.comment.strip() if req.comment else None,
+                    ),
+                )
+
+            # Update store aggregate rating
+            cur.execute(
+                """
+                SELECT ROUND(AVG(stars)::numeric, 1) AS avg_s, COUNT(*) AS count_s
+                FROM order_ratings
+                WHERE store_id = %s AND hidden = false;
+                """,
+                (order["store_id"],),
+            )
+            agg = cur.fetchone()
+            cur.execute(
+                """
+                UPDATE stores
+                SET rating_avg = %s, rating_count = %s
+                WHERE id = %s;
+                """,
+                (agg["avg_s"], agg["count_s"], order["store_id"]),
+            )
+
+    return {"message": "Rating saved successfully", "stars": req.stars}
+
+
+@router.post("/{order_id}/issues")
+def report_order_issue(
+    req: ReportIssueRequest,
+    order_id: str = Path(...),
+    customer: CustomerContext = Depends(current_customer),
+):
+    """
+    Customer reports an issue on an order (Spec 13 §4).
+    """
+    now = datetime.now(timezone.utc)
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, tenant_id, store_id, customer_id, status, updated_at
+                FROM orders
+                WHERE id = %s;
+                """,
+                (order_id,),
+            )
+            order = cur.fetchone()
+            if not order:
+                raise NotFoundError(f"Order '{order_id}' not found")
+            if order["customer_id"] != customer.customer_id:
+                raise HTTPException(status_code=403, detail="Not authorized to report an issue for this order")
+
+            st = order["status"]
+            if req.kind == "late":
+                if st not in ("COMPLETED", "OUT_FOR_DELIVERY", "READY"):
+                    raise ConflictError("Late reports only apply to ready, out for delivery, or completed orders", code="INVALID_STATUS")
+            else:
+                if st != "COMPLETED":
+                    raise ConflictError("Problem reports only apply to completed orders", code="INVALID_STATUS")
+                if (now - order["updated_at"]).total_seconds() > 7 * 86400:
+                    raise ConflictError("Problem reports must be submitted within 7 days of delivery", code="ISSUE_EXPIRED")
+
+            cur.execute(
+                "SELECT COUNT(*) AS count FROM order_issues WHERE order_id = %s AND status IN ('open', 'in_progress');",
+                (order_id,),
+            )
+            cnt_row = cur.fetchone()
+            open_count = (cnt_row["count"] if cnt_row else 0) or 0
+            if open_count >= 3:
+                raise ConflictError("At most 3 open issues can be active at one time for an order", code="MAX_ISSUES_EXCEEDED")
+
+            issue_id = new_id("iss")
+            cur.execute(
+                """
+                INSERT INTO order_issues (
+                    id, tenant_id, store_id, order_id, customer_id, kind, item_ids, message, photo_url, status
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'open');
+                """,
+                (
+                    issue_id,
+                    order["tenant_id"],
+                    order["store_id"],
+                    order_id,
+                    customer.customer_id,
+                    req.kind,
+                    req.item_ids or [],
+                    req.message.strip(),
+                    req.photo_url,
+                ),
+            )
+
+    return {"message": "Problem reported. The store will review it shortly.", "issue_id": issue_id}
+
+
+@router.get("/{order_id}/issues")
+def list_order_issues(
+    order_id: str = Path(...),
+    customer: CustomerContext = Depends(current_customer),
+):
+    """
+    Returns problem reports filed on this order (Spec 13 §4).
+    """
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, kind, item_ids, message, status, resolution, store_note, created_at, resolved_at
+                FROM order_issues
+                WHERE order_id = %s AND customer_id = %s
+                ORDER BY created_at DESC;
+                """,
+                (order_id, customer.customer_id),
+            )
+            rows = [dict(r) for r in cur.fetchall()]
+            for r in rows:
+                if r.get("created_at"):
+                    r["created_at"] = r["created_at"].isoformat()
+                if r.get("resolved_at"):
+                    r["resolved_at"] = r["resolved_at"].isoformat()
+
+    return {"issues": rows}
+
+
+@router.get("/{order_id}/bill")
+def get_order_bill_html(
+    order_id: str = Path(...),
+    customer: CustomerContext = Depends(current_customer),
+):
+    """
+    Returns printable HTML bill for completed order (Spec 13 §10.3).
+    """
+    from fastapi import Response
+
+    with transaction(bypass_rls=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT o.*, s.name AS store_name, s.address_line, s.city, s.pincode, s.phone AS store_phone,
+                       t.legal_name, t.gstin
+                FROM orders o
+                JOIN stores s ON s.id = o.store_id
+                JOIN tenants t ON t.id = o.tenant_id
+                WHERE o.id = %s AND o.customer_id = %s;
+                """,
+                (order_id, customer.customer_id),
+            )
+            order = cur.fetchone()
+            if not order:
+                raise NotFoundError(f"Order '{order_id}' not found")
+            if order["status"] != "COMPLETED":
+                raise ConflictError("Bill is only available for completed orders", code="ORDER_NOT_COMPLETED")
+
+            cur.execute(
+                """
+                SELECT oi.*, p.name AS product_name, p.unit
+                FROM order_items oi
+                JOIN products p ON p.id = oi.product_id
+                WHERE oi.order_id = %s;
+                """,
+                (order_id,),
+            )
+            items = cur.fetchall()
+
+    short_code = order["id"][-4:].upper()
+    date_str = order["created_at"].strftime("%d %b %Y, %I:%M %p")
+    total_rupees = f"{order['total_paise'] / 100:.2f}"
+    delivery_rupees = f"{order['delivery_fee_paise'] / 100:.2f}"
+    items_total_rupees = f"{order['items_total_paise'] / 100:.2f}"
+    payment_mode_label = "Paid online" if order.get("razorpay_payment_id") else ("Paid at store" if order.get("collected_mode") else "Cash on delivery / Store pickup")
+
+    item_rows_html = ""
+    tax_by_rate: Dict[int, int] = {}
+    for idx, it in enumerate(items, 1):
+        line_total = f"{it['line_total_paise'] / 100:.2f}"
+        qty_label = it["pack_label"] if it.get("pack_label") else f"{it['qty']} {it['unit']}"
+        unit_price = f"{it['unit_price_paise'] / 100:.2f}"
+        item_rows_html += f"""
+        <tr>
+            <td style="padding: 8px 4px; border-bottom: 1px solid #e2e8f0;">{idx}</td>
+            <td style="padding: 8px 4px; border-bottom: 1px solid #e2e8f0;"><strong>{it['product_name']}</strong><br><small style="color: #64748b;">{qty_label}</small></td>
+            <td style="padding: 8px 4px; border-bottom: 1px solid #e2e8f0; text-align: right;">₹{unit_price}</td>
+            <td style="padding: 8px 4px; border-bottom: 1px solid #e2e8f0; text-align: right;">{it['qty']}</td>
+            <td style="padding: 8px 4px; border-bottom: 1px solid #e2e8f0; text-align: right;">₹{line_total}</td>
+        </tr>
+        """
+        bps = it.get("tax_rate_bps") or 0
+        tax_by_rate[bps] = tax_by_rate.get(bps, 0) + (it.get("tax_paise") or 0)
+
+    tax_summary_html = ""
+    for rate_bps, tax_paise in sorted(tax_by_rate.items()):
+        if tax_paise > 0:
+            rate_pct = f"{rate_bps / 100:g}%"
+            tax_summary_html += f"<tr><td>GST ({rate_pct}):</td><td style='text-align: right;'>₹{tax_paise / 100:.2f}</td></tr>"
+
+    gstin_line = f"<p style='margin: 2px 0; color: #475569;'>GSTIN: <strong>{order['gstin']}</strong></p>" if order.get("gstin") else ""
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tax Invoice · Order #{short_code}</title>
+<style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 13px; color: #0f172a; margin: 0; padding: 20px; }}
+    .invoice-box {{ max-width: 600px; margin: auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 8px; }}
+    @media print {{
+        body {{ padding: 0; }}
+        .invoice-box {{ border: none; padding: 0; }}
+        .no-print {{ display: none; }}
+    }}
+</style>
+</head>
+<body>
+<div class="invoice-box">
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 16px;">
+        <div>
+            <h2 style="margin: 0; font-size: 20px; font-weight: 800;">{order['store_name']}</h2>
+            <p style="margin: 4px 0; color: #475569;">{order['address_line']}, {order['city']} - {order['pincode']}</p>
+            <p style="margin: 2px 0; color: #475569;">Tel: {order['store_phone']}</p>
+            {gstin_line}
+        </div>
+        <div style="text-align: right;">
+            <h3 style="margin: 0; color: #0284c7; font-size: 16px;">TAX INVOICE</h3>
+            <p style="margin: 4px 0; font-weight: bold; font-size: 15px;">#{short_code}</p>
+            <p style="margin: 2px 0; color: #64748b;">{date_str}</p>
+        </div>
+    </div>
+
+    <table style="width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 13px;">
+        <thead>
+            <tr style="border-bottom: 2px solid #cbd5e1; text-align: left; color: #475569; font-size: 11px; text-transform: uppercase;">
+                <th style="padding: 6px 4px; width: 30px;">#</th>
+                <th style="padding: 6px 4px;">Item</th>
+                <th style="padding: 6px 4px; text-align: right;">Rate</th>
+                <th style="padding: 6px 4px; text-align: right;">Qty</th>
+                <th style="padding: 6px 4px; text-align: right;">Amount</th>
+            </tr>
+        </thead>
+        <tbody>
+            {item_rows_html}
+        </tbody>
+    </table>
+
+    <div style="margin-top: 20px; display: flex; justify-content: flex-end;">
+        <table style="width: 250px; font-size: 13px; line-height: 1.6;">
+            <tr><td>Items Subtotal:</td><td style="text-align: right;">₹{items_total_rupees}</td></tr>
+            <tr><td>Delivery Fee:</td><td style="text-align: right;">₹{delivery_rupees}</td></tr>
+            {tax_summary_html}
+            <tr style="border-top: 2px solid #0f172a; font-weight: 800; font-size: 16px;">
+                <td style="padding-top: 6px;">Total Paid:</td>
+                <td style="padding-top: 6px; text-align: right; color: #0284c7;">₹{total_rupees}</td>
+            </tr>
+        </table>
+    </div>
+
+    <div style="margin-top: 24px; padding-top: 12px; border-top: 1px dashed #cbd5e1; display: flex; justify-content: space-between; font-size: 12px; color: #64748b;">
+        <div>Payment Status: <strong>{payment_mode_label}</strong></div>
+        <div>Thank you for shopping with us!</div>
+    </div>
+
+    <div class="no-print" style="margin-top: 24px; text-align: center;">
+        <button onclick="window.print()" style="background: #0284c7; color: white; border: none; padding: 10px 20px; font-size: 14px; font-weight: 600; border-radius: 6px; cursor: pointer;">
+            Print / Save as PDF
+        </button>
+    </div>
+</div>
+</body>
+</html>"""
+    return Response(content=html, media_type="text/html")

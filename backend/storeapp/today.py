@@ -282,7 +282,7 @@ def get_store_today(
                     (
                         SELECT MIN(b.expiry_date)
                         FROM batches b
-                        WHERE b.store_id = sp.store_id AND b.product_id = sp.product_id AND b.qty_remaining > 0
+                        WHERE b.store_id = sp.store_id AND b.product_id = sp.product_id AND b.current_qty > 0
                     ) AS nearest_expiry
                 FROM store_products sp
                 JOIN products p ON p.id = sp.product_id
@@ -380,19 +380,23 @@ def get_store_today(
                     s.name,
                     s.phone,
                     s.payment_terms_days,
-                    COALESCE(SUM(line_total(gi.received_qty, gi.unit_cost_paise, gi.cost_unit_qty)), 0) AS total_received_paise,
                     COALESCE(
-                        (SELECT SUM(sp.amount_paise) FROM supplier_payments sp WHERE sp.store_id = s.store_id AND sp.supplier_id = s.id AND sp.deleted_at IS NULL),
+                        SUM(ROUND((gi.received_qty::numeric * gi.unit_cost_paise::numeric) / COALESCE(NULLIF(gi.cost_unit_qty, 0), 1))),
                         0
-                    ) AS total_paid_paise,
-                    MIN(g.received_at) FILTER (WHERE gi.id IS NOT NULL) AS oldest_grn_date
+                    )::bigint AS total_received_paise,
+                    COALESCE(
+                        (SELECT SUM(sp.amount_paise) FROM supplier_payments sp WHERE sp.store_id = %s AND sp.supplier_id = s.id AND sp.deleted_at IS NULL),
+                        0
+                    )::bigint AS total_paid_paise,
+                    MIN(gr.received_at) FILTER (WHERE gi.id IS NOT NULL) AS oldest_grn_date
                 FROM suppliers s
-                LEFT JOIN goods_received_notes g ON g.store_id = s.store_id AND g.supplier_id = s.id
-                LEFT JOIN grn_items gi ON gi.grn_id = g.id
-                WHERE s.store_id = %s
-                GROUP BY s.id, s.name, s.phone, s.payment_terms_days, s.store_id;
+                LEFT JOIN purchase_orders po ON po.supplier_id = s.id AND po.store_id = %s
+                LEFT JOIN goods_receipts gr ON gr.po_id = po.id AND gr.store_id = %s
+                LEFT JOIN grn_items gi ON gi.grn_id = gr.id
+                WHERE s.active = true
+                GROUP BY s.id, s.name, s.phone, s.payment_terms_days;
                 """,
-                (store_id,),
+                (store_id, store_id, store_id),
             )
             sup_rows = cur.fetchall()
             due_supplier_for_brief = None
@@ -563,6 +567,75 @@ def get_store_today(
                     "meta": {"supplier_id": us["id"]},
                 })
 
+            # Open order issues (Spec 13 §4.3)
+            cur.execute(
+                """
+                SELECT oi.id, oi.kind, oi.order_id, o.id as order_full_id, c.name as customer_name
+                FROM order_issues oi
+                JOIN orders o ON o.id = oi.order_id
+                JOIN customers c ON c.id = oi.customer_id
+                WHERE oi.store_id = %s
+                  AND oi.status = 'open'
+                ORDER BY oi.created_at DESC
+                LIMIT 3;
+                """,
+                (store_id,),
+            )
+            for oi in cur.fetchall():
+                short_code = oi["order_full_id"][-4:].upper()
+                cust = oi["customer_name"] or "Customer"
+                kind_clean = oi["kind"].replace("_", " ")
+                needs_you.append({
+                    "kind": "order_issue",
+                    "severity": "red",
+                    "text": f"{cust} reported {kind_clean} on #{short_code}",
+                    "link": "/store-admin/orders?tab=issues",
+                    "button_text": "Resolve",
+                    "meta": {"issue_id": oi["id"], "order_id": oi["order_id"]},
+                })
+
+            # Low ratings (1-2★) in last 3 days (Spec 13 §3.3)
+            cur.execute(
+                """
+                SELECT r.order_id, r.stars, r.tags, r.comment, o.id as order_full_id, c.name as customer_name
+                FROM order_ratings r
+                JOIN orders o ON o.id = r.order_id
+                JOIN customers c ON c.id = r.customer_id
+                WHERE r.store_id = %s
+                  AND r.stars <= 2
+                  AND r.created_at >= (now() - interval '3 days')
+                ORDER BY r.created_at DESC
+                LIMIT 3;
+                """,
+                (store_id,),
+            )
+            for lr in cur.fetchall():
+                short_code = lr["order_full_id"][-4:].upper()
+                tag_str = f": {lr['tags'][0].replace('_', ' ')}" if lr["tags"] else ""
+                cust = lr["customer_name"] or "Customer"
+                needs_you.append({
+                    "kind": "rating_low",
+                    "severity": "amber",
+                    "text": f"{cust} rated {lr['stars']}★{tag_str} on #{short_code}",
+                    "link": "/store-admin/orders?tab=ratings",
+                    "button_text": "View & Reply",
+                    "meta": {"order_id": lr["order_id"]},
+                })
+
+            # Ratings this week (last 7 days)
+            cur.execute(
+                """
+                SELECT COALESCE(AVG(stars), 0) AS avg_stars, COUNT(*) AS rating_count
+                FROM order_ratings
+                WHERE store_id = %s
+                  AND created_at >= (now() - interval '7 days');
+                """,
+                (store_id,),
+            )
+            r_row = cur.fetchone()
+            ratings_week_avg = round(float(r_row["avg_stars"]), 1) if r_row and r_row["rating_count"] > 0 else None
+            ratings_week_count = int(r_row["rating_count"]) if r_row else 0
+
             # Sort needs_you: red first, then amber
             severity_order = {"red": 0, "amber": 1, "grey": 2}
             needs_you.sort(key=lambda x: severity_order.get(x["severity"], 2))
@@ -625,6 +698,10 @@ def get_store_today(
         "approvals_pending": approvals_pending,
         "activity": recent_acts,
         "yesterday_closed": yesterday_closed,
+        "ratings_week": {
+            "avg": ratings_week_avg,
+            "count": ratings_week_count,
+        },
         "generated_at": now_utc.isoformat(),
     }
 

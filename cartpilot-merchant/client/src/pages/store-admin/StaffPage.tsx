@@ -11,12 +11,23 @@ import {
   Save,
   CheckCircle2,
   Clock,
+  Key,
+  LogOut,
+  Copy,
+  Check,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -49,6 +60,13 @@ export default function StaffPage() {
   const [inviteName, setInviteName] = useState("");
   const [inviteRole, setInviteRole] = useState<"manager" | "staff">("staff");
   const [submittingInvite, setSubmittingInvite] = useState(false);
+  const [resetModalData, setResetModalData] = useState<{
+    name: string;
+    email: string;
+    temp_password: string;
+  } | null>(null);
+  const [copiedPw, setCopiedPw] = useState(false);
+  const [updatingMemberId, setUpdatingMemberId] = useState<string | null>(null);
 
   // Activity State
   const [activities, setActivities] = useState<any[]>([]);
@@ -151,6 +169,46 @@ export default function StaffPage() {
     }
   };
 
+  const handleRoleChange = async (membershipId: string, newRole: string) => {
+    if (!storeId || !isOwner) return;
+    setUpdatingMemberId(membershipId);
+    try {
+      await platformApi.updateMemberRole(storeId, membershipId, newRole);
+      toast.success("Role updated successfully");
+      await loadTeam();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update role");
+    } finally {
+      setUpdatingMemberId(null);
+    }
+  };
+
+  const handleResetPassword = async (membershipId: string, memberName: string, memberEmail: string) => {
+    if (!storeId || !isOwner) return;
+    try {
+      const res: any = await platformApi.resetMemberPassword(storeId, membershipId);
+      setResetModalData({
+        name: memberName,
+        email: memberEmail,
+        temp_password: res.temporary_password || res.temp_password,
+      });
+      setCopiedPw(false);
+      toast.success(`Temporary password generated for ${memberName}`);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to reset password");
+    }
+  };
+
+  const handleLogoutDevices = async (membershipId: string, memberName: string) => {
+    if (!storeId || !isOwner) return;
+    try {
+      await platformApi.logoutMemberDevices(storeId, membershipId);
+      toast.success(`Logged out all active sessions for ${memberName}`);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to log out devices");
+    }
+  };
+
   const handleSaveRules = async () => {
     if (!storeId || !isOwner) return;
     setSavingRules(true);
@@ -242,24 +300,69 @@ export default function StaffPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3">
-                    <span
-                      className={`text-xs font-bold px-2.5 py-0.5 rounded-full capitalize ${
-                        m.role === "owner"
-                          ? "bg-purple-100 text-purple-800"
-                          : m.role === "manager"
-                          ? "bg-blue-100 text-blue-800"
-                          : "bg-slate-100 text-slate-800"
-                      }`}
-                    >
-                      {m.role}
-                    </span>
+                  <div className="flex items-center gap-2">
+                    {/* Role selector or badge */}
+                    {isOwner && m.user_id !== staff?.id ? (
+                      <Select
+                        value={m.role}
+                        onValueChange={(val) => handleRoleChange(m.id, val)}
+                        disabled={updatingMemberId === m.id}
+                      >
+                        <SelectTrigger className="h-7 text-xs font-bold w-24 sm:w-28 capitalize bg-slate-50 border-slate-200">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="owner">Owner</SelectItem>
+                          <SelectItem value="manager">Manager</SelectItem>
+                          <SelectItem value="staff">Staff</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <span
+                        className={`text-xs font-bold px-2.5 py-1 rounded-full capitalize ${
+                          m.role === "owner"
+                            ? "bg-purple-100 text-purple-800"
+                            : m.role === "manager"
+                            ? "bg-blue-100 text-blue-800"
+                            : "bg-slate-100 text-slate-800"
+                        }`}
+                      >
+                        {m.role} {m.user_id === staff?.id ? "(You)" : ""}
+                      </span>
+                    )}
 
-                    {isOwner && m.role !== "owner" && (
+                    {/* Reset password button */}
+                    {isOwner && m.user_id !== staff?.id && (
+                      <button
+                        type="button"
+                        onClick={() => handleResetPassword(m.id, m.name || m.email, m.email)}
+                        className="h-7 px-2 text-xs font-semibold rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1 transition-colors"
+                        title="Reset password to temporary 8-char password"
+                      >
+                        <Key className="w-3 h-3 text-amber-600" />
+                        <span className="hidden md:inline">Reset password</span>
+                      </button>
+                    )}
+
+                    {/* Log out all devices */}
+                    {isOwner && m.user_id !== staff?.id && (
+                      <button
+                        type="button"
+                        onClick={() => handleLogoutDevices(m.id, m.name || m.email)}
+                        className="h-7 px-2 text-xs font-semibold rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1 transition-colors"
+                        title="Log out their devices"
+                      >
+                        <LogOut className="w-3 h-3 text-slate-500" />
+                        <span className="hidden md:inline">Log out devices</span>
+                      </button>
+                    )}
+
+                    {/* Remove member button */}
+                    {isOwner && m.user_id !== staff?.id && m.role !== "owner" && (
                       <button
                         type="button"
                         onClick={() => handleRemoveMember(m.user_id, m.name || m.email)}
-                        className="text-slate-400 hover:text-rose-600 p-1"
+                        className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50"
                         title="Remove member"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -525,6 +628,67 @@ export default function StaffPage() {
               className="bg-teal-700 hover:bg-teal-800 text-white font-bold"
             >
               Send Invite
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Temporary Password Result Dialog (Spec 13 §8) */}
+      <Dialog open={!!resetModalData} onOpenChange={(open) => !open && setResetModalData(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Temporary Password Generated</DialogTitle>
+            <DialogDescription>
+              A single-use temporary password has been set for {resetModalData?.name}. Share it with them now.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-3">
+            <div className="p-4 bg-slate-50 border-2 border-dashed border-teal-500/40 rounded-2xl text-center space-y-2">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
+                Temporary Password
+              </span>
+              <div className="font-mono text-2xl font-extrabold text-teal-800 tracking-wider">
+                {resetModalData?.temp_password}
+              </div>
+              <div className="flex items-center justify-center gap-2 pt-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (resetModalData?.temp_password) {
+                      navigator.clipboard.writeText(resetModalData.temp_password);
+                      setCopiedPw(true);
+                      toast.success("Password copied to clipboard");
+                      setTimeout(() => setCopiedPw(false), 2500);
+                    }
+                  }}
+                  className="h-8 text-xs font-bold gap-1.5"
+                >
+                  {copiedPw ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedPw ? "Copied" : "Copy Password"}
+                </Button>
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(
+                    `Namaste ${resetModalData?.name}, your temporary CartPilot staff password is: ${resetModalData?.temp_password}\nPlease log in at your store portal and change it immediately.`
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="h-8 px-3 rounded-md bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+                >
+                  Share on WhatsApp
+                </a>
+              </div>
+            </div>
+
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed">
+              <strong>Security Policy:</strong> All active sessions on their devices have been terminated. When they log in with this temporary password, CartPilot will immediately require them to create a new password.
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button onClick={() => setResetModalData(null)} className="h-9 text-xs font-bold">
+              Done
             </Button>
           </DialogFooter>
         </DialogContent>

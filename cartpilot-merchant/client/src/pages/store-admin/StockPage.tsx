@@ -17,11 +17,16 @@ import {
   DollarSign,
   TrendingDown,
   Info,
+  Archive,
+  RotateCcw,
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { AddItemSheet } from "@/components/store-admin/stock/AddItemSheet";
+import { CsvImportSheet } from "@/components/store-admin/stock/CsvImportSheet";
 import {
   Sheet,
   SheetContent,
@@ -44,7 +49,7 @@ import { useStaffAuth, hasRole } from "@/contexts/AuthContext";
 import { rupees, formatQty } from "@/lib/pricing";
 import { toast } from "sonner";
 
-type StockFilter = "all" | "in_stock" | "low" | "out" | "not_selling" | "expiring" | "online_off";
+type StockFilter = "all" | "in_stock" | "low" | "out" | "not_selling" | "expiring" | "online_off" | "archived";
 
 export default function StockPage() {
   const storeId = useActiveStoreId();
@@ -99,12 +104,26 @@ export default function StockPage() {
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
   const [submittingBulk, setSubmittingBulk] = useState(false);
 
+  // Add Item & Import Sheets
+  const [addItemOpen, setAddItemOpen] = useState(false);
+  const [csvImportOpen, setCsvImportOpen] = useState(false);
+
+  // Archive Confirm Dialog
+  const [archiveDialogOpen, setArchiveDialogOpen] = useState(false);
+  const [archivingItem, setArchivingItem] = useState<any | null>(null);
+  const [submittingArchive, setSubmittingArchive] = useState(false);
+
   // Details Edit State
   const [editPriceRupees, setEditPriceRupees] = useState("");
   const [editOnlinePriceRupees, setEditOnlinePriceRupees] = useState("");
   const [editMrpRupees, setEditMrpRupees] = useState("");
   const [editCostRupees, setEditCostRupees] = useState("");
   const [editListed, setEditListed] = useState(true);
+  // Online selling rules (loose items: kg/L in the UI, grams/ml in the API)
+  const [editPacksKg, setEditPacksKg] = useState("");
+  const [editQuickKg, setEditQuickKg] = useState("");
+  const [editBuffer, setEditBuffer] = useState("");
+  const [editMaxOnline, setEditMaxOnline] = useState("");
   const [savingDetails, setSavingDetails] = useState(false);
 
   const loadStock = useCallback(async () => {
@@ -139,6 +158,15 @@ export default function StockPage() {
     setEditMrpRupees(((item.mrp_paise || 0) / 100).toString());
     setEditCostRupees(item.cost_paise != null ? ((item.cost_paise || 0) / 100).toString() : "");
     setEditListed(Boolean(item.listed));
+    {
+      const loose = item.unit === "g" || item.unit === "ml";
+      const f = loose ? 1000 : 1;
+      const list = (v: any) => (Array.isArray(v) ? v.map((g: number) => g / 1000).join(", ") : "");
+      setEditPacksKg(list(item.pack_options));
+      setEditQuickKg(list(item.quick_weights));
+      setEditBuffer(item.online_buffer != null ? String(item.online_buffer / f) : "");
+      setEditMaxOnline(item.max_online_qty != null ? String(item.max_online_qty / f) : "");
+    }
     setPanelOpen(true);
 
     if (storeId) {
@@ -193,12 +221,25 @@ export default function StockPage() {
         return;
       }
 
+      const loose = selectedItem.unit === "g" || selectedItem.unit === "ml";
+      const f = loose ? 1000 : 1;
+      const kgList = (v: string) =>
+        v
+          .split(/[,\s]+/)
+          .map((x) => Math.round(parseFloat(x) * 1000))
+          .filter((g) => Number.isFinite(g) && g > 0);
+      const optQty = (v: string) => (v.trim() ? Math.round(parseFloat(v) * f) : null);
+
       await platformApi.updateProduct(storeId, selectedItem.product_id, {
         price_paise: pricePaise,
-        online_price_paise: onlinePricePaise,
-        mrp_paise: mrpPaise,
-        cost_paise: costPaise,
+        // same as counter (or empty) = no separate online price, so it follows counter price changes
+        online_price_paise: onlinePricePaise > 0 && onlinePricePaise !== pricePaise ? onlinePricePaise : null,
+        ...(mrpPaise > 0 ? { mrp_paise: mrpPaise } : {}),
+        ...(costPaise ? { cost_paise: costPaise } : {}),
         listed: editListed,
+        online_buffer: optQty(editBuffer),
+        max_online_qty: optQty(editMaxOnline),
+        ...(loose ? { pack_options: kgList(editPacksKg), quick_weights: kgList(editQuickKg) } : {}),
       });
 
       toast.success("Product details saved");
@@ -286,7 +327,24 @@ export default function StockPage() {
         </div>
 
         {isOwnerOrManager && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              onClick={() => setAddItemOpen(true)}
+              className="h-9 text-xs font-bold gap-1 bg-emerald-600 hover:bg-emerald-700 text-white"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add item
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setCsvImportOpen(true)}
+              className="h-9 text-xs font-bold gap-1"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Import Excel/CSV
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -411,6 +469,17 @@ export default function StockPage() {
             }`}
           >
             Online off
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveFilter("archived")}
+            className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
+              activeFilter === "archived"
+                ? "bg-slate-800 text-white border-slate-800"
+                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            Archived {tiles.archived ? `(${tiles.archived})` : ""}
           </button>
         </div>
 
@@ -585,7 +654,9 @@ export default function StockPage() {
                   </div>
                   {isOwnerOrManager && (
                     <div className="space-y-1">
-                      <Label className="text-xs font-bold text-slate-700">Cost price (₹)</Label>
+                      <Label className="text-xs font-bold text-slate-700">
+                        Cost price (₹{selectedItem?.unit === "ml" ? "/L" : selectedItem?.unit === "g" ? "/kg" : ""})
+                      </Label>
                       <Input
                         type="number"
                         step="0.01"
@@ -612,6 +683,61 @@ export default function StockPage() {
                 </div>
 
                 {isOwnerOrManager && (
+                  <div className="space-y-3 p-3 border border-slate-200 rounded-xl">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <Label className="text-xs font-bold text-slate-700">
+                          Keep back for counter ({selectedItem?.unit === "g" ? "kg" : selectedItem?.unit === "ml" ? "L" : "pcs"})
+                        </Label>
+                        <Input
+                          type="number"
+                          step="0.5"
+                          placeholder="Shop default"
+                          value={editBuffer}
+                          onChange={(e) => setEditBuffer(e.target.value)}
+                          className="text-xs font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs font-bold text-slate-700">
+                          Max sold online ({selectedItem?.unit === "g" ? "kg" : selectedItem?.unit === "ml" ? "L" : "pcs"})
+                        </Label>
+                        <Input
+                          type="number"
+                          placeholder="No limit"
+                          value={editMaxOnline}
+                          onChange={(e) => setEditMaxOnline(e.target.value)}
+                          className="text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                    {(selectedItem?.unit === "g" || selectedItem?.unit === "ml") && (
+                      <>
+                        <div className="space-y-1">
+                          <Label className="text-xs font-bold text-slate-700">Pack sizes sold online (kg, comma separated)</Label>
+                          <Input
+                            placeholder="e.g. 0.5, 1, 5"
+                            value={editPacksKg}
+                            onChange={(e) => setEditPacksKg(e.target.value)}
+                            className="text-xs font-mono"
+                          />
+                          <p className="text-[11px] text-slate-500">Loose items show online only after you add pack sizes.</p>
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs font-bold text-slate-700">Counter quick-weight buttons (kg)</Label>
+                          <Input
+                            placeholder="e.g. 0.25, 0.5, 1, 2"
+                            value={editQuickKg}
+                            onChange={(e) => setEditQuickKg(e.target.value)}
+                            className="text-xs font-mono"
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {isOwnerOrManager && (
                   <Button
                     onClick={handleSaveDetails}
                     disabled={savingDetails}
@@ -619,6 +745,42 @@ export default function StockPage() {
                   >
                     Save Changes
                   </Button>
+                )}
+
+                {isOwnerOrManager && selectedItem && (
+                  <div className="pt-4 border-t mt-4">
+                    {selectedItem.active === false ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={async () => {
+                          try {
+                            await platformApi.restoreProduct(storeId, selectedItem.product_id);
+                            toast.success(`Restored "${selectedItem.name}" to active stock`);
+                            setPanelOpen(false);
+                            loadStock();
+                          } catch (err: any) {
+                            toast.error(err.message || "Failed to restore");
+                          }
+                        }}
+                        className="w-full text-xs font-semibold text-emerald-700 border-emerald-300 hover:bg-emerald-50"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 mr-1.5" /> Restore to Active Stock
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          setArchivingItem(selectedItem);
+                          setArchiveDialogOpen(true);
+                        }}
+                        className="w-full text-xs font-semibold text-rose-700 border-rose-200 hover:bg-rose-50"
+                      >
+                        <Archive className="w-3.5 h-3.5 mr-1.5" /> Stop selling (archive)
+                      </Button>
+                    )}
+                  </div>
                 )}
               </div>
             </TabsContent>
@@ -857,6 +1019,81 @@ export default function StockPage() {
               className="bg-teal-700 hover:bg-teal-800 text-white font-bold"
             >
               Apply to {selectedProductIds.length} items
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Add Item Sheet (Spec 13 §1) */}
+      <AddItemSheet
+        open={addItemOpen}
+        onOpenChange={setAddItemOpen}
+        storeId={storeId}
+        onItemAdded={(productId) => {
+          loadStock();
+          // Open newly added item in panel
+          const it = items.find((i) => i.product_id === productId);
+          if (it) openItemPanel(it);
+        }}
+        onOpenExistingItem={(productId) => {
+          const it = items.find((i) => i.product_id === productId);
+          if (it) openItemPanel(it);
+        }}
+      />
+
+      {/* CSV Import Sheet (Spec 13 §1.2) */}
+      <CsvImportSheet
+        open={csvImportOpen}
+        onOpenChange={setCsvImportOpen}
+        storeId={storeId}
+        onImportCompleted={() => loadStock()}
+      />
+
+      {/* Archive Item Confirmation Dialog (Spec 13 §2) */}
+      <Dialog open={archiveDialogOpen} onOpenChange={setArchiveDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Archive className="w-5 h-5 text-rose-600" /> Stop Selling Item?
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600 space-y-2 pt-2">
+              <div>
+                <strong>{archivingItem?.name}</strong> will disappear from billing and the online shop.
+              </div>
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 font-semibold">
+                Stock left: {archivingItem ? formatQty(archivingItem.on_hand, archivingItem.unit) : "0"}.
+              </div>
+              <div>You can restore it anytime from the <strong>Archived</strong> filter.</div>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              variant="outline"
+              onClick={() => setArchiveDialogOpen(false)}
+              disabled={submittingArchive}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={async () => {
+                if (!archivingItem) return;
+                setSubmittingArchive(true);
+                try {
+                  await platformApi.archiveProduct(storeId, archivingItem.product_id);
+                  toast.success(`Archived "${archivingItem.name}"`);
+                  setArchiveDialogOpen(false);
+                  setPanelOpen(false);
+                  loadStock();
+                } catch (err: any) {
+                  toast.error(err.message || "Failed to archive item");
+                } finally {
+                  setSubmittingArchive(false);
+                }
+              }}
+              disabled={submittingArchive}
+              className="bg-rose-600 hover:bg-rose-700 text-white font-bold"
+            >
+              {submittingArchive ? "Archiving..." : "Stop Selling"}
             </Button>
           </DialogFooter>
         </DialogContent>

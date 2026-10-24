@@ -15,6 +15,7 @@ import {
   ArrowRight,
   TrendingDown,
   Layers,
+  RotateCcw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -63,6 +64,93 @@ export default function BuyingPage() {
   const [suppliersList, setSuppliersList] = useState<any[]>([]);
   const [multiSupplierComparisons, setMultiSupplierComparisons] = useState<any[]>([]);
   const [loadingSuppliers, setLoadingSuppliers] = useState(false);
+
+  // Supplier Return Modal State (Spec 13 §10.6)
+  const [returnModalOpen, setReturnModalOpen] = useState(false);
+  const [returnSupplierId, setReturnSupplierId] = useState("");
+  const [returnProductId, setReturnProductId] = useState("");
+  const [returnQty, setReturnQty] = useState("1");
+  const [returnCostRupees, setReturnCostRupees] = useState("");
+  const [returnNote, setReturnNote] = useState("Damaged / Defective stock on delivery");
+  const [submittingReturn, setSubmittingReturn] = useState(false);
+  const [stockItems, setStockItems] = useState<any[]>([]);
+
+  const openReturnModal = async (initialSupplierId?: string) => {
+    if (initialSupplierId) {
+      setReturnSupplierId(initialSupplierId);
+    } else if (suppliersList.length > 0) {
+      setReturnSupplierId(suppliersList[0].id);
+    }
+    setReturnQty("1");
+    setReturnNote("Damaged / expired goods returned to supplier");
+    setReturnModalOpen(true);
+
+    if (storeId && stockItems.length === 0) {
+      try {
+        const res = await platformApi.getStock(storeId);
+        const items = res.items || [];
+        setStockItems(items);
+        if (items.length > 0) {
+          setReturnProductId(items[0].product_id);
+          const cost = items[0].cost_paise || items[0].unit_cost_paise || 0;
+          setReturnCostRupees((cost / 100).toFixed(2));
+        }
+      } catch (e) {
+        console.error("Failed to load stock items for return", e);
+      }
+    }
+  };
+
+  const handleProductSelectChange = (pid: string) => {
+    setReturnProductId(pid);
+    const sel = stockItems.find((s) => s.product_id === pid);
+    if (sel) {
+      const cost = sel.cost_paise || sel.unit_cost_paise || 0;
+      setReturnCostRupees((cost / 100).toFixed(2));
+    }
+  };
+
+  const handleConfirmReturn = async () => {
+    if (!storeId || !returnSupplierId || !returnProductId) {
+      toast.error("Please select a supplier and product to return.");
+      return;
+    }
+    const q = parseInt(returnQty, 10);
+    if (isNaN(q) || q <= 0) {
+      toast.error("Return quantity must be greater than zero.");
+      return;
+    }
+    const costRupees = parseFloat(returnCostRupees) || 0;
+    const unitCostPaise = Math.round(costRupees * 100);
+
+    setSubmittingReturn(true);
+    try {
+      await platformApi.recordSupplierReturn(storeId, returnSupplierId, {
+        items: [
+          {
+            product_id: returnProductId,
+            qty: q,
+            unit_cost_paise: unitCostPaise,
+            cost_unit_qty: 1,
+          },
+        ],
+        note: returnNote.trim() || undefined,
+      });
+
+      const sup = suppliersList.find((s) => s.id === returnSupplierId);
+      toast.success(
+        `Return recorded! ₹${((q * unitCostPaise) / 100).toFixed(2)} subtracted from dues to ${
+          sup?.name || "supplier"
+        }.`
+      );
+      setReturnModalOpen(false);
+      await Promise.all([loadDeliveries(), loadSuppliers()]);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to record supplier return");
+    } finally {
+      setSubmittingReturn(false);
+    }
+  };
 
   // Load Shopping List
   const loadShoppingList = useCallback(async () => {
@@ -355,7 +443,18 @@ export default function BuyingPage() {
         <TabsContent value="deliveries" className="space-y-5 pt-3">
           {/* Expected Orders */}
           <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
-            <h3 className="font-bold text-base text-slate-900">Expected Deliveries (Open POs)</h3>
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-slate-900">Expected Deliveries (Open POs)</h3>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => openReturnModal()}
+                className="border-rose-300 text-rose-700 hover:bg-rose-50 font-bold text-xs h-8 gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Return to Supplier
+              </Button>
+            </div>
             {expectedOrders.length === 0 ? (
               <p className="text-xs text-slate-400 py-4 text-center">No open purchase orders pending delivery.</p>
             ) : (
@@ -607,6 +706,122 @@ export default function BuyingPage() {
               className="bg-teal-700 hover:bg-teal-800 text-white font-bold"
             >
               Confirm Goods Receipt
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Return to Supplier Modal (Spec 13 §10.6) */}
+      <Dialog open={returnModalOpen} onOpenChange={setReturnModalOpen}>
+        <DialogContent className="max-w-md bg-white rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <RotateCcw className="w-4 h-4 text-rose-600" />
+              Return Goods to Supplier
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Record returned or defective goods. The credit value will be deducted from your supplier dues.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-2 text-xs">
+            {/* Supplier Select */}
+            <div className="space-y-1.5">
+              <Label className="font-bold text-slate-700">Supplier *</Label>
+              <select
+                value={returnSupplierId}
+                onChange={(e) => setReturnSupplierId(e.target.value)}
+                className="w-full h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs"
+              >
+                {suppliersList.map((sup: any) => (
+                  <option key={sup.id} value={sup.id}>
+                    {sup.name} {sup.phone ? `(${sup.phone})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Product Select */}
+            <div className="space-y-1.5">
+              <Label className="font-bold text-slate-700">Product to Return *</Label>
+              <select
+                value={returnProductId}
+                onChange={(e) => handleProductSelectChange(e.target.value)}
+                className="w-full h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs"
+              >
+                {stockItems.map((st: any) => (
+                  <option key={st.product_id} value={st.product_id}>
+                    {st.name} {st.brand ? `[${st.brand}]` : ""} (Stock: {formatQty(st.on_hand || 0, st.unit)})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Qty & Cost */}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="font-bold text-slate-700">Return Qty *</Label>
+                <Input
+                  type="number"
+                  min="1"
+                  value={returnQty}
+                  onChange={(e) => setReturnQty(e.target.value)}
+                  className="h-9 text-xs font-mono rounded-xl"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="font-bold text-slate-700">Unit Cost (₹) *</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={returnCostRupees}
+                  onChange={(e) => setReturnCostRupees(e.target.value)}
+                  className="h-9 text-xs font-mono rounded-xl"
+                />
+              </div>
+            </div>
+
+            {/* Reason / Note */}
+            <div className="space-y-1.5">
+              <Label className="font-bold text-slate-700">Return Reason / Note</Label>
+              <Input
+                value={returnNote}
+                onChange={(e) => setReturnNote(e.target.value)}
+                placeholder="e.g. Broken seal, expired batch, quality dispute"
+                className="h-9 text-xs rounded-xl"
+              />
+            </div>
+
+            {/* Credit Value Preview */}
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between">
+              <span className="font-bold text-rose-900">Total Credit Value:</span>
+              <span className="font-mono font-black text-rose-700 text-sm">
+                ₹{((parseInt(returnQty, 10) || 0) * (parseFloat(returnCostRupees) || 0)).toFixed(2)}
+              </span>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-0 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setReturnModalOpen(false)}
+              disabled={submittingReturn}
+              className="rounded-xl text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleConfirmReturn}
+              disabled={submittingReturn || !returnSupplierId || !returnProductId}
+              className="rounded-xl text-xs bg-rose-600 hover:bg-rose-700 text-white font-bold"
+            >
+              {submittingReturn ? "Recording Return..." : "Confirm Return & Credit"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { platformApi } from "./api/platform";
 
 /**
@@ -119,6 +119,8 @@ export async function retryFailedSale(storeId: string, sale: QueuedSale) {
 
 export function useOfflineSync(storeId: string) {
   const [isOnline, setIsOnline] = useState<boolean>(typeof navigator !== "undefined" ? navigator.onLine : true);
+  const [apiDegraded, setApiDegraded] = useState(false);
+  const healthFailuresRef = useRef(0);
   const [pendingCount, setPendingCount] = useState(0);
   const [failedCount, setFailedCount] = useState(0);
 
@@ -152,12 +154,37 @@ export function useOfflineSync(storeId: string) {
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
     const interval = setInterval(() => (navigator.onLine ? triggerSync() : refreshCount()), 15000);
+
+    // Periodic /healthz ping: if 2 failures occur, flag apiDegraded
+    const checkHealth = async () => {
+      try {
+        const res = await fetch("/healthz");
+        if (res.ok) {
+          healthFailuresRef.current = 0;
+          setApiDegraded(false);
+        } else {
+          healthFailuresRef.current++;
+          if (healthFailuresRef.current >= 2) {
+            setApiDegraded(true);
+          }
+        }
+      } catch {
+        healthFailuresRef.current++;
+        if (healthFailuresRef.current >= 2) {
+          setApiDegraded(true);
+        }
+      }
+    };
+    checkHealth();
+    const hInterval = setInterval(checkHealth, 30000);
+
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       clearInterval(interval);
+      clearInterval(hInterval);
     };
   }, [storeId, refreshCount, triggerSync]);
 
-  return { isOnline, pendingCount, failedCount, refreshCount, triggerSync };
+  return { isOnline, apiDegraded, pendingCount, failedCount, refreshCount, triggerSync };
 }

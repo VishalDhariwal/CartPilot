@@ -441,9 +441,12 @@ def extend_reservations(
     conn,
     *,
     order_id: str,
-    new_expires_at: datetime,
+    new_expires_at: Optional[datetime] = None,
+    extend_by_minutes: Optional[int] = None,
 ) -> None:
-    """Extends the hold expiry deadline on active reservations."""
+    """Extends the hold expiry deadline on active reservations (absolute time, or N minutes from now)."""
+    if new_expires_at is None:
+        new_expires_at = datetime.now(timezone.utc) + timedelta(minutes=int(extend_by_minutes or 1440))
     with conn.cursor() as cur:
         cur.execute(
             """

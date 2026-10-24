@@ -6,14 +6,21 @@ from pydantic import BaseModel, Field
 from backend.catalog.import_service import (
     commit_import_job,
     get_csv_template,
+    normalize_product_key,
     parse_and_match_csv,
+    parse_stock,
+    parse_tax_rate_bps,
+    parse_unit,
 )
+from backend.core.activity import log_activity
 from backend.core.auth import StoreContext, require_store_access
 from backend.core.db import transaction
 from backend.core.errors import ConflictError, NotFoundError, PlatformError
 from backend.core.ids import new_id
+from backend.core.money import rupees_to_paise
 from backend.core.outbox import emit
 from backend.inventory.availability import compute_availability
+from backend.inventory.service import record_movement
 from psycopg2.extras import Json
 
 router = APIRouter(prefix="/api/stores/{store_id}", tags=["Store Catalog & Listings"])
@@ -22,6 +29,23 @@ router = APIRouter(prefix="/api/stores/{store_id}", tags=["Store Catalog & Listi
 # ---------------------------------------------------------------------------
 # Schemas
 # ---------------------------------------------------------------------------
+
+class AddStoreProductRequest(BaseModel):
+    product_id: Optional[str] = None
+    ean: Optional[str] = None
+    name: str = Field(..., min_length=1)
+    brand: Optional[str] = None
+    category_id: str
+    unit: str
+    pack_size: Optional[str] = None
+    price_rupees: str
+    mrp_rupees: Optional[str] = None
+    cost_rupees: Optional[str] = None
+    opening_stock: Optional[str] = "0"
+    tax_rate_percent: Optional[str] = "0"
+    list_online: bool = False
+    pack_options_kg: Optional[List[float]] = None
+    client_request_id: Optional[str] = None
 
 class ResolveRowItem(BaseModel):
     row_id: str
@@ -42,6 +66,9 @@ class UpdateStoreProductRequest(BaseModel):
     reorder_point: Optional[int] = Field(None, ge=0)
     reorder_qty: Optional[int] = Field(None, ge=0)
     active: Optional[bool] = None
+    mrp_paise: Optional[int] = Field(None, ge=1)
+    # cost per piece, or per kg/L for loose goods (cost_unit_qty follows the product's price_unit_qty)
+    cost_paise: Optional[int] = Field(None, ge=1)
     # Loose goods only (grams/ml): sizes sold online, and the counter's quick-weight buttons
     pack_options: Optional[List[int]] = None
     quick_weights: Optional[List[int]] = None
@@ -359,6 +386,8 @@ def update_store_product(
             update_data[key] = Json(_clean_sizes(update_data[key], label)) if update_data[key] else None
 
     set_clauses = [f"{k} = %s" for k in update_data.keys()]
+    if "cost_paise" in update_data:
+        set_clauses.append("cost_unit_qty = price_unit_qty")
     set_clauses.append("updated_at = now()")
     params = list(update_data.values())
     params.extend([store_id, product_id])
@@ -475,3 +504,337 @@ def bulk_update_listing(
                     )
 
     return {"message": f"Updated listing status to {req.listed}", "count": len(target_ids)}
+
+
+@router.get("/products/lookup")
+def lookup_products_before_add(
+    store_id: str = Path(...),
+    ean: Optional[str] = Query(None),
+    q: Optional[str] = Query(None),
+    store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
+):
+    """
+    Find before creating: exact EAN match or trigram name match (Spec 13 §1.1).
+    """
+    results: List[Dict[str, Any]] = []
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            if ean and ean.strip():
+                cur.execute(
+                    """
+                    SELECT p.id, p.ean, p.name, p.brand, p.category_id, p.unit, p.pack_size,
+                           EXISTS(SELECT 1 FROM store_products sp WHERE sp.store_id = %s AND sp.product_id = p.id) AS in_this_store
+                    FROM products p
+                    WHERE p.ean = %s
+                    LIMIT 1;
+                    """,
+                    (store_id, ean.strip()),
+                )
+                r = cur.fetchone()
+                if r:
+                    results.append(dict(r))
+            elif q and q.strip():
+                cur.execute(
+                    """
+                    SELECT p.id, p.ean, p.name, p.brand, p.category_id, p.unit, p.pack_size,
+                           similarity(p.name, %s) AS sim,
+                           EXISTS(SELECT 1 FROM store_products sp WHERE sp.store_id = %s AND sp.product_id = p.id) AS in_this_store
+                    FROM products p
+                    WHERE similarity(p.name, %s) >= 0.35 OR p.name ILIKE %s
+                    ORDER BY in_this_store DESC, sim DESC, p.name ASC
+                    LIMIT 8;
+                    """,
+                    (q.strip(), store_id, q.strip(), f"%{q.strip()}%"),
+                )
+                results = [dict(r) for r in cur.fetchall()]
+
+    return {"results": results}
+
+
+@router.post("/products")
+def add_single_product(
+    req: AddStoreProductRequest,
+    store_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
+):
+    """
+    Add a single product to store catalog with optional opening stock (Spec 13 §1.1).
+    """
+    stored_unit, price_unit_qty = parse_unit(req.unit)
+    if not stored_unit:
+        raise PlatformError("Invalid unit. Allowed: piece, kg, litre", code="INVALID_UNIT")
+
+    try:
+        stock_base = parse_stock(req.opening_stock, stored_unit)
+    except Exception as e:
+        raise PlatformError(f"Invalid opening stock: {e}", code="INVALID_STOCK")
+
+    try:
+        tax_bps = parse_tax_rate_bps(req.tax_rate_percent)
+    except Exception as e:
+        raise PlatformError(f"Invalid tax rate: {e}", code="INVALID_TAX")
+
+    try:
+        price_paise = rupees_to_paise(req.price_rupees)
+    except Exception as e:
+        raise PlatformError(f"Invalid price: {e}", code="INVALID_PRICE")
+
+    if price_paise <= 0:
+        raise PlatformError("Price must be greater than 0", code="INVALID_PRICE")
+
+    mrp_paise = None
+    if req.mrp_rupees and req.mrp_rupees.strip():
+        mrp_paise = rupees_to_paise(req.mrp_rupees.strip())
+        if mrp_paise < price_paise:
+            raise PlatformError("Selling price cannot exceed MRP", code="PRICE_EXCEEDS_MRP")
+
+    cost_paise = None
+    if req.cost_rupees and req.cost_rupees.strip():
+        cost_paise = rupees_to_paise(req.cost_rupees.strip())
+        if cost_paise < 0:
+            raise PlatformError("Cost cannot be negative", code="INVALID_COST")
+
+    if stored_unit != "piece" and req.pack_size and str(req.pack_size).strip():
+        raise PlatformError("A loose item cannot have a pack size", code="INVALID_PACK_SIZE")
+
+    pack_options = None
+    if stored_unit != "piece" and req.pack_options_kg:
+        sizes_g = [int(round(x * 1000)) for x in req.pack_options_kg if x > 0]
+        if sizes_g:
+            pack_options = _clean_sizes(sizes_g, "pack options")
+
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            # 1. Validate category
+            cur.execute("SELECT id, restricted FROM categories WHERE id = %s;", (req.category_id,))
+            cat = cur.fetchone()
+            if not cat:
+                raise NotFoundError("Category not found")
+
+            list_online = req.list_online
+            if cat["restricted"]:
+                list_online = False
+
+            # 2. Master product resolution
+            target_product_id = None
+            if req.product_id:
+                cur.execute("SELECT id, unit FROM products WHERE id = %s;", (req.product_id,))
+                prod = cur.fetchone()
+                if not prod:
+                    raise NotFoundError("Master product not found")
+                if prod["unit"] != stored_unit:
+                    raise ConflictError(
+                        f"Master product unit is {prod['unit']}, cannot add as {stored_unit}",
+                        code="UNIT_MISMATCH",
+                    )
+                target_product_id = prod["id"]
+            elif req.ean and req.ean.strip():
+                cur.execute("SELECT id, unit FROM products WHERE ean = %s;", (req.ean.strip(),))
+                prod = cur.fetchone()
+                if prod:
+                    target_product_id = prod["id"]
+
+            if not target_product_id:
+                target_product_id = new_id("prd")
+                norm_key = normalize_product_key(req.brand, req.name, req.pack_size, stored_unit)
+                cur.execute(
+                    """
+                    INSERT INTO products (
+                        id, ean, name, brand, category_id, unit, pack_size, status, created_by_tenant_id, normalized_key
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pending_review', %s, %s);
+                    """,
+                    (
+                        target_product_id,
+                        req.ean.strip() if req.ean and req.ean.strip() else None,
+                        req.name.strip(),
+                        req.brand.strip() if req.brand and req.brand.strip() else None,
+                        req.category_id,
+                        stored_unit,
+                        int(req.pack_size) if req.pack_size and str(req.pack_size).isdigit() else None,
+                        store_ctx.tenant_id,
+                        norm_key,
+                    ),
+                )
+
+            # 3. Check if already in store
+            cur.execute(
+                "SELECT 1 FROM store_products WHERE store_id = %s AND product_id = %s;",
+                (store_id, target_product_id),
+            )
+            if cur.fetchone():
+                raise ConflictError(
+                    "Product is already in this store",
+                    code="ALREADY_IN_STORE",
+                    details={"product_id": target_product_id},
+                )
+
+            # 4. Insert store_products
+            cost_unit_qty = price_unit_qty
+            cur.execute(
+                """
+                INSERT INTO store_products (
+                    tenant_id, store_id, product_id, price_paise, mrp_paise, cost_paise,
+                    price_unit_qty, cost_unit_qty, listed, active, pack_options, tax_rate_bps
+                ) VALUES (
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s
+                );
+                """,
+                (
+                    store_ctx.tenant_id,
+                    store_id,
+                    target_product_id,
+                    price_paise,
+                    mrp_paise,
+                    cost_paise,
+                    price_unit_qty,
+                    cost_unit_qty,
+                    list_online,
+                    Json(pack_options) if pack_options else None,
+                    tax_bps,
+                ),
+            )
+
+            # 5. Opening stock
+            if stock_base > 0:
+                cid = req.client_request_id or new_id("req")
+                record_movement(
+                    conn,
+                    tenant_id=store_ctx.tenant_id,
+                    store_id=store_id,
+                    product_id=target_product_id,
+                    movement_type="OPENING",
+                    delta=stock_base,
+                    idempotency_key=f"add:{store_id}:{target_product_id}:{cid}",
+                    notes="Opening stock on item add",
+                )
+
+            emit(
+                conn,
+                "listing",
+                f"{store_id}:{target_product_id}",
+                "listing.changed",
+                {"store_id": store_id, "tenant_id": store_ctx.tenant_id, "product_id": target_product_id},
+            )
+
+            stock_fmt = f"{stock_base / 1000.0:g} kg" if stored_unit == "g" else (f"{stock_base / 1000.0:g} L" if stored_unit == "ml" else f"{stock_base} pcs")
+            actor = store_ctx.user_name or "Staff"
+            log_activity(
+                conn,
+                store_ctx,
+                action="item_add",
+                summary=f"{actor} added {req.name} · {stock_fmt}",
+                entity_type="product",
+                entity_id=target_product_id,
+            )
+
+    return {"message": "Product added successfully", "product_id": target_product_id}
+
+
+@router.post("/products/{product_id}/archive")
+def archive_store_product(
+    store_id: str = Path(...),
+    product_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
+):
+    """
+    Archive product (stop selling): active=false, listed=false (Spec 13 §2).
+    """
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT sp.active, p.name, COALESCE(sl.on_hand, 0) AS on_hand
+                FROM store_products sp
+                JOIN products p ON p.id = sp.product_id
+                LEFT JOIN stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
+                WHERE sp.store_id = %s AND sp.product_id = %s;
+                """,
+                (store_id, product_id),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise NotFoundError("Product not found in this store")
+
+            cur.execute(
+                """
+                UPDATE store_products
+                SET active = false, listed = false, updated_at = now()
+                WHERE store_id = %s AND product_id = %s;
+                """,
+                (store_id, product_id),
+            )
+
+            emit(
+                conn,
+                "listing",
+                f"{store_id}:{product_id}",
+                "listing.changed",
+                {"store_id": store_id, "tenant_id": store_ctx.tenant_id, "product_id": product_id},
+            )
+
+            actor = store_ctx.user_name or "Staff"
+            log_activity(
+                conn,
+                store_ctx,
+                action="item_archive",
+                summary=f"{actor} archived {row['name']}",
+                entity_type="product",
+                entity_id=product_id,
+            )
+
+    return {"message": "Product archived", "product_id": product_id, "on_hand": row["on_hand"]}
+
+
+@router.post("/products/{product_id}/restore")
+def restore_store_product(
+    store_id: str = Path(...),
+    product_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
+):
+    """
+    Restore an archived product to active inventory (unlisted by default) (Spec 13 §2).
+    """
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT sp.active, p.name
+                FROM store_products sp
+                JOIN products p ON p.id = sp.product_id
+                WHERE sp.store_id = %s AND sp.product_id = %s;
+                """,
+                (store_id, product_id),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise NotFoundError("Product not found in this store")
+
+            cur.execute(
+                """
+                UPDATE store_products
+                SET active = true, updated_at = now()
+                WHERE store_id = %s AND product_id = %s;
+                """,
+                (store_id, product_id),
+            )
+
+            emit(
+                conn,
+                "listing",
+                f"{store_id}:{product_id}",
+                "listing.changed",
+                {"store_id": store_id, "tenant_id": store_ctx.tenant_id, "product_id": product_id},
+            )
+
+            actor = store_ctx.user_name or "Staff"
+            log_activity(
+                conn,
+                store_ctx,
+                action="item_restore",
+                summary=f"{actor} restored {row['name']}",
+                entity_type="product",
+                entity_id=product_id,
+            )
+
+    return {"message": "Product restored", "product_id": product_id}
+
