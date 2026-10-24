@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field
 
+from backend.core.activity import log_activity
 from backend.core.auth import StoreContext, require_store_access
 from backend.core.db import transaction
 from backend.procurement.service import (
@@ -256,6 +257,15 @@ def receive_grn(
             received_items=[it.dict() for it in req.received_items],
             received_by_user_id=store_ctx.user_id,
             notes=req.notes,
+        )
+        sup_name = grn.get("supplier_name") or "Supplier"
+        log_activity(
+            conn,
+            store_ctx,
+            action="goods_received",
+            summary=f"Received goods for PO {grn.get('po_number') or po_id[-4:].upper()} from {sup_name}",
+            entity_type="grn",
+            entity_id=grn.get("id"),
         )
     return {"message": "Goods received note recorded and stock updated", "grn": grn}
 

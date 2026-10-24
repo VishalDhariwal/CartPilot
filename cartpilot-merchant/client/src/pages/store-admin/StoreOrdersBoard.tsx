@@ -1,344 +1,250 @@
-import React, { useState, useEffect } from "react";
-import {
-  ClipboardList,
-  CheckCircle2,
-  Clock,
-  Package,
-  Truck,
-  Check,
-  X,
-  AlertTriangle,
-  QrCode,
-  ArrowRight,
-  RefreshCw,
-  Phone,
-  User,
-  ShoppingBag,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import { toast } from "sonner";
-import StoreAdminLayout from "./StoreAdminLayout";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { useLocation } from "wouter";
+import { Search, RefreshCw, ShoppingBag, Clock, PackageCheck, CheckCircle2 } from "lucide-react";
 import { platformApi } from "@/lib/api/platform";
+import { useActiveStoreId } from "@/lib/activeStore";
+import { useStaffAuth } from "@/contexts/AuthContext";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { OrderCard, StoreOrder } from "@/components/store-admin/orders/OrderCard";
+import { useOrderInbox } from "@/hooks/useOrderInbox";
+import { toast } from "sonner";
+
+type TabKey = "new" | "packing" | "ready" | "done_today";
 
 export default function StoreOrdersBoard() {
-  const [storeId, setStoreId] = useState("");
-  const [orders, setOrders] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const storeId = useActiveStoreId();
+  const { stores } = useStaffAuth();
+  const activeStore = stores.find((s) => s.id === storeId);
+  const [location] = useLocation();
 
-  // Handover Verification Modal State
-  const [handoverModal, setHandoverModal] = useState<{
-    open: boolean;
-    orderId: string;
-    pickupCode: string;
-  }>({
-    open: false,
-    orderId: "",
-    pickupCode: "",
-  });
-
-  // Cancel Modal State
-  const [cancelModal, setCancelModal] = useState<{
-    open: boolean;
-    orderId: string;
-    reason: string;
-  }>({
-    open: false,
-    orderId: "",
-    reason: "",
-  });
-
-  const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    const saved = localStorage.getItem("cartpilot_active_store");
-    if (saved) setStoreId(saved);
+  // Parse initial tab from URL query if present
+  const initialTab = useMemo<TabKey>(() => {
+    try {
+      const search = window.location.search;
+      const params = new URLSearchParams(search);
+      const t = params.get("tab");
+      if (t === "new" || t === "packing" || t === "ready" || t === "done_today") {
+        return t;
+      }
+    } catch {
+      // ignore
+    }
+    return "new";
   }, []);
 
-  const fetchOrders = () => {
+  const [currentTab, setCurrentTab] = useState<TabKey>(initialTab);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [orders, setOrders] = useState<StoreOrder[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const { refresh: refreshInboxSummary, waitingCount } = useOrderInbox();
+
+  const loadOrders = useCallback(async (isSilent = false) => {
     if (!storeId) return;
-    platformApi
-      .getStoreOrders(storeId)
-      .then((data) => {
-        setOrders(data.orders || []);
-      })
-      .catch((err) => {
-        console.error("Failed to load store orders:", err);
-      })
-      .finally(() => setLoading(false));
-  };
+    if (!isSilent) setLoading(true);
+    else setRefreshing(true);
 
-  // Initial fetch and 10s polling interval (§9.6)
+    try {
+      const res = await platformApi.getStoreOrders(storeId, {
+        tab: currentTab,
+        search: searchQuery.trim() || undefined,
+      });
+      setOrders(res.orders || []);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to load orders");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [storeId, currentTab, searchQuery]);
+
   useEffect(() => {
-    fetchOrders();
-    const interval = setInterval(fetchOrders, 10000);
-    return () => clearInterval(interval);
-  }, [storeId]);
+    loadOrders();
+    const timer = setInterval(() => loadOrders(true), 12000);
+    return () => clearInterval(timer);
+  }, [loadOrders, waitingCount]);
 
-  const handleTransition = async (orderId: string, toStatus: string, pickupCode?: string, note?: string) => {
-    setSubmitting(true);
+  const handleTransition = async (orderId: string, nextStatus: string, payload: any = {}) => {
+    if (!storeId) return;
     try {
       await platformApi.transitionStoreOrder(storeId, orderId, {
-        to_status: toStatus,
-        pickup_code: pickupCode,
-        note,
+        to_status: nextStatus,
+        pickup_code: payload.pickup_code,
+        collected_mode: payload.collected_mode,
+        note: payload.note,
       });
-      toast.success(`Order moved to ${toStatus.replace(/_/g, " ")}`);
-      fetchOrders();
+      toast.success(`Order moved to ${nextStatus.toLowerCase().replace(/_/g, " ")}`);
+      await Promise.all([loadOrders(true), refreshInboxSummary()]);
     } catch (err: any) {
       toast.error(err.message || "Failed to update order status");
-    } finally {
-      setSubmitting(false);
+      throw err;
     }
   };
 
-  const handleConfirmHandover = async () => {
-    if (!handoverModal.pickupCode.trim()) {
-      toast.error("Please enter the customer's 6-digit pickup code");
-      return;
+  const handleCancel = async (orderId: string, reason: string) => {
+    if (!storeId) return;
+    try {
+      await platformApi.cancelStoreOrder(storeId, orderId, reason);
+      toast.success("Order cancelled");
+      await Promise.all([loadOrders(true), refreshInboxSummary()]);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to cancel order");
+      throw err;
     }
-    await handleTransition(handoverModal.orderId, "COMPLETED", handoverModal.pickupCode.trim());
-    setHandoverModal({ open: false, orderId: "", pickupCode: "" });
   };
 
-  const handleConfirmCancel = async () => {
-    if (!cancelModal.reason.trim()) {
-      toast.error("Please provide a reason for cancellation");
-      return;
-    }
-    await handleTransition(cancelModal.orderId, "CANCELLED", undefined, cancelModal.reason.trim());
-    setCancelModal({ open: false, orderId: "", reason: "" });
-  };
-
-  const columns = [
-    { title: "Needs Packing", status: "CONFIRMED", badgeColor: "bg-indigo-600" },
-    { title: "In Progress", status: "PICKING", badgeColor: "bg-amber-600" },
-    { title: "Ready for Pickup", status: "READY_FOR_PICKUP", badgeColor: "bg-emerald-600" },
-    { title: "Completed", status: "COMPLETED", badgeColor: "bg-slate-700" },
-  ];
+  // Filter orders by search locally as well for immediate feel
+  const filteredOrders = useMemo(() => {
+    if (!searchQuery.trim()) return orders;
+    const q = searchQuery.toLowerCase().trim();
+    return orders.filter((o) => {
+      const code = o.short_code?.toLowerCase() || "";
+      const name = o.customer_name?.toLowerCase() || "";
+      const phone = o.customer_phone?.replace(/\D/g, "") || "";
+      return code.includes(q) || name.includes(q) || phone.endsWith(q);
+    });
+  }, [orders, searchQuery]);
 
   return (
-    <StoreAdminLayout>
-      <div className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <ClipboardList className="h-5 w-5 text-emerald-600" />
-              Order Fulfillment Board
-            </h1>
-            <p className="text-xs text-slate-500">
-              Live incoming customer orders for in-store pickup and delivery. Auto-polls every 10s.
-            </p>
-          </div>
-
-          <Button variant="outline" size="sm" onClick={fetchOrders} className="gap-1.5 text-xs">
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </Button>
+    <div className="space-y-5">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-display font-extrabold text-slate-900 tracking-tight">
+            Online Orders
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500">
+            Accept incoming shopper orders, track packing, and complete counter handovers or deliveries.
+          </p>
         </div>
 
-        {/* Board Columns */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 overflow-x-auto pb-4">
-          {columns.map((col) => {
-            const colOrders = orders.filter((o) => o.status === col.status);
-
-            return (
-              <div key={col.status} className="flex flex-col min-w-[260px] bg-slate-100/70 dark:bg-slate-900/40 rounded-2xl p-3 border border-slate-200 dark:border-slate-800 space-y-3">
-                <div className="flex items-center justify-between px-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-xs text-slate-800 dark:text-slate-200">{col.title}</span>
-                    <Badge className={`${col.badgeColor} text-white text-[10px] h-5 w-5 rounded-full p-0 flex items-center justify-center`}>
-                      {colOrders.length}
-                    </Badge>
-                  </div>
-                </div>
-
-                <div className="space-y-3 flex-1 overflow-y-auto max-h-[calc(100vh-250px)]">
-                  {colOrders.length === 0 ? (
-                    <div className="text-center py-12 text-slate-400 text-xs">No orders</div>
-                  ) : (
-                    colOrders.map((ord) => (
-                      <Card key={ord.id} className="rounded-xl border-slate-200 dark:border-slate-800 shadow-sm p-3.5 space-y-2.5 bg-white dark:bg-slate-900">
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono text-[10px] text-slate-400">#{ord.id.slice(-6)}</span>
-                          <Badge variant="outline" className="text-[10px] uppercase font-semibold text-emerald-700 bg-emerald-50">
-                            {ord.fulfillment}
-                          </Badge>
-                        </div>
-
-                        <div>
-                          <div className="font-bold text-xs text-slate-900 dark:text-slate-100 flex items-center gap-1">
-                            <User className="h-3 w-3 text-slate-400" />
-                            {ord.customer_name || "Shopper"}
-                          </div>
-                          {ord.customer_phone && (
-                            <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
-                              <Phone className="h-3 w-3 text-slate-400" />
-                              {ord.customer_phone}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Order Items Snapshot */}
-                        <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/50 space-y-1 text-[11px]">
-                          {ord.items?.slice(0, 3).map((it: any, i: number) => (
-                            <div key={i} className="flex justify-between line-clamp-1">
-                              <span className="text-slate-700 dark:text-slate-300">
-                                {it.qty} × {it.name}
-                              </span>
-                            </div>
-                          ))}
-                          {(ord.items?.length || 0) > 3 && (
-                            <div className="text-[10px] text-slate-400 italic">
-                              +{(ord.items?.length || 0) - 3} more items
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-100 dark:border-slate-800">
-                          <span className="font-extrabold text-slate-900 dark:text-white">
-                            ₹{(ord.total_paise / 100).toFixed(2)}
-                          </span>
-                          <span className="text-[10px] text-slate-400">
-                            {new Date(ord.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                          </span>
-                        </div>
-
-                        {/* Action Buttons per Status */}
-                        <div className="pt-2 flex items-center gap-1.5">
-                          {col.status === "CONFIRMED" && (
-                            <Button
-                              size="sm"
-                              disabled={submitting}
-                              onClick={() => handleTransition(ord.id, "PICKING")}
-                              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs h-7 rounded-lg"
-                            >
-                              Start Picking
-                            </Button>
-                          )}
-
-                          {col.status === "PICKING" && (
-                            <Button
-                              size="sm"
-                              disabled={submitting}
-                              onClick={() => handleTransition(ord.id, "READY_FOR_PICKUP")}
-                              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-7 rounded-lg"
-                            >
-                              Mark Ready
-                            </Button>
-                          )}
-
-                          {col.status === "READY_FOR_PICKUP" && (
-                            <Button
-                              size="sm"
-                              disabled={submitting}
-                              onClick={() => setHandoverModal({ open: true, orderId: ord.id, pickupCode: "" })}
-                              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-7 rounded-lg gap-1"
-                            >
-                              <QrCode className="h-3.5 w-3.5" />
-                              Handover
-                            </Button>
-                          )}
-
-                          {col.status !== "COMPLETED" && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={submitting}
-                              onClick={() => setCancelModal({ open: true, orderId: ord.id, reason: "" })}
-                              className="text-red-500 hover:bg-red-50 h-7 px-2"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                        </div>
-                      </Card>
-                    ))
-                  )}
-                </div>
-              </div>
-            );
-          })}
+        <div className="flex items-center gap-2">
+          <div className="relative w-full sm:w-64">
+            <Search className="w-4 h-4 absolute left-2.5 top-2.5 text-slate-400" />
+            <Input
+              placeholder="Search code, name, phone..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-8 text-xs h-9 bg-white"
+            />
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => loadOrders(false)}
+            disabled={loading || refreshing}
+            className="h-9 shrink-0 text-xs gap-1"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            <span className="hidden sm:inline">Refresh</span>
+          </Button>
         </div>
       </div>
 
-      {/* Handover Code Verification Modal */}
-      <Dialog open={handoverModal.open} onOpenChange={(open) => !open && setHandoverModal({ open: false, orderId: "", pickupCode: "" })}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-emerald-600">
-              <QrCode className="h-5 w-5" />
-              Verify Customer Pickup Code
-            </DialogTitle>
-            <DialogDescription>
-              Ask the customer for their 6-digit verification code to complete order handover and deduct stock.
-            </DialogDescription>
-          </DialogHeader>
+      {/* Tabs navigation */}
+      <Tabs
+        value={currentTab}
+        onValueChange={(val) => {
+          setCurrentTab(val as TabKey);
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.set("tab", val);
+            window.history.replaceState({}, "", url.toString());
+          } catch {
+            // ignore
+          }
+        }}
+        className="w-full"
+      >
+        <TabsList className="grid grid-cols-2 sm:grid-cols-4 w-full h-auto p-1 bg-slate-200/70 rounded-xl gap-1">
+          <TabsTrigger
+            value="new"
+            className="h-10 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 data-[state=active]:bg-white data-[state=active]:shadow-sm rounded-lg"
+          >
+            <Clock className="w-4 h-4 text-amber-600" />
+            <span>New</span>
+            {waitingCount > 0 && (
+              <span className="ml-1 px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[11px] font-extrabold animate-pulse">
+                {waitingCount}
+              </span>
+            )}
+          </TabsTrigger>
 
-          <div className="py-3 space-y-2">
-            <Input
-              type="text"
-              maxLength={6}
-              placeholder="e.g. 582914"
-              value={handoverModal.pickupCode}
-              onChange={(e) => setHandoverModal({ ...handoverModal, pickupCode: e.target.value })}
-              className="text-center font-mono font-bold text-2xl tracking-widest h-12"
-            />
+          <TabsTrigger
+            value="packing"
+            className="h-10 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 data-[state=active]:bg-white data-[state=active]:shadow-sm rounded-lg"
+          >
+            <ShoppingBag className="w-4 h-4 text-indigo-600" />
+            <span>Packing</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="ready"
+            className="h-10 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 data-[state=active]:bg-white data-[state=active]:shadow-sm rounded-lg"
+          >
+            <PackageCheck className="w-4 h-4 text-emerald-600" />
+            <span>Ready / On the way</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="done_today"
+            className="h-10 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 data-[state=active]:bg-white data-[state=active]:shadow-sm rounded-lg"
+          >
+            <CheckCircle2 className="w-4 h-4 text-slate-500" />
+            <span>Done today</span>
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+
+      {/* Orders Grid */}
+      {loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pt-2">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="h-64 rounded-2xl border border-slate-200 bg-white p-5 animate-pulse space-y-4"
+            >
+              <div className="h-6 bg-slate-100 rounded w-1/3" />
+              <div className="h-16 bg-slate-100 rounded-xl" />
+              <div className="h-20 bg-slate-100 rounded-xl" />
+              <div className="h-10 bg-slate-100 rounded-lg" />
+            </div>
+          ))}
+        </div>
+      ) : filteredOrders.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center max-w-md mx-auto my-6 space-y-3">
+          <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 grid place-items-center mx-auto text-xl">
+            📦
           </div>
-
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="outline" onClick={() => setHandoverModal({ open: false, orderId: "", pickupCode: "" })}>
-              Cancel
-            </Button>
-            <Button onClick={handleConfirmHandover} className="bg-emerald-600 text-white">
-              Verify & Complete
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Cancel Order Modal */}
-      <Dialog open={cancelModal.open} onOpenChange={(open) => !open && setCancelModal({ open: false, orderId: "", reason: "" })}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-red-600 flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5" />
-              Cancel Order
-            </DialogTitle>
-            <DialogDescription>
-              Cancelling releases held reservations. If customer already paid, an automatic refund will be issued.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="py-2">
-            <Input
-              placeholder="Reason (e.g. Customer requested, damaged item...)"
-              value={cancelModal.reason}
-              onChange={(e) => setCancelModal({ ...cancelModal, reason: e.target.value })}
-              className="text-xs"
+          <h3 className="font-bold text-base text-slate-900">
+            {searchQuery ? "No matching orders found" : `No orders in "${currentTab.replace("_", " ")}"`}
+          </h3>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            {currentTab === "new"
+              ? "New online orders from customers will appear here with an audio alert. Keep this tab open."
+              : currentTab === "packing"
+              ? "Accepted orders being packed will show here."
+              : currentTab === "ready"
+              ? "Orders packed and awaiting customer collection or delivery handover."
+              : "Orders completed, cancelled or expired today."}
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pt-2">
+          {filteredOrders.map((ord) => (
+            <OrderCard
+              key={ord.id}
+              order={ord}
+              storeName={activeStore?.name || "our shop"}
+              onTransition={handleTransition}
+              onCancel={handleCancel}
             />
-          </div>
-
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="outline" onClick={() => setCancelModal({ open: false, orderId: "", reason: "" })}>
-              Back
-            </Button>
-            <Button variant="destructive" onClick={handleConfirmCancel}>
-              Confirm Cancel
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </StoreAdminLayout>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

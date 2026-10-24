@@ -1,0 +1,244 @@
+import React, { useState, useEffect, useCallback } from "react";
+import { Check, X, AlertTriangle, ShieldAlert, Clock } from "lucide-react";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { platformApi } from "@/lib/api/platform";
+import { rupees } from "@/lib/pricing";
+import { toast } from "sonner";
+import { hasRole } from "@/contexts/AuthContext";
+import type { StoreRole } from "@/lib/session";
+
+export interface ApprovalItem {
+  id: string;
+  kind: "discount_over_limit" | "cancel_bill" | "return" | "price_override" | "ops_action" | "bill_review";
+  title: string;
+  subtitle: string;
+  amount_paise?: number | null;
+  requested_by?: string;
+  created_at?: string;
+  expires_at?: string;
+  meta?: any;
+}
+
+export function ApprovalsBell({
+  storeId,
+  role,
+}: {
+  storeId: string | null;
+  role?: StoreRole;
+}) {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<ApprovalItem[]>([]);
+  const [rejectId, setRejectId] = useState<string | null>(null);
+  const [rejectNote, setRejectNote] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const canDecide = hasRole(role, "manager");
+
+  const loadApprovals = useCallback(async () => {
+    if (!storeId) return;
+    try {
+      const res = await platformApi.getApprovals(storeId);
+      setItems(res.items || []);
+    } catch {
+      // ignore
+    }
+  }, [storeId]);
+
+  useEffect(() => {
+    if (!storeId) return;
+    loadApprovals();
+    const timer = setInterval(loadApprovals, 15000);
+    return () => clearInterval(timer);
+  }, [storeId, loadApprovals]);
+
+  const handleApprove = async (item: ApprovalItem) => {
+    if (!storeId || submitting) return;
+    setSubmitting(true);
+    try {
+      if (item.kind === "ops_action") {
+        await platformApi.approveOpsAction(storeId, item.id);
+      } else {
+        await platformApi.decideApproval(storeId, item.id, "approved");
+      }
+      toast.success("Approved successfully");
+      await loadApprovals();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to approve");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleReject = async (item: ApprovalItem) => {
+    if (!storeId || submitting) return;
+    setSubmitting(true);
+    try {
+      if (item.kind === "ops_action") {
+        await platformApi.rejectOpsAction(storeId, item.id, rejectNote || "Rejected by manager");
+      } else {
+        await platformApi.decideApproval(storeId, item.id, "rejected", rejectNote || "Declined");
+      }
+      toast.success("Request rejected");
+      setRejectId(null);
+      setRejectNote("");
+      await loadApprovals();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to reject");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const count = items.length;
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="relative p-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+        title="Approvals & Pending Requests"
+        aria-label="Approvals"
+      >
+        <ShieldAlert className="w-5 h-5 text-slate-700" />
+        {count > 0 && (
+          <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold grid place-items-center animate-pulse">
+            {count}
+          </span>
+        )}
+      </button>
+
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetContent side="right" className="w-full sm:max-w-md p-0 flex flex-col">
+          <SheetHeader className="p-4 border-b border-slate-100 bg-slate-50/50">
+            <div className="flex items-center justify-between">
+              <SheetTitle className="text-base font-bold text-slate-900">
+                Approvals & Action Items
+              </SheetTitle>
+              {count > 0 && (
+                <span className="text-xs font-semibold bg-rose-100 text-rose-800 px-2 py-0.5 rounded-full">
+                  {count} waiting
+                </span>
+              )}
+            </div>
+            <SheetDescription className="text-xs text-slate-500">
+              Staff discount exceptions, cancel requests, and suggestions needing your sign-off.
+            </SheetDescription>
+          </SheetHeader>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            {items.length === 0 ? (
+              <div className="py-12 text-center text-slate-400">
+                <Check className="w-10 h-10 mx-auto text-emerald-500 mb-2 opacity-80" />
+                <p className="text-sm font-semibold text-slate-700">All clear</p>
+                <p className="text-xs text-slate-500 mt-1">No pending staff requests or flagged items.</p>
+              </div>
+            ) : (
+              items.map((it) => (
+                <div
+                  key={it.id}
+                  className="p-3.5 rounded-xl border border-slate-200 bg-white shadow-sm space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="inline-block text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-700 mb-1">
+                        {it.kind.replace(/_/g, " ")}
+                      </span>
+                      <h4 className="text-sm font-bold text-slate-900">{it.title}</h4>
+                      <p className="text-xs text-slate-600 mt-0.5">{it.subtitle}</p>
+                    </div>
+                    {it.amount_paise != null && (
+                      <span className="text-sm font-extrabold text-slate-900 shrink-0">
+                        {rupees(it.amount_paise)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-100">
+                    <span>By: {it.requested_by || "Staff"}</span>
+                    {it.expires_at && (
+                      <span className="flex items-center gap-1 text-amber-700">
+                        <Clock className="w-3 h-3" />
+                        Expiring soon
+                      </span>
+                    )}
+                  </div>
+
+                  {canDecide ? (
+                    rejectId === it.id ? (
+                      <div className="space-y-2 pt-2">
+                        <Input
+                          placeholder="Reason for rejecting (optional)..."
+                          value={rejectNote}
+                          onChange={(e) => setRejectNote(e.target.value)}
+                          className="h-8 text-xs"
+                          autoFocus
+                        />
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            onClick={() => handleReject(it)}
+                            disabled={submitting}
+                            className="flex-1 h-8 text-xs font-semibold"
+                          >
+                            Confirm Reject
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setRejectId(null);
+                              setRejectNote("");
+                            }}
+                            className="h-8 text-xs"
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex gap-2 pt-1">
+                        <Button
+                          size="sm"
+                          onClick={() => handleApprove(it)}
+                          disabled={submitting}
+                          className="flex-1 h-8 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white flex items-center justify-center gap-1"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setRejectId(it.id)}
+                          disabled={submitting}
+                          className="h-8 text-xs font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Reject
+                        </Button>
+                      </div>
+                    )
+                  ) : (
+                    <div className="text-[11px] text-slate-400 italic">
+                      Waiting for owner or manager decision
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
+    </>
+  );
+}

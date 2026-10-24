@@ -344,16 +344,31 @@ export const platformApi = {
   },
 
   // Store Orders Board
-  async getStoreOrders(storeId: string, status?: string) {
-    const qs = status ? `?status=${status}` : "";
+  async getStoreOrders(storeId: string, params?: { status?: string; tab?: string; search?: string }) {
+    const searchParams = new URLSearchParams();
+    if (params?.status) searchParams.set("status", params.status);
+    if (params?.tab) searchParams.set("tab", params.tab);
+    if (params?.search) searchParams.set("search", params.search);
+    const qs = searchParams.toString() ? `?${searchParams.toString()}` : "";
     return apiRequest(`/api/stores/${storeId}/orders${qs}`);
   },
-  async transitionStoreOrder(storeId: string, orderId: string, data: { to_status: string; pickup_code?: string; note?: string }) {
+  async transitionStoreOrder(
+    storeId: string,
+    orderId: string,
+    data: { to_status: string; pickup_code?: string; note?: string; collected_mode?: string }
+  ) {
     return apiRequest(`/api/stores/${storeId}/orders/${orderId}/transition`, {
       method: "POST",
       body: JSON.stringify(data),
     });
   },
+  async cancelStoreOrder(storeId: string, orderId: string, reason: string) {
+    return apiRequest(`/api/stores/${storeId}/orders/${orderId}/transition`, {
+      method: "POST",
+      body: JSON.stringify({ to_status: "CANCELLED", note: reason }),
+    });
+  },
+
 
   // Procurement
   async getSuppliers(storeId: string) {
@@ -433,4 +448,162 @@ export const platformApi = {
       body: JSON.stringify(data),
     });
   },
+
+  // StoreApp Pages & Endpoints (Spec 11)
+  async getInboxSummary(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/orders/inbox-summary`);
+  },
+  async getToday(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/today`);
+  },
+  async getDayClose(storeId: string, date?: string) {
+    const qs = date ? `?date=${encodeURIComponent(date)}` : "";
+    return apiRequest(`/api/stores/${storeId}/money/day-close${qs}`);
+  },
+  async submitDayClose(storeId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/money/day-close`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async reopenDayClose(storeId: string, id: string) {
+    return apiRequest(`/api/stores/${storeId}/money/day-close/${id}/reopen`, {
+      method: "POST",
+    });
+  },
+  async getDayCloses(storeId: string, from?: string, to?: string) {
+    const params = new URLSearchParams();
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return apiRequest(`/api/stores/${storeId}/money/day-closes${qs}`);
+  },
+  async getMoneySales(storeId: string, from?: string, to?: string) {
+    const params = new URLSearchParams();
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return apiRequest(`/api/stores/${storeId}/money/sales${qs}`);
+  },
+  async getMoneyProfit(storeId: string, from?: string, to?: string) {
+    const params = new URLSearchParams();
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return apiRequest(`/api/stores/${storeId}/money/profit${qs}`);
+  },
+  async getExpenses(storeId: string, month?: string) {
+    const qs = month ? `?month=${encodeURIComponent(month)}` : "";
+    return apiRequest(`/api/stores/${storeId}/money/expenses${qs}`);
+  },
+  async createExpense(storeId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/money/expenses`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async deleteExpense(storeId: string, id: string) {
+    return apiRequest(`/api/stores/${storeId}/money/expenses/${id}`, {
+      method: "DELETE",
+    });
+  },
+  async getSupplierDues(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/money/supplier-dues`);
+  },
+  async createSupplierPayment(storeId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/money/supplier-payments`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async getSupplierPayments(storeId: string, supplierId?: string) {
+    const qs = supplierId ? `?supplier_id=${encodeURIComponent(supplierId)}` : "";
+    return apiRequest(`/api/stores/${storeId}/money/supplier-payments${qs}`);
+  },
+  async getMoneyReturns(storeId: string, from?: string, to?: string) {
+    const params = new URLSearchParams();
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return apiRequest(`/api/stores/${storeId}/money/returns${qs}`);
+  },
+  async getGst(storeId: string, month: string) {
+    return apiRequest(`/api/stores/${storeId}/money/gst?month=${encodeURIComponent(month)}`);
+  },
+  async getStockOverview(storeId: string, params: Record<string, any> = {}) {
+    const searchParams = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== "") {
+        searchParams.set(k, String(v));
+      }
+    }
+    const qs = searchParams.toString() ? `?${searchParams.toString()}` : "";
+    return apiRequest(`/api/stores/${storeId}/stock/overview${qs}`);
+  },
+  async fixStock(storeId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/stock/fix`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async bulkPriceChange(storeId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/stock/bulk-price`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async getStockMovements(storeId: string, productId: string) {
+    return apiRequest(`/api/stores/${storeId}/stock/movements/${productId}`);
+  },
+  async getStockBatches(storeId: string, productId: string) {
+    return apiRequest(`/api/stores/${storeId}/stock/batches/${productId}`);
+  },
+  async getShoppingList(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/buying/shopping-list`);
+  },
+  async getBuyingDeliveries(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/buying/deliveries`);
+  },
+  async getBuyingSuppliersSummary(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/buying/suppliers-summary`);
+  },
+  async getApprovals(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/approvals`);
+  },
+  async createApprovalRequest(storeId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/approvals/requests`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async getApprovalRequest(storeId: string, id: string) {
+    return apiRequest(`/api/stores/${storeId}/approvals/requests/${id}`);
+  },
+  async decideApproval(storeId: string, id: string, decision: string, note?: string) {
+    return apiRequest(`/api/stores/${storeId}/approvals/requests/${id}/decide`, {
+      method: "POST",
+      body: JSON.stringify({ decision, note }),
+    });
+  },
+  async getActivity(storeId: string, params: Record<string, any> = {}) {
+    const searchParams = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== "") {
+        searchParams.set(k, String(v));
+      }
+    }
+    const qs = searchParams.toString() ? `?${searchParams.toString()}` : "";
+    return apiRequest(`/api/stores/${storeId}/staff/activity${qs}`);
+  },
+  async getStaffToday(storeId: string, date?: string) {
+    const qs = date ? `?date=${encodeURIComponent(date)}` : "";
+    return apiRequest(`/api/stores/${storeId}/staff/today${qs}`);
+  },
+  async askKirana(storeId: string, q: string) {
+    return apiRequest(`/api/stores/${storeId}/ask`, {
+      method: "POST",
+      body: JSON.stringify({ q }),
+    });
+  },
 };
+

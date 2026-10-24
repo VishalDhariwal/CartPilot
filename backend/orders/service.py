@@ -96,6 +96,12 @@ def create_customer_order(
         tenant_id = store["tenant_id"]
         settings = store.get("settings") or {}
 
+        # Check if store paused online orders
+        if settings.get("online_paused"):
+            note = settings.get("online_paused_note")
+            msg = f"{store['name']} isn't taking online orders right now" + (f": {note}" if note else "")
+            raise ConflictError(msg, code="ONLINE_PAUSED")
+
         # Operating hours check (C4)
         is_open, hours_status = is_open_at(store.get("opening_hours"), store.get("timezone", "Asia/Kolkata"))
         if not is_open and not slot_start:
@@ -167,6 +173,8 @@ def create_customer_order(
                 sp.online_price_paise,
                 sp.tax_rate_bps,
                 sp.price_unit_qty,
+                sp.cost_paise,
+                sp.cost_unit_qty,
                 sp.pack_options,
                 sp.listed,
                 sp.active,
@@ -246,6 +254,8 @@ def create_customer_order(
                 "cgst_paise": cgst_paise,
                 "sgst_paise": sgst_paise,
                 "tax_paise": tax_paise,
+                "cost_paise": sp.get("cost_paise"),
+                "cost_unit_qty": int(sp.get("cost_unit_qty") or 1),
             })
             reserve_requests.append({"product_id": pid, "qty": qty})
 
@@ -329,9 +339,10 @@ def create_customer_order(
                 """
                 INSERT INTO order_items (
                     id, order_id, tenant_id, product_id, name_snapshot, qty,
-                    unit_price_paise, line_total_paise, tax_paise, price_unit_qty, pack_label
+                    unit_price_paise, line_total_paise, tax_paise, price_unit_qty, pack_label,
+                    cost_paise, cost_unit_qty
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
                     itm["id"],
@@ -345,6 +356,8 @@ def create_customer_order(
                     itm["tax_paise"],
                     itm["price_unit_qty"],
                     itm["pack_label"],
+                    itm["cost_paise"],
+                    itm["cost_unit_qty"],
                 ),
             )
 

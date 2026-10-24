@@ -1,0 +1,866 @@
+import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { useLocation } from "wouter";
+import {
+  Package,
+  AlertTriangle,
+  Search,
+  Filter,
+  CheckCircle2,
+  XCircle,
+  Plus,
+  Edit,
+  History,
+  Layers,
+  Sparkles,
+  ArrowUpDown,
+  Calendar,
+  DollarSign,
+  TrendingDown,
+  Info,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { platformApi } from "@/lib/api/platform";
+import { useActiveStoreId } from "@/lib/activeStore";
+import { useStaffAuth, hasRole } from "@/contexts/AuthContext";
+import { rupees, formatQty } from "@/lib/pricing";
+import { toast } from "sonner";
+
+type StockFilter = "all" | "in_stock" | "low" | "out" | "not_selling" | "expiring" | "online_off";
+
+export default function StockPage() {
+  const storeId = useActiveStoreId();
+  const { stores } = useStaffAuth();
+  const activeStore = stores.find((s) => s.id === storeId);
+  const role = activeStore?.role;
+  const isOwnerOrManager = hasRole(role, "manager");
+
+  // Read initial filter from URL if present
+  const initialFilter = useMemo<StockFilter>(() => {
+    try {
+      const p = new URLSearchParams(window.location.search);
+      const f = p.get("filter");
+      if (f === "low" || f === "out" || f === "not_selling" || f === "expiring" || f === "online_off") {
+        return f as StockFilter;
+      }
+    } catch {}
+    return "all";
+  }, []);
+
+  const [activeFilter, setActiveFilter] = useState<StockFilter>(initialFilter);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [items, setItems] = useState<any[]>([]);
+  const [tiles, setTiles] = useState<any>({
+    in_stock: 0,
+    low: 0,
+    out: 0,
+    not_selling: 0,
+    expiring: 0,
+  });
+  const [loading, setLoading] = useState(true);
+
+  // Item Panel Drawer
+  const [selectedItem, setSelectedItem] = useState<any | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState("details");
+  const [movements, setMovements] = useState<any[]>([]);
+  const [batches, setBatches] = useState<any[]>([]);
+  const [loadingMovements, setLoadingMovements] = useState(false);
+
+  // Fix Stock State
+  const [fixMode, setFixMode] = useState<"counted" | "remove">("counted");
+  const [fixQty, setFixQty] = useState("");
+  const [fixReason, setFixReason] = useState("Damaged");
+  const [submittingFix, setSubmittingFix] = useState(false);
+
+  // Bulk Price Dialog State
+  const [bulkPriceOpen, setBulkPriceOpen] = useState(false);
+  const [bulkOp, setBulkOp] = useState<"set" | "add" | "pct">("set");
+  const [bulkValue, setBulkValue] = useState("");
+  const [bulkApplyTo, setBulkApplyTo] = useState<"both" | "counter" | "online">("both");
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [submittingBulk, setSubmittingBulk] = useState(false);
+
+  // Details Edit State
+  const [editPriceRupees, setEditPriceRupees] = useState("");
+  const [editOnlinePriceRupees, setEditOnlinePriceRupees] = useState("");
+  const [editMrpRupees, setEditMrpRupees] = useState("");
+  const [editCostRupees, setEditCostRupees] = useState("");
+  const [editListed, setEditListed] = useState(true);
+  const [savingDetails, setSavingDetails] = useState(false);
+
+  const loadStock = useCallback(async () => {
+    if (!storeId) return;
+    setLoading(true);
+    try {
+      const res = await platformApi.getStockOverview(storeId, {
+        filter: activeFilter,
+        q: searchQuery.trim() || undefined,
+        limit: 100,
+      });
+      setItems(res.items || []);
+      if (res.tiles) setTiles(res.tiles);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to load stock overview");
+    } finally {
+      setLoading(false);
+    }
+  }, [storeId, activeFilter, searchQuery]);
+
+  useEffect(() => {
+    loadStock();
+  }, [loadStock]);
+
+  const openItemPanel = async (item: any) => {
+    setSelectedItem(item);
+    setPanelTab("details");
+    setFixQty("");
+    setFixReason("Damaged");
+    setEditPriceRupees(((item.price_paise || 0) / 100).toString());
+    setEditOnlinePriceRupees(((item.online_price_paise || item.price_paise || 0) / 100).toString());
+    setEditMrpRupees(((item.mrp_paise || 0) / 100).toString());
+    setEditCostRupees(item.cost_paise != null ? ((item.cost_paise || 0) / 100).toString() : "");
+    setEditListed(Boolean(item.listed));
+    setPanelOpen(true);
+
+    if (storeId) {
+      setLoadingMovements(true);
+      try {
+        const [movRes, batchRes] = await Promise.allSettled([
+          platformApi.getStockMovements(storeId, item.product_id),
+          platformApi.getStockBatches(storeId, item.product_id),
+        ]);
+        if (movRes.status === "fulfilled") setMovements(movRes.value.movements || []);
+        if (batchRes.status === "fulfilled") setBatches(batchRes.value.batches || []);
+      } finally {
+        setLoadingMovements(false);
+      }
+    }
+  };
+
+  const handleToggleOnline = async (item: any, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (!storeId || !isOwnerOrManager) return;
+    try {
+      const nextListed = !item.listed;
+      await platformApi.updateProduct(storeId, item.product_id, { listed: nextListed });
+      toast.success(`${item.name} is now ${nextListed ? "online" : "hidden online"}`);
+      setItems((prev) =>
+        prev.map((it) => (it.product_id === item.product_id ? { ...it, listed: nextListed } : it))
+      );
+      if (selectedItem?.product_id === item.product_id) {
+        setSelectedItem((prev: any) => (prev ? { ...prev, listed: nextListed } : null));
+        setEditListed(nextListed);
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update online listing");
+    }
+  };
+
+  const handleSaveDetails = async () => {
+    if (!storeId || !selectedItem || !isOwnerOrManager) return;
+    setSavingDetails(true);
+    try {
+      const pricePaise = Math.round(parseFloat(editPriceRupees || "0") * 100);
+      const onlinePricePaise = Math.round(parseFloat(editOnlinePriceRupees || "0") * 100);
+      const mrpPaise = Math.round(parseFloat(editMrpRupees || "0") * 100);
+      const costPaise = editCostRupees ? Math.round(parseFloat(editCostRupees) * 100) : undefined;
+
+      if (pricePaise > mrpPaise && mrpPaise > 0) {
+        toast.error("Counter price cannot be higher than MRP");
+        return;
+      }
+      if (onlinePricePaise > mrpPaise && mrpPaise > 0) {
+        toast.error("Online price cannot be higher than MRP");
+        return;
+      }
+
+      await platformApi.updateProduct(storeId, selectedItem.product_id, {
+        price_paise: pricePaise,
+        online_price_paise: onlinePricePaise,
+        mrp_paise: mrpPaise,
+        cost_paise: costPaise,
+        listed: editListed,
+      });
+
+      toast.success("Product details saved");
+      await loadStock();
+      setPanelOpen(false);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to save product details");
+    } finally {
+      setSavingDetails(false);
+    }
+  };
+
+  const handleApplyFix = async () => {
+    if (!storeId || !selectedItem) return;
+    const qtyVal = parseFloat(fixQty);
+    if (isNaN(qtyVal) || qtyVal <= 0) {
+      toast.error("Please enter a valid quantity");
+      return;
+    }
+
+    setSubmittingFix(true);
+    try {
+      // In CartPilot, loose goods are stored in grams/ml on backend
+      const unitFactor = selectedItem.unit === "g" || selectedItem.unit === "ml" ? 1000 : 1;
+      const parsedQty = Math.round(qtyVal * unitFactor);
+
+      await platformApi.fixStock(storeId, {
+        product_id: selectedItem.product_id,
+        mode: fixMode,
+        qty: parsedQty,
+        reason: fixMode === "counted" ? "Stock count correction" : fixReason,
+      });
+
+      toast.success(`Stock fixed for ${selectedItem.name}`);
+      await loadStock();
+      setPanelOpen(false);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to fix stock");
+    } finally {
+      setSubmittingFix(false);
+    }
+  };
+
+  const handleBulkPriceSubmit = async () => {
+    if (!storeId || selectedProductIds.length === 0) {
+      toast.error("No items selected");
+      return;
+    }
+    const val = parseFloat(bulkValue);
+    if (isNaN(val) || val <= 0) {
+      toast.error("Please enter a valid price/adjustment value");
+      return;
+    }
+
+    setSubmittingBulk(true);
+    try {
+      await platformApi.bulkPriceChange(storeId, {
+        product_ids: selectedProductIds,
+        op: bulkOp,
+        value: bulkOp === "pct" ? val : Math.round(val * 100),
+        apply_to: bulkApplyTo,
+      });
+      toast.success(`Updated prices for ${selectedProductIds.length} items`);
+      setBulkPriceOpen(false);
+      setSelectedProductIds([]);
+      await loadStock();
+    } catch (err: any) {
+      toast.error(err.message || "Bulk price update failed");
+    } finally {
+      setSubmittingBulk(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-display font-extrabold text-slate-900 tracking-tight">
+            Stock & Inventory
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500">
+            Track quantities, fix discrepancies, manage prices, and control online visibility.
+          </p>
+        </div>
+
+        {isOwnerOrManager && (
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (selectedProductIds.length === 0) {
+                  setSelectedProductIds(items.map((i) => i.product_id));
+                }
+                setBulkPriceOpen(true);
+              }}
+              className="h-9 text-xs font-bold gap-1"
+            >
+              <DollarSign className="w-3.5 h-3.5" />
+              Change prices
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* 9.1 (1) 4 Filter Tiles + Filter Chips */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        {/* In stock */}
+        <button
+          type="button"
+          onClick={() => setActiveFilter(activeFilter === "in_stock" ? "all" : "in_stock")}
+          className={`p-4 rounded-2xl border text-left transition-all ${
+            activeFilter === "in_stock"
+              ? "bg-teal-50 border-teal-500 shadow-sm"
+              : "bg-white border-slate-200 hover:border-slate-300"
+          }`}
+        >
+          <span className="text-xs font-semibold text-slate-500 block">In stock</span>
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
+            {tiles.in_stock}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-0.5">Healthy supply</p>
+        </button>
+
+        {/* Running low */}
+        <button
+          type="button"
+          onClick={() => setActiveFilter(activeFilter === "low" ? "all" : "low")}
+          className={`p-4 rounded-2xl border text-left transition-all ${
+            activeFilter === "low"
+              ? "bg-amber-50 border-amber-500 shadow-sm"
+              : "bg-white border-slate-200 hover:border-slate-300"
+          }`}
+        >
+          <span className="text-xs font-semibold text-amber-700 block">Running low</span>
+          <div className="text-2xl sm:text-3xl font-extrabold text-amber-900 mt-1">
+            {tiles.low}
+          </div>
+          <p className="text-[11px] text-amber-600/80 mt-0.5">Below reorder point</p>
+        </button>
+
+        {/* Out of stock */}
+        <button
+          type="button"
+          onClick={() => setActiveFilter(activeFilter === "out" ? "all" : "out")}
+          className={`p-4 rounded-2xl border text-left transition-all ${
+            activeFilter === "out"
+              ? "bg-rose-50 border-rose-500 shadow-sm"
+              : "bg-white border-slate-200 hover:border-slate-300"
+          }`}
+        >
+          <span className="text-xs font-semibold text-rose-700 block">Out of stock</span>
+          <div className="text-2xl sm:text-3xl font-extrabold text-rose-900 mt-1">
+            {tiles.out}
+          </div>
+          <p className="text-[11px] text-rose-600/80 mt-0.5">Zero or negative</p>
+        </button>
+
+        {/* Not selling */}
+        <button
+          type="button"
+          onClick={() => setActiveFilter(activeFilter === "not_selling" ? "all" : "not_selling")}
+          className={`p-4 rounded-2xl border text-left transition-all ${
+            activeFilter === "not_selling"
+              ? "bg-slate-100 border-slate-500 shadow-sm"
+              : "bg-white border-slate-200 hover:border-slate-300"
+          }`}
+        >
+          <span className="text-xs font-semibold text-slate-600 block">Not selling</span>
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
+            {tiles.not_selling}
+          </div>
+          <p className="text-[11px] text-slate-500 mt-0.5">No sales in 30+ days</p>
+        </button>
+      </div>
+
+      {/* Filter Chips & Search Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveFilter("all")}
+            className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
+              activeFilter === "all"
+                ? "bg-slate-900 text-white border-slate-900"
+                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            All items
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveFilter("expiring")}
+            className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
+              activeFilter === "expiring"
+                ? "bg-amber-600 text-white border-amber-600"
+                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            Expiring soon ({tiles.expiring || 0})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveFilter("online_off")}
+            className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
+              activeFilter === "online_off"
+                ? "bg-slate-800 text-white border-slate-800"
+                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            Online off
+          </button>
+        </div>
+
+        <div className="relative w-full sm:w-72">
+          <Search className="w-4 h-4 absolute left-2.5 top-2.5 text-slate-400" />
+          <Input
+            placeholder="Search item, brand, barcode..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="pl-8 text-xs h-9 bg-white"
+          />
+        </div>
+      </div>
+
+      {/* 9.1 (3) Item Rows */}
+      {loading ? (
+        <div className="space-y-2">
+          {[1, 2, 3, 4, 5].map((n) => (
+            <div key={n} className="h-16 bg-white rounded-xl border border-slate-200 animate-pulse" />
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center max-w-md mx-auto my-6 space-y-2">
+          <Package className="w-10 h-10 text-slate-300 mx-auto" />
+          <h3 className="font-bold text-slate-900">No items match your filter</h3>
+          <p className="text-xs text-slate-500">
+            Try clearing the search query or selecting "All items".
+          </p>
+        </div>
+      ) : (
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm divide-y divide-slate-100 overflow-hidden">
+          {items.map((it) => {
+            const isOutOfStock = it.on_hand <= 0;
+            const isLow = it.availability_state === "few_left" || (it.on_hand > 0 && it.on_hand < 3000);
+            return (
+              <div
+                key={it.product_id}
+                onClick={() => openItemPanel(it)}
+                className="p-3.5 sm:px-5 hover:bg-slate-50/80 cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-sm text-slate-900 truncate">{it.name}</span>
+                    {it.brand && (
+                      <span className="text-[11px] text-slate-400 font-medium shrink-0">
+                        ({it.brand})
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-slate-500">
+                    <span className="font-mono font-bold text-slate-700">
+                      {it.unit === "g" || it.unit === "ml"
+                        ? `${rupees(it.price_paise)} / ${it.unit === "g" ? "kg" : "L"}`
+                        : `${rupees(it.price_paise)} / pc`}
+                    </span>
+                    {it.mrp_paise > 0 && (
+                      <span className="text-[11px] text-slate-400 line-through">
+                        MRP {rupees(it.mrp_paise)}
+                      </span>
+                    )}
+                    {isOwnerOrManager && it.cost_paise != null && (
+                      <span className="text-[11px] text-slate-400">
+                        Cost: {rupees(it.cost_paise)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+                  {/* Stock Quantity & Status Pill */}
+                  <div className="text-right">
+                    <div className="text-sm font-extrabold font-mono text-slate-900">
+                      {formatQty(it.on_hand, it.unit)}
+                    </div>
+                    <span
+                      className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full mt-0.5 ${
+                        isOutOfStock
+                          ? "bg-rose-100 text-rose-800"
+                          : isLow
+                          ? "bg-amber-100 text-amber-900"
+                          : "bg-emerald-50 text-emerald-800"
+                      }`}
+                    >
+                      {isOutOfStock ? "Out of stock" : isLow ? "Running low" : "In stock"}
+                    </span>
+                  </div>
+
+                  {/* Online Switch */}
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex items-center gap-2 pl-3 border-l border-slate-100"
+                    title={isOwnerOrManager ? "Toggle online shop visibility" : "Requires manager access"}
+                  >
+                    <Switch
+                      checked={Boolean(it.listed)}
+                      disabled={!isOwnerOrManager}
+                      onCheckedChange={() => handleToggleOnline(it)}
+                      className="data-[state=checked]:bg-teal-700"
+                    />
+                    <span className="text-xs font-semibold text-slate-600 hidden sm:inline">
+                      {it.listed ? "Online" : "Off"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 9.1 (4) Item Panel Drawer */}
+      <Sheet open={panelOpen} onOpenChange={setPanelOpen}>
+        <SheetContent side="right" className="w-full sm:max-w-lg p-0 flex flex-col">
+          <SheetHeader className="p-4 border-b border-slate-100 bg-slate-50/50">
+            <SheetTitle className="text-base font-bold text-slate-900">
+              {selectedItem?.name}
+            </SheetTitle>
+            <SheetDescription className="text-xs text-slate-500">
+              Current stock: <strong>{selectedItem ? formatQty(selectedItem.on_hand, selectedItem.unit) : "—"}</strong>
+              {" · "}
+              Price: <strong>{selectedItem ? rupees(selectedItem.price_paise) : "—"}</strong>
+            </SheetDescription>
+          </SheetHeader>
+
+          <Tabs value={panelTab} onValueChange={setPanelTab} className="flex-1 flex flex-col overflow-hidden">
+            <TabsList className="grid grid-cols-4 mx-4 mt-3 bg-slate-100 rounded-xl p-1">
+              <TabsTrigger value="details" className="text-xs font-bold">Details</TabsTrigger>
+              <TabsTrigger value="fix" className="text-xs font-bold">Fix stock</TabsTrigger>
+              <TabsTrigger value="history" className="text-xs font-bold">History</TabsTrigger>
+              <TabsTrigger value="batches" className="text-xs font-bold">Batches</TabsTrigger>
+            </TabsList>
+
+            {/* TAB: Details */}
+            <TabsContent value="details" className="flex-1 overflow-y-auto p-4 space-y-4">
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs font-bold text-slate-700">Counter price (₹)</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      disabled={!isOwnerOrManager}
+                      value={editPriceRupees}
+                      onChange={(e) => setEditPriceRupees(e.target.value)}
+                      className="text-xs font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs font-bold text-slate-700">Online price (₹)</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      disabled={!isOwnerOrManager}
+                      value={editOnlinePriceRupees}
+                      onChange={(e) => setEditOnlinePriceRupees(e.target.value)}
+                      className="text-xs font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs font-bold text-slate-700">MRP (₹)</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      disabled={!isOwnerOrManager}
+                      value={editMrpRupees}
+                      onChange={(e) => setEditMrpRupees(e.target.value)}
+                      className="text-xs font-mono"
+                    />
+                  </div>
+                  {isOwnerOrManager && (
+                    <div className="space-y-1">
+                      <Label className="text-xs font-bold text-slate-700">Cost price (₹)</Label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        value={editCostRupees}
+                        onChange={(e) => setEditCostRupees(e.target.value)}
+                        placeholder="Optional"
+                        className="text-xs font-mono"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                  <div>
+                    <span className="text-xs font-bold text-slate-900 block">Show in online shop</span>
+                    <span className="text-[11px] text-slate-500">Allow shoppers to buy online</span>
+                  </div>
+                  <Switch
+                    checked={editListed}
+                    disabled={!isOwnerOrManager}
+                    onCheckedChange={setEditListed}
+                    className="data-[state=checked]:bg-teal-700"
+                  />
+                </div>
+
+                {isOwnerOrManager && (
+                  <Button
+                    onClick={handleSaveDetails}
+                    disabled={savingDetails}
+                    className="w-full bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs h-9 mt-2"
+                  >
+                    Save Changes
+                  </Button>
+                )}
+              </div>
+            </TabsContent>
+
+            {/* TAB: Fix Stock */}
+            <TabsContent value="fix" className="flex-1 overflow-y-auto p-4 space-y-4">
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setFixMode("counted")}
+                    className={`py-2 text-xs font-bold rounded-lg transition-colors ${
+                      fixMode === "counted" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
+                    }`}
+                  >
+                    I counted stock
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFixMode("remove")}
+                    className={`py-2 text-xs font-bold rounded-lg transition-colors ${
+                      fixMode === "remove" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
+                    }`}
+                  >
+                    Remove stock
+                  </button>
+                </div>
+
+                {fixMode === "counted" ? (
+                  <div className="space-y-2">
+                    <Label className="text-xs font-bold text-slate-700">
+                      Actual counted quantity ({selectedItem?.unit === "g" ? "kg" : selectedItem?.unit === "ml" ? "L" : "pcs"})
+                    </Label>
+                    <Input
+                      type="number"
+                      step="any"
+                      placeholder="e.g. 5"
+                      value={fixQty}
+                      onChange={(e) => setFixQty(e.target.value)}
+                      className="text-sm font-mono"
+                    />
+                    <p className="text-[11px] text-slate-400">
+                      Will record an adjustment count movement and set stock to this exact level.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="space-y-1">
+                      <Label className="text-xs font-bold text-slate-700">
+                        Quantity to remove ({selectedItem?.unit === "g" ? "kg" : selectedItem?.unit === "ml" ? "L" : "pcs"})
+                      </Label>
+                      <Input
+                        type="number"
+                        step="any"
+                        placeholder="e.g. 1.5"
+                        value={fixQty}
+                        onChange={(e) => setFixQty(e.target.value)}
+                        className="text-sm font-mono"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs font-bold text-slate-700">Reason</Label>
+                      <select
+                        value={fixReason}
+                        onChange={(e) => setFixReason(e.target.value)}
+                        className="w-full h-9 rounded-md border border-slate-200 text-xs px-2.5 bg-white"
+                      >
+                        <option value="Damaged">Damaged / Leaked</option>
+                        <option value="Expired">Expired</option>
+                        <option value="Used in shop">Used in shop</option>
+                        <option value="Lost / Theft">Lost</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                <Button
+                  onClick={handleApplyFix}
+                  disabled={submittingFix || !fixQty}
+                  className="w-full bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs h-9 mt-2"
+                >
+                  Confirm Stock Correction
+                </Button>
+              </div>
+            </TabsContent>
+
+            {/* TAB: History */}
+            <TabsContent value="history" className="flex-1 overflow-y-auto p-4">
+              {loadingMovements ? (
+                <div className="space-y-2 py-4">
+                  {[1, 2, 3].map((n) => (
+                    <div key={n} className="h-10 bg-slate-100 rounded-lg animate-pulse" />
+                  ))}
+                </div>
+              ) : movements.length === 0 ? (
+                <p className="text-xs text-slate-400 py-8 text-center">No recent stock movements.</p>
+              ) : (
+                <div className="space-y-2 text-xs">
+                  {movements.map((m: any, idx: number) => {
+                    const isPositive = m.qty_change > 0;
+                    return (
+                      <div key={idx} className="p-2.5 rounded-lg border border-slate-100 bg-slate-50 flex items-center justify-between">
+                        <div>
+                          <span className="font-semibold text-slate-900 block">{m.summary}</span>
+                          <span className="text-[11px] text-slate-400">
+                            {new Date(m.created_at).toLocaleString([], {
+                              month: "short",
+                              day: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </div>
+                        <span
+                          className={`font-mono font-extrabold ${
+                            isPositive ? "text-emerald-700" : "text-slate-800"
+                          }`}
+                        >
+                          {isPositive ? "+" : ""}
+                          {formatQty(m.qty_change, selectedItem?.unit || "piece")}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </TabsContent>
+
+            {/* TAB: Batches */}
+            <TabsContent value="batches" className="flex-1 overflow-y-auto p-4">
+              {batches.length === 0 ? (
+                <p className="text-xs text-slate-400 py-8 text-center">
+                  No batch or expiry tracking recorded for this item.
+                </p>
+              ) : (
+                <div className="space-y-2 text-xs">
+                  {batches.map((b: any, idx: number) => (
+                    <div key={idx} className="p-2.5 rounded-lg border border-slate-200 bg-white flex items-center justify-between">
+                      <div>
+                        <span className="font-bold text-slate-900 block font-mono">
+                          Batch #{b.batch_number || "Default"}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          Expires: {b.expiry_date || "—"}
+                        </span>
+                      </div>
+                      <span className="font-mono font-bold text-slate-800">
+                        {formatQty(b.qty, selectedItem?.unit || "piece")}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </TabsContent>
+          </Tabs>
+        </SheetContent>
+      </Sheet>
+
+      {/* Bulk Price Change Dialog */}
+      <Dialog open={bulkPriceOpen} onOpenChange={setBulkPriceOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Bulk Change Prices</DialogTitle>
+            <DialogDescription>
+              Update counter and online prices across {selectedProductIds.length} items. Cannot exceed MRP.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-xs">
+            <div className="space-y-1.5">
+              <Label className="font-bold text-slate-700">Operation</Label>
+              <div className="grid grid-cols-3 gap-2">
+                <Button
+                  type="button"
+                  variant={bulkOp === "set" ? "default" : "outline"}
+                  onClick={() => setBulkOp("set")}
+                  className="h-8 text-xs font-bold"
+                >
+                  Set to ₹
+                </Button>
+                <Button
+                  type="button"
+                  variant={bulkOp === "add" ? "default" : "outline"}
+                  onClick={() => setBulkOp("add")}
+                  className="h-8 text-xs font-bold"
+                >
+                  Add / Subtract ₹
+                </Button>
+                <Button
+                  type="button"
+                  variant={bulkOp === "pct" ? "default" : "outline"}
+                  onClick={() => setBulkOp("pct")}
+                  className="h-8 text-xs font-bold"
+                >
+                  Percentage %
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="font-bold text-slate-700">
+                {bulkOp === "set" ? "New price (₹)" : bulkOp === "add" ? "Change by (₹, can be negative)" : "Change by (%)"}
+              </Label>
+              <Input
+                type="number"
+                step="any"
+                placeholder={bulkOp === "pct" ? "e.g. 5 or -5" : "e.g. 48"}
+                value={bulkValue}
+                onChange={(e) => setBulkValue(e.target.value)}
+                className="text-sm font-mono"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="font-bold text-slate-700">Apply to</Label>
+              <select
+                value={bulkApplyTo}
+                onChange={(e) => setBulkApplyTo(e.target.value as any)}
+                className="w-full h-9 rounded-md border border-slate-200 text-xs px-2.5 bg-white"
+              >
+                <option value="both">Both counter and online</option>
+                <option value="counter">Counter price only</option>
+                <option value="online">Online price only</option>
+              </select>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => setBulkPriceOpen(false)} disabled={submittingBulk}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleBulkPriceSubmit}
+              disabled={submittingBulk || !bulkValue}
+              className="bg-teal-700 hover:bg-teal-800 text-white font-bold"
+            >
+              Apply to {selectedProductIds.length} items
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

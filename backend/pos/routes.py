@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, Field
 
+from backend.core.activity import log_activity
 from backend.core.auth import StoreContext, require_store_access
 from backend.core.db import transaction
 from backend.core.errors import ConflictError, ForbiddenError, NotFoundError, PlatformError
@@ -59,6 +60,7 @@ class PosSaleRequest(PosQuoteRequest):
     # UPI: the cashier confirmed the money arrived (sound box / UPI app), optionally with the UTR's last digits.
     upi_confirmed: bool = False
     payment_ref: Optional[str] = Field(None, max_length=40)
+    approval_id: Optional[str] = None
 
 
 class PosReturnItem(BaseModel):
@@ -74,6 +76,7 @@ class PosReturnRequest(BaseModel):
     # False for damaged / expired goods: they come back into the ledger and are written off immediately.
     restock: bool = True
     items: Optional[List[PosReturnItem]] = None  # required for kind='return'; ignored for 'void'
+    approval_id: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -101,6 +104,7 @@ def _price_bill(
     *,
     offline: bool = False,
     sold_at: Optional[datetime] = None,
+    allow_staff_discount: bool = False,
 ) -> Dict[str, Any]:
     """
     Returns the authoritative bill:
@@ -211,7 +215,7 @@ def _price_bill(
     if discount_paise > items_total:
         raise PlatformError("Discount can't be more than the bill", code="DISCOUNT_TOO_LARGE")
     staff_limit = int(settings.get("max_staff_discount_paise", 500))  # store setting; default ₹5
-    if discount_paise and not is_manager and discount_paise > staff_limit:
+    if discount_paise and not is_manager and not allow_staff_discount and discount_paise > staff_limit:
         if offline:
             review.append(f"Staff discount ₹{discount_paise/100:.2f} is above the store limit ₹{staff_limit/100:.2f}")
         else:
@@ -418,7 +422,45 @@ def create_pos_sale(
                 sale = _sale_with_items(cur, existing["id"])
                 return {"message": "Sale already recorded", "idempotent": True, "sale": sale}
 
-            bill = _price_bill(cur, store_ctx, req.items, req.discount_paise, offline=req.offline, sold_at=sold_at)
+            allow_staff_discount = False
+            if req.discount_paise and store_ctx.role not in ("owner", "manager"):
+                staff_limit = int((store_ctx.store.get("settings") or {}).get("max_staff_discount_paise", 500))
+                if req.discount_paise > staff_limit:
+                    if req.approval_id:
+                        cur.execute(
+                            """
+                            SELECT id, kind, status, amount_paise, expires_at, used_at
+                            FROM approval_requests
+                            WHERE id = %s AND store_id = %s FOR UPDATE;
+                            """,
+                            (req.approval_id, store_id),
+                        )
+                        appr = cur.fetchone()
+                        if (
+                            appr
+                            and appr["kind"] == "discount_over_limit"
+                            and appr["status"] == "approved"
+                            and appr["used_at"] is None
+                            and appr["expires_at"] > now
+                            and (appr["amount_paise"] is None or appr["amount_paise"] == req.discount_paise)
+                        ):
+                            allow_staff_discount = True
+                            cur.execute(
+                                "UPDATE approval_requests SET status = 'used', used_at = now() WHERE id = %s;",
+                                (req.approval_id,),
+                            )
+                        else:
+                            raise ForbiddenError("Approval is invalid, expired, or already used", code="INVALID_APPROVAL")
+
+            bill = _price_bill(
+                cur,
+                store_ctx,
+                req.items,
+                req.discount_paise,
+                offline=req.offline,
+                sold_at=sold_at,
+                allow_staff_discount=allow_staff_discount,
+            )
             review = list(bill["review"])
 
             if not req.offline and req.expected_total_paise is not None and req.expected_total_paise != bill["total_paise"]:
@@ -460,14 +502,16 @@ def create_pos_sale(
                     """
                     INSERT INTO pos_sale_items (
                         id, pos_sale_id, tenant_id, product_id, qty, unit_price_paise, line_total_paise, tax_paise,
-                        entered_as, requested_amount_paise, price_unit_qty, line_no, discount_paise
+                        entered_as, requested_amount_paise, price_unit_qty, line_no, discount_paise,
+                        cost_paise, cost_unit_qty
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                     """,
                     (
                         line["id"], sale_id, store_ctx.tenant_id, line["product_id"], line["qty"], line["unit_price_paise"],
                         line["line_total_paise"], line["tax_paise"], line["entered_as"], line["requested_amount_paise"],
                         line["price_unit_qty"], line["line_no"], line["discount_paise"],
+                        line["cost_paise"], line["cost_unit_qty"],
                     ),
                 )
 
@@ -509,6 +553,28 @@ def create_pos_sale(
 
         with conn.cursor() as cur:
             sale = _sale_with_items(cur, sale_id)
+
+        actor = store_ctx.user_name or ("Owner" if store_ctx.role == "owner" else "Staff")
+        short_code = sale_id[-4:].upper()
+        if bill["discount_paise"] > 0:
+            log_activity(
+                conn,
+                store_ctx,
+                action="bill_discount",
+                summary=f"{actor} gave ₹{bill['discount_paise']/100:.2f} discount on bill #{short_code}",
+                amount_paise=bill["discount_paise"],
+                entity_type="pos_sale",
+                entity_id=sale_id,
+            )
+        if any(item.price_override for item in req.items):
+            log_activity(
+                conn,
+                store_ctx,
+                action="price_override",
+                summary=f"{actor} used price override on bill #{short_code}",
+                entity_type="pos_sale",
+                entity_id=sale_id,
+            )
 
     return {
         "message": "Sale recorded" + (" (flagged for review)" if review else ""),
@@ -560,6 +626,16 @@ def mark_sale_reviewed(
             )
             if not cur.fetchone():
                 raise NotFoundError("Bill not found")
+
+        actor = store_ctx.user_name or "Manager"
+        log_activity(
+            conn,
+            store_ctx,
+            action="bill_reviewed",
+            summary=f"{actor} reviewed flagged bill #{sale_id[-4:].upper()}",
+            entity_type="pos_sale",
+            entity_id=sale_id,
+        )
     return {"message": "Marked as reviewed"}
 
 
@@ -568,7 +644,7 @@ def return_or_void_sale(
     req: PosReturnRequest,
     sale_id: str = Path(...),
     store_id: str = Path(...),
-    store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
+    store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
     """
     Return items from a counter bill, or void the whole bill (a billing mistake).
@@ -582,6 +658,34 @@ def return_or_void_sale(
     now = datetime.now(timezone.utc)
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
+            if store_ctx.role == "staff":
+                settings = store_ctx.store.get("settings") or {}
+                if not bool(settings.get("staff_can_return", False)):
+                    expected_kind = "cancel_bill" if req.kind == "void" else "return"
+                    if not req.approval_id:
+                        raise ForbiddenError("Staff return/cancel requires owner approval", code="APPROVAL_REQUIRED")
+                    cur.execute(
+                        """
+                        SELECT id, kind, status, expires_at, used_at
+                        FROM approval_requests
+                        WHERE id = %s AND store_id = %s FOR UPDATE;
+                        """,
+                        (req.approval_id, store_id),
+                    )
+                    appr = cur.fetchone()
+                    if (
+                        not appr
+                        or appr["kind"] != expected_kind
+                        or appr["status"] != "approved"
+                        or appr["used_at"] is not None
+                        or appr["expires_at"] <= now
+                    ):
+                        raise ForbiddenError("Approval is invalid, expired, or already used", code="INVALID_APPROVAL")
+                    cur.execute(
+                        "UPDATE approval_requests SET status = 'used', used_at = now() WHERE id = %s;",
+                        (req.approval_id,),
+                    )
+
             cur.execute("SELECT id FROM pos_returns WHERE store_id = %s AND client_txn_id = %s;", (store_id, req.client_txn_id))
             if cur.fetchone():
                 return {"message": "Already recorded", "idempotent": True, "sale": _sale_with_items(cur, sale_id)}
@@ -676,5 +780,19 @@ def return_or_void_sale(
 
         with conn.cursor() as cur:
             sale_out = _sale_with_items(cur, sale_id)
+
+        actor = store_ctx.user_name or ("Owner" if store_ctx.role == "owner" else "Staff")
+        short_code = sale_id[-4:].upper()
+        act = "bill_cancel" if req.kind == "void" else "bill_return"
+        summary_action = "cancelled" if req.kind == "void" else "returned"
+        log_activity(
+            conn,
+            store_ctx,
+            action=act,
+            summary=f"{actor} {summary_action} bill #{short_code} (₹{refund_total/100:.2f}): {req.reason.strip()}",
+            amount_paise=refund_total,
+            entity_type="pos_sale",
+            entity_id=sale_id,
+        )
 
     return {"message": "Void recorded" if req.kind == "void" else "Return recorded", "refund_paise": refund_total, "sale": sale_out}

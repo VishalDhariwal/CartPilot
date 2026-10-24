@@ -77,6 +77,7 @@ def transition_order(
     note: Optional[str] = None,
     pickup_code: Optional[str] = None,
     allow_override: bool = False,
+    collected_mode: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Authoritative state machine transition runner (Invariant I7).
@@ -128,7 +129,7 @@ def transition_order(
             raise ConflictError("Invalid pickup verification code provided")
 
     # 3. Inventory Stock Effects (Invariants I1, I2, I3)
-    if to_status == STATUS_COMPLETED and from_status in (STATUS_READY_FOR_PICKUP, STATUS_OUT_FOR_DELIVERY):
+    if to_status == STATUS_COMPLETED and from_status in (STATUS_READY_FOR_PICKUP, STATUS_OUT_FOR_DELIVERY, STATUS_RESERVED):
         # Convert held reservations to actual SALE_ONLINE movements
         convert_reservations(
             conn,
@@ -187,6 +188,11 @@ def transition_order(
         new_pickup_code = generate_pickup_code()
         updates.append("pickup_code = %s")
         params.append(new_pickup_code)
+
+    if collected_mode:
+        updates.append("collected_mode = %s")
+        params.append(collected_mode)
+        updates.append("payment_status = 'paid'")
 
     params.append(order_id)
     with conn.cursor() as cur:

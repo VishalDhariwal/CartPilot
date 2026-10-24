@@ -43,6 +43,7 @@ class StoreContext(BaseModel):
     store: Dict[str, Any]
     user_id: str
     role: str  # 'owner' | 'manager' | 'staff'
+    user_name: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -290,6 +291,7 @@ def require_store_access(roles: Optional[Set[str]] = None):
             store=dict(store),
             user_id=staff.user_id,
             role=effective_role,
+            user_name=staff.name,
         )
 
     return dependency

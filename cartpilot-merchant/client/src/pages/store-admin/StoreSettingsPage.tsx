@@ -1,330 +1,428 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   Settings,
-  Clock,
-  Truck,
-  ShieldAlert,
+  QrCode,
+  Printer,
+  Phone,
+  Bell,
+  Download,
   Save,
-  CheckCircle,
+  CheckCircle2,
+  Volume2,
+  Share2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { toast } from "sonner";
-import StoreAdminLayout from "./StoreAdminLayout";
 import { platformApi } from "@/lib/api/platform";
+import { useActiveStoreId } from "@/lib/activeStore";
+import { useStaffAuth, hasRole } from "@/contexts/AuthContext";
+import { playOrderChime } from "@/hooks/useOrderInbox";
+import { toast } from "sonner";
 
 export default function StoreSettingsPage() {
-  const [storeId, setStoreId] = useState("");
+  const storeId = useActiveStoreId();
+  const { stores } = useStaffAuth();
+  const activeStore = stores.find((s) => s.id === storeId);
+  const role = activeStore?.role;
+  const isOwner = hasRole(role, "owner");
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  // Settings
-  const [defaultOnlineBuffer, setDefaultOnlineBuffer] = useState(1);
-  const [fewLeftThreshold, setFewLeftThreshold] = useState(5);
-  const [hideOutOfStockOnline, setHideOutOfStockOnline] = useState(false);
-  const [autoListOnImport, setAutoListOnImport] = useState(true);
-  const [paymentTtlMinutes, setPaymentTtlMinutes] = useState(15);
-  const [reserveHoldMinutes, setReserveHoldMinutes] = useState(120);
-  const [allowRestrictedCategories, setAllowRestrictedCategories] = useState(false);
+  // Shop Details
+  const [storeName, setStoreName] = useState("");
+  const [storePhone, setStorePhone] = useState("");
+  const [storeAddress, setStoreAddress] = useState("");
+  const [gstin, setGstin] = useState("");
 
-  // Counter & payments
+  // UPI Payments
   const [upiVpa, setUpiVpa] = useState("");
   const [upiPayeeName, setUpiPayeeName] = useState("");
-  const [staffDiscountRupees, setStaffDiscountRupees] = useState("5");
-  // Loose goods sold online (kg)
-  const [looseBufferKg, setLooseBufferKg] = useState("1");
-  const [looseFewLeftKg, setLooseFewLeftKg] = useState("5");
 
-  // Delivery & Fees
-  const [deliveryRadiusKm, setDeliveryRadiusKm] = useState(10);
-  const [deliveryFeeRupees, setDeliveryFeeRupees] = useState("30.00");
-  const [minOrderRupees, setMinOrderRupees] = useState("200.00");
+  // Receipt & Printer
+  const [receiptFooter, setReceiptFooter] = useState("Thank you for shopping with us!");
 
-  // Fulfillment modes
-  const [pickupEnabled, setPickupEnabled] = useState(true);
-  const [deliveryEnabled, setDeliveryEnabled] = useState(true);
-  const [reserveEnabled, setReserveEnabled] = useState(true);
+  // Owner WhatsApp & Notifications
+  const [ownerWhatsapp, setOwnerWhatsapp] = useState("");
+  const [eveningSummaryHour, setEveningSummaryHour] = useState("21");
+  const [closeDayReminder, setCloseDayReminder] = useState(true);
+
+  const loadSettings = useCallback(async () => {
+    if (!storeId) return;
+    setLoading(true);
+    try {
+      const res = await platformApi.getStore(storeId);
+      const store = res.store || res;
+      setStoreName(store.name || "");
+      setStorePhone(store.phone || "");
+      setStoreAddress(store.address || "");
+      setGstin(store.gstin || "");
+
+      const s = store.settings || {};
+      setUpiVpa(s.upi_vpa || "");
+      setUpiPayeeName(s.upi_payee_name || "");
+      setReceiptFooter(s.receipt_footer || "Thank you for shopping with us!");
+      setOwnerWhatsapp(s.owner_whatsapp || "");
+      setEveningSummaryHour((s.evening_summary_hour ?? 21).toString());
+      setCloseDayReminder(s.close_day_reminder ?? true);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to load store settings");
+    } finally {
+      setLoading(false);
+    }
+  }, [storeId]);
 
   useEffect(() => {
-    const sId = localStorage.getItem("cartpilot_active_store") || "";
-    setStoreId(sId);
-    if (!sId) return;
+    loadSettings();
+  }, [loadSettings]);
 
-    platformApi
-      .getStore(sId)
-      .then((res) => {
-        const store = res.store;
-        const s = store.settings || {};
-        setDefaultOnlineBuffer(s.default_online_buffer ?? 1);
-        setFewLeftThreshold(s.few_left_threshold ?? 5);
-        setHideOutOfStockOnline(Boolean(s.hide_out_of_stock_online));
-        setAutoListOnImport(s.auto_list_on_import ?? true);
-        setPaymentTtlMinutes(s.payment_ttl_minutes ?? 15);
-        setReserveHoldMinutes(s.reserve_hold_minutes ?? 120);
-        setAllowRestrictedCategories(Boolean(s.allow_restricted_categories));
-        setUpiVpa(s.upi_vpa || "");
-        setUpiPayeeName(s.upi_payee_name || "");
-        setStaffDiscountRupees(String((s.max_staff_discount_paise ?? 500) / 100));
-        setLooseBufferKg(String((s.default_loose_buffer_g ?? 1000) / 1000));
-        setLooseFewLeftKg(String((s.few_left_loose_g ?? 5000) / 1000));
-
-        setDeliveryRadiusKm(store.delivery_radius_km ?? 10);
-        setDeliveryFeeRupees(((store.delivery_fee_paise || 0) / 100).toFixed(2));
-        setMinOrderRupees(((store.min_order_paise || 0) / 100).toFixed(2));
-
-        const modes = store.fulfillment_modes || [];
-        setPickupEnabled(modes.includes("pickup"));
-        setDeliveryEnabled(modes.includes("delivery"));
-        setReserveEnabled(modes.includes("reserve"));
-      })
-      .catch((err) => toast.error("Failed to load store settings"))
-      .finally(() => setLoading(false));
-  }, []);
-
-  const handleSaveSettings = async () => {
+  const handleSave = async () => {
+    if (!storeId || !isOwner) return;
     setSaving(true);
     try {
-      const modes: string[] = [];
-      if (pickupEnabled) modes.push("pickup");
-      if (deliveryEnabled) modes.push("delivery");
-      if (reserveEnabled) modes.push("reserve");
+      const cleanOwnerWhatsapp = ownerWhatsapp.replace(/\D/g, "");
+      if (cleanOwnerWhatsapp && cleanOwnerWhatsapp.length !== 10) {
+        toast.error("Owner WhatsApp must be a 10-digit mobile number");
+        setSaving(false);
+        return;
+      }
+
+      const summaryHr = parseInt(eveningSummaryHour, 10);
+      if (isNaN(summaryHr) || summaryHr < 0 || summaryHr > 23) {
+        toast.error("Evening summary hour must be between 0 and 23");
+        setSaving(false);
+        return;
+      }
 
       await platformApi.updateStore(storeId, {
-        fulfillment_modes: modes,
-        delivery_radius_km: deliveryRadiusKm,
-        delivery_fee_paise: Math.round(parseFloat(deliveryFeeRupees) * 100),
-        min_order_paise: Math.round(parseFloat(minOrderRupees) * 100),
+        name: storeName.trim(),
+        phone: storePhone.trim(),
+        address: storeAddress.trim(),
+        gstin: gstin.trim(),
         settings: {
-          default_online_buffer: defaultOnlineBuffer,
-          few_left_threshold: fewLeftThreshold,
-          hide_out_of_stock_online: hideOutOfStockOnline,
-          auto_list_on_import: autoListOnImport,
-          payment_ttl_minutes: paymentTtlMinutes,
-          reserve_hold_minutes: reserveHoldMinutes,
-          allow_restricted_categories: allowRestrictedCategories,
-          upi_vpa: upiVpa.trim() || null,
-          upi_payee_name: upiPayeeName.trim() || null,
-          max_staff_discount_paise: Math.max(0, Math.round(parseFloat(staffDiscountRupees || "0") * 100)),
-          default_loose_buffer_g: Math.max(0, Math.round(parseFloat(looseBufferKg || "0") * 1000)),
-          few_left_loose_g: Math.max(0, Math.round(parseFloat(looseFewLeftKg || "0") * 1000)),
+          upi_vpa: upiVpa.trim(),
+          upi_payee_name: upiPayeeName.trim(),
+          receipt_footer: receiptFooter.trim(),
+          owner_whatsapp: cleanOwnerWhatsapp,
+          evening_summary_hour: summaryHr,
+          close_day_reminder: closeDayReminder,
         },
       });
 
-      toast.success("Store settings updated successfully!");
+      toast.success("Settings saved successfully");
+      await loadSettings();
     } catch (err: any) {
-      toast.error(err.message || "Failed to save settings");
+      toast.error(err.message || "Failed to update settings");
     } finally {
       setSaving(false);
     }
   };
 
+  const handleRequestBrowserNotifications = async () => {
+    if (!("Notification" in window)) {
+      toast.error("Browser notifications are not supported on this device");
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm === "granted") {
+      toast.success("Browser notifications enabled!");
+      new Notification("CartPilot Store", {
+        body: "You will now receive desktop alerts for incoming online orders.",
+      });
+    } else {
+      toast.error("Notification permission denied");
+    }
+  };
+
+  const handleExportData = (type: "items" | "sales" | "expenses") => {
+    if (!storeId) return;
+    if (type === "items") {
+      window.open(`/api/stores/${storeId}/catalog/export`, "_blank");
+    } else if (type === "sales") {
+      window.open(`/api/stores/${storeId}/money/sales?format=csv`, "_blank");
+    } else {
+      window.open(`/api/stores/${storeId}/money/expenses?format=csv`, "_blank");
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="space-y-4 max-w-4xl mx-auto">
+        <div className="h-48 bg-white rounded-2xl border border-slate-200 animate-pulse" />
+        <div className="h-48 bg-white rounded-2xl border border-slate-200 animate-pulse" />
+      </div>
+    );
+  }
+
   return (
-    <StoreAdminLayout>
-      <div className="max-w-4xl mx-auto space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-              <Settings className="h-6 w-6 text-emerald-600" /> Store Settings
-            </h1>
-            <p className="text-sm text-slate-500">
-              Configure inventory buffer parameters, fulfillment modes, and online ordering rules.
-            </p>
-          </div>
-          <Button onClick={handleSaveSettings} disabled={saving} className="bg-emerald-600 hover:bg-emerald-700 gap-1.5">
-            <Save className="h-4 w-4" /> {saving ? "Saving..." : "Save Changes"}
-          </Button>
+    <div className="space-y-6 max-w-4xl mx-auto pb-8">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-display font-extrabold text-slate-900 tracking-tight">
+            Store Settings
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500">
+            Shop profile, UPI payments, receipt footer, order sound test, and data exports.
+          </p>
         </div>
 
-        {/* Counter & payments */}
-        <Card className="border-slate-200 dark:border-slate-800">
-          <CardHeader>
-            <CardTitle className="text-base font-bold">Counter & payments</CardTitle>
-            <CardDescription>
-              The billing counter shows a UPI QR only for the UPI ID you enter here. Check it carefully: customers pay this ID.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="grid sm:grid-cols-2 gap-4">
-            <label className="space-y-1.5">
-              <span className="text-sm font-medium">Your UPI ID</span>
-              <Input value={upiVpa} onChange={(e) => setUpiVpa(e.target.value)} placeholder="e.g. shopname@okaxis" autoComplete="off" />
-            </label>
-            <label className="space-y-1.5">
-              <span className="text-sm font-medium">Name shown in the customer's UPI app</span>
-              <Input value={upiPayeeName} onChange={(e) => setUpiPayeeName(e.target.value)} placeholder="Shop name" />
-            </label>
-            <label className="space-y-1.5">
-              <span className="text-sm font-medium">Most discount staff can give on one bill (₹)</span>
-              <Input type="number" min={0} step="1" value={staffDiscountRupees} onChange={(e) => setStaffDiscountRupees(e.target.value)} />
-              <span className="text-xs text-slate-500">Managers and owners can give more.</span>
-            </label>
-          </CardContent>
-        </Card>
-
-        {/* Loose goods online */}
-        <Card className="border-slate-200 dark:border-slate-800">
-          <CardHeader>
-            <CardTitle className="text-base font-bold">Loose goods sold online</CardTitle>
-            <CardDescription>
-              For atta, dal, rice and other items sold by weight. Kept aside so online orders don't take the last of a sack. A product's own buffer overrides this.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="grid sm:grid-cols-2 gap-4">
-            <label className="space-y-1.5">
-              <span className="text-sm font-medium">Keep aside from online sale (kg)</span>
-              <Input type="number" min={0} step="0.1" value={looseBufferKg} onChange={(e) => setLooseBufferKg(e.target.value)} />
-            </label>
-            <label className="space-y-1.5">
-              <span className="text-sm font-medium">Show "few left" below (kg)</span>
-              <Input type="number" min={0} step="0.1" value={looseFewLeftKg} onChange={(e) => setLooseFewLeftKg(e.target.value)} />
-            </label>
-          </CardContent>
-        </Card>
-
-        {/* Inventory & Safety Buffers (§5.6) */}
-        <Card className="border-slate-200 dark:border-slate-800">
-          <CardHeader>
-            <CardTitle className="text-base font-bold">Inventory Safety & Online Buffers</CardTitle>
-            <CardDescription>
-              Buffer parameters insulate the customer marketplace from counter walk-in sales latency.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Default Online Buffer (Units)</label>
-                <Input
-                  type="number"
-                  min="0"
-                  value={defaultOnlineBuffer}
-                  onChange={(e) => setDefaultOnlineBuffer(parseInt(e.target.value) || 0)}
-                />
-                <span className="text-[11px] text-slate-400">Keeps the last N units off the website.</span>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Few Left Threshold</label>
-                <Input
-                  type="number"
-                  min="1"
-                  value={fewLeftThreshold}
-                  onChange={(e) => setFewLeftThreshold(parseInt(e.target.value) || 1)}
-                />
-                <span className="text-[11px] text-slate-400">Triggers 'Few Left' scarcity badge on marketplace.</span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Payment TTL (Minutes)</label>
-                <Input
-                  type="number"
-                  min="1"
-                  value={paymentTtlMinutes}
-                  onChange={(e) => setPaymentTtlMinutes(parseInt(e.target.value) || 1)}
-                />
-                <span className="text-[11px] text-slate-400">Deadline before unpaid online reservations expire.</span>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Reserve & Pay In-Store Hold (Minutes)</label>
-                <Input
-                  type="number"
-                  min="15"
-                  value={reserveHoldMinutes}
-                  onChange={(e) => setReserveHoldMinutes(parseInt(e.target.value) || 15)}
-                />
-                <span className="text-[11px] text-slate-400">How long reserve orders are held at the counter.</span>
-              </div>
-            </div>
-
-            <div className="pt-2 border-t space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="font-medium text-sm">Auto-List Newly Imported Products</div>
-                  <div className="text-xs text-slate-500">Automatically make new CSV products available online</div>
-                </div>
-                <Switch checked={autoListOnImport} onCheckedChange={setAutoListOnImport} />
-              </div>
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="font-medium text-sm">Hide Out-of-Stock Items Online</div>
-                  <div className="text-xs text-slate-500">Remove zero-stock items completely from public search results</div>
-                </div>
-                <Switch checked={hideOutOfStockOnline} onCheckedChange={setHideOutOfStockOnline} />
-              </div>
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="font-medium text-sm">Allow Restricted Categories</div>
-                  <div className="text-xs text-slate-500">Permit online listing of Pharma / Tobacco / Alcohol categories</div>
-                </div>
-                <Switch checked={allowRestrictedCategories} onCheckedChange={setAllowRestrictedCategories} />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Fulfillment & Delivery Modes */}
-        <Card className="border-slate-200 dark:border-slate-800">
-          <CardHeader>
-            <CardTitle className="text-base font-bold flex items-center gap-2">
-              <Truck className="h-4 w-4 text-emerald-600" /> Fulfillment & Delivery Configuration
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Active Fulfillment Modes</label>
-              <div className="grid grid-cols-3 gap-3">
-                <div className={`p-3 rounded-lg border flex items-center justify-between cursor-pointer ${pickupEnabled ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300" : ""}`}>
-                  <div>
-                    <div className="font-bold text-sm">Store Pickup</div>
-                    <div className="text-xs text-slate-500">Customer collects in store</div>
-                  </div>
-                  <Switch checked={pickupEnabled} onCheckedChange={setPickupEnabled} />
-                </div>
-                <div className={`p-3 rounded-lg border flex items-center justify-between cursor-pointer ${deliveryEnabled ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300" : ""}`}>
-                  <div>
-                    <div className="font-bold text-sm">Direct Delivery</div>
-                    <div className="text-xs text-slate-500">Store delivers directly</div>
-                  </div>
-                  <Switch checked={deliveryEnabled} onCheckedChange={setDeliveryEnabled} />
-                </div>
-                <div className={`p-3 rounded-lg border flex items-center justify-between cursor-pointer ${reserveEnabled ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300" : ""}`}>
-                  <div>
-                    <div className="font-bold text-sm">Reserve & Pay</div>
-                    <div className="text-xs text-slate-500">Hold & pay at POS</div>
-                  </div>
-                  <Switch checked={reserveEnabled} onCheckedChange={setReserveEnabled} />
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3 pt-2">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Delivery Radius (km)</label>
-                <Input
-                  type="number"
-                  value={deliveryRadiusKm}
-                  onChange={(e) => setDeliveryRadiusKm(parseFloat(e.target.value) || 0)}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Delivery Fee (₹)</label>
-                <Input
-                  value={deliveryFeeRupees}
-                  onChange={(e) => setDeliveryFeeRupees(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-600">Minimum Order (₹)</label>
-                <Input
-                  value={minOrderRupees}
-                  onChange={(e) => setMinOrderRupees(e.target.value)}
-                />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+        {isOwner && (
+          <Button
+            onClick={handleSave}
+            disabled={saving}
+            className="h-9 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold gap-1.5 shadow-sm"
+          >
+            <Save className="w-3.5 h-3.5" />
+            Save settings
+          </Button>
+        )}
       </div>
-    </StoreAdminLayout>
+
+      {/* 1. Shop Details */}
+      <Card className="border-slate-200 rounded-2xl shadow-sm">
+        <CardHeader className="pb-3 border-b border-slate-100">
+          <CardTitle className="text-base font-bold flex items-center gap-2">
+            <Settings className="w-4 h-4 text-teal-700" />
+            Shop Details
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="pt-4 space-y-4 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <Label className="font-bold text-slate-700">Shop Name</Label>
+              <Input
+                value={storeName}
+                disabled={!isOwner}
+                onChange={(e) => setStoreName(e.target.value)}
+                className="text-xs"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="font-bold text-slate-700">Shop Phone</Label>
+              <Input
+                value={storePhone}
+                disabled={!isOwner}
+                onChange={(e) => setStorePhone(e.target.value)}
+                className="text-xs font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <Label className="font-bold text-slate-700">Address</Label>
+            <Input
+              value={storeAddress}
+              disabled={!isOwner}
+              onChange={(e) => setStoreAddress(e.target.value)}
+              className="text-xs"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <Label className="font-bold text-slate-700">GSTIN (optional)</Label>
+              <Input
+                placeholder="27AAAAA0000A1Z5"
+                value={gstin}
+                disabled={!isOwner}
+                onChange={(e) => setGstin(e.target.value)}
+                className="text-xs font-mono"
+              />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 2. Counter UPI Payments */}
+      <Card className="border-slate-200 rounded-2xl shadow-sm">
+        <CardHeader className="pb-3 border-b border-slate-100">
+          <CardTitle className="text-base font-bold flex items-center gap-2">
+            <QrCode className="w-4 h-4 text-teal-700" />
+            Instant Counter UPI QR
+          </CardTitle>
+          <CardDescription className="text-xs text-slate-500">
+            Payments scan straight to your merchant UPI ID without payment gateway charges.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="pt-4 space-y-4 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <Label className="font-bold text-slate-700">UPI ID / VPA</Label>
+              <Input
+                placeholder="e.g. sharmakiran@okicici"
+                value={upiVpa}
+                disabled={!isOwner}
+                onChange={(e) => setUpiVpa(e.target.value)}
+                className="text-xs font-mono"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="font-bold text-slate-700">Payee Name</Label>
+              <Input
+                placeholder="e.g. Sharma Kirana Store"
+                value={upiPayeeName}
+                disabled={!isOwner}
+                onChange={(e) => setUpiPayeeName(e.target.value)}
+                className="text-xs"
+              />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 3. Receipts & Printer */}
+      <Card className="border-slate-200 rounded-2xl shadow-sm">
+        <CardHeader className="pb-3 border-b border-slate-100">
+          <CardTitle className="text-base font-bold flex items-center gap-2">
+            <Printer className="w-4 h-4 text-teal-700" />
+            Receipts & Printing
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="pt-4 space-y-4 text-xs">
+          <div className="space-y-1">
+            <Label className="font-bold text-slate-700">Receipt Footer Text</Label>
+            <Input
+              value={receiptFooter}
+              disabled={!isOwner}
+              onChange={(e) => setReceiptFooter(e.target.value)}
+              className="text-xs"
+            />
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 4. Owner WhatsApp & Alerts */}
+      <Card className="border-slate-200 rounded-2xl shadow-sm">
+        <CardHeader className="pb-3 border-b border-slate-100">
+          <CardTitle className="text-base font-bold flex items-center gap-2">
+            <Bell className="w-4 h-4 text-teal-700" />
+            Notifications & WhatsApp Summary
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="pt-4 space-y-4 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <Label className="font-bold text-slate-700">Owner WhatsApp Mobile (10 digits)</Label>
+              <Input
+                type="tel"
+                maxLength={10}
+                placeholder="9812345678"
+                value={ownerWhatsapp}
+                disabled={!isOwner}
+                onChange={(e) => setOwnerWhatsapp(e.target.value)}
+                className="text-xs font-mono"
+              />
+              <span className="text-[11px] text-slate-400">
+                Used to open prefilled daily WhatsApp evening business summaries.
+              </span>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="font-bold text-slate-700">Evening summary hour (0–23)</Label>
+              <Input
+                type="number"
+                min={0}
+                max={23}
+                value={eveningSummaryHour}
+                disabled={!isOwner}
+                onChange={(e) => setEveningSummaryHour(e.target.value)}
+                className="text-xs font-mono"
+              />
+              <span className="text-[11px] text-slate-400">Default: 21 (9:00 pm store time)</span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl">
+            <div>
+              <span className="font-bold text-slate-900 block">Close day drawer reminder</span>
+              <span className="text-slate-500 text-[11px]">
+                Remind the cashier or manager to reconcile cash after evening closing.
+              </span>
+            </div>
+            <Switch
+              checked={closeDayReminder}
+              disabled={!isOwner}
+              onCheckedChange={setCloseDayReminder}
+              className="data-[state=checked]:bg-teal-700"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => playOrderChime()}
+              className="text-xs font-bold gap-1.5"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-teal-600" />
+              Test Order Chime
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleRequestBrowserNotifications}
+              className="text-xs font-bold gap-1.5"
+            >
+              <Bell className="w-3.5 h-3.5 text-teal-600" />
+              Enable Browser Notifications
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 5. Data Export */}
+      <Card className="border-slate-200 rounded-2xl shadow-sm">
+        <CardHeader className="pb-3 border-b border-slate-100">
+          <CardTitle className="text-base font-bold flex items-center gap-2">
+            <Download className="w-4 h-4 text-teal-700" />
+            Data Export
+          </CardTitle>
+          <CardDescription className="text-xs text-slate-500">
+            Download raw CSV copies of your store data. Your data belongs to you.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="pt-4 flex flex-wrap gap-3 text-xs">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleExportData("items")}
+            className="text-xs font-bold gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Products CSV
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleExportData("sales")}
+            className="text-xs font-bold gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Sales CSV
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleExportData("expenses")}
+            className="text-xs font-bold gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Expenses CSV
+          </Button>
+        </CardContent>
+      </Card>
+    </div>
   );
 }

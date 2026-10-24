@@ -13,16 +13,16 @@ import { CartProvider } from "./contexts/CartContext";
 import Auth from "./pages/Auth";
 import PosScreen from "./pages/store-admin/PosScreen";
 import OnboardingWizard from "./pages/store-admin/OnboardingWizard";
-import ProductsListingsPage from "./pages/store-admin/ProductsListingsPage";
-import InventoryPage from "./pages/store-admin/InventoryPage";
-import CountSessionsPage from "./pages/store-admin/CountSessionsPage";
+import TodayPage from "./pages/store-admin/TodayPage";
+import StockPage from "./pages/store-admin/StockPage";
+import MoneyPage from "./pages/store-admin/MoneyPage";
+import BuyingPage from "./pages/store-admin/BuyingPage";
+import OnlineShopPage from "./pages/store-admin/OnlineShopPage";
+import StaffPage from "./pages/store-admin/StaffPage";
 import StoreSettingsPage from "./pages/store-admin/StoreSettingsPage";
 import StoreOrdersBoard from "./pages/store-admin/StoreOrdersBoard";
 import OpsAgentInboxPage from "./pages/store-admin/OpsAgentInboxPage";
-import ProcurementPage from "./pages/store-admin/ProcurementPage";
-import StoreOverviewPage from "./pages/store-admin/StoreOverviewPage";
 import StoreAdminLayout, { RequireStoreRole } from "./pages/store-admin/StoreAdminLayout";
-import TeamPage from "./pages/store-admin/TeamPage";
 import FakeRazorpayCheckout from "./pages/checkout/FakeRazorpayCheckout";
 
 // Consumer Storefront Architecture
@@ -87,16 +87,16 @@ function adminPage(path: string, Page: React.ComponentType) {
     );
   };
 }
-const AdminOverview = adminPage("/store-admin", StoreOverviewPage);
+const AdminToday = adminPage("/store-admin", TodayPage);
 const AdminPos = adminPage("/store-admin/pos", PosScreen);
 const AdminOrders = adminPage("/store-admin/orders", StoreOrdersBoard);
-const AdminOps = adminPage("/store-admin/ops", OpsAgentInboxPage);
-const AdminProcurement = adminPage("/store-admin/procurement", ProcurementPage);
-const AdminProducts = adminPage("/store-admin/products", ProductsListingsPage);
-const AdminInventory = adminPage("/store-admin/inventory", InventoryPage);
-const AdminCounts = adminPage("/store-admin/counts", CountSessionsPage);
+const AdminStock = adminPage("/store-admin/stock", StockPage);
+const AdminMoney = adminPage("/store-admin/money", MoneyPage);
+const AdminBuying = adminPage("/store-admin/buying", BuyingPage);
+const AdminOnlineShop = adminPage("/store-admin/online-shop", OnlineShopPage);
+const AdminStaff = adminPage("/store-admin/staff", StaffPage);
 const AdminSettings = adminPage("/store-admin/settings", StoreSettingsPage);
-const AdminTeam = adminPage("/store-admin/team", TeamPage);
+const AdminOps = adminPage("/store-admin/ops", OpsAgentInboxPage);
 
 // One persistent layout per area: the header/sidebar stays mounted while pages change,
 // so navigation doesn't flash or refetch the chrome.
@@ -107,16 +107,24 @@ function StoreAdminRoutes() {
         <Switch>
           <Route path="/store-admin/pos" component={AdminPos} />
           <Route path="/store-admin/orders" component={AdminOrders} />
-          <Route path="/store-admin/ops" component={AdminOps} />
-          <Route path="/store-admin/procurement" component={AdminProcurement} />
-          {/* Setup wizard is open to any signed-in staff account: a brand-new owner has no store (and no role) yet. */}
-          <Route path="/store-admin/onboarding" component={OnboardingWizard} />
-          <Route path="/store-admin/products" component={AdminProducts} />
-          <Route path="/store-admin/inventory" component={AdminInventory} />
-          <Route path="/store-admin/counts" component={AdminCounts} />
+          <Route path="/store-admin/stock" component={AdminStock} />
+          <Route path="/store-admin/money" component={AdminMoney} />
+          <Route path="/store-admin/buying" component={AdminBuying} />
+          <Route path="/store-admin/online-shop" component={AdminOnlineShop} />
+          <Route path="/store-admin/staff" component={AdminStaff} />
           <Route path="/store-admin/settings" component={AdminSettings} />
-          <Route path="/store-admin/team" component={AdminTeam} />
-          <Route path="/store-admin" component={AdminOverview} />
+          <Route path="/store-admin/ops" component={AdminOps} />
+          {/* Setup wizard is open to any signed-in staff account */}
+          <Route path="/store-admin/onboarding" component={OnboardingWizard} />
+
+          {/* Backward compatibility redirects (Section 1.3) */}
+          <Route path="/store-admin/inventory"><Redirect to="/store-admin/stock" /></Route>
+          <Route path="/store-admin/products"><Redirect to="/store-admin/stock" /></Route>
+          <Route path="/store-admin/counts"><Redirect to="/store-admin/stock" /></Route>
+          <Route path="/store-admin/procurement"><Redirect to="/store-admin/buying" /></Route>
+          <Route path="/store-admin/team"><Redirect to="/store-admin/staff" /></Route>
+
+          <Route path="/store-admin" component={AdminToday} />
           <Route>
             <Redirect to="/store-admin" />
           </Route>

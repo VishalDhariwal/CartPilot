@@ -354,6 +354,37 @@ def _validate_store_settings(settings: Dict[str, Any]) -> None:
             if not isinstance(settings[k], int) or settings[k] < 0:
                 raise PlatformError(code="INVALID_SETTING", message=f"{k} must be a whole number of 0 or more")
 
+    if "online_paused" in settings and settings["online_paused"] is not None:
+        if not isinstance(settings["online_paused"], bool):
+            raise PlatformError(code="INVALID_SETTING", message="online_paused must be a boolean")
+    if "online_paused_note" in settings and settings["online_paused_note"] is not None:
+        if not isinstance(settings["online_paused_note"], str):
+            raise PlatformError(code="INVALID_SETTING", message="online_paused_note must be text")
+
+    whatsapp = settings.get("owner_whatsapp")
+    if whatsapp not in (None, ""):
+        clean = re.sub(r"[\s\-\+\(\)]", "", str(whatsapp))
+        if len(clean) == 12 and clean.startswith("91"):
+            clean = clean[2:]
+        if not (len(clean) == 10 and clean.isdigit()):
+            raise PlatformError(code="INVALID_WHATSAPP_NUMBER", message="Owner WhatsApp must be a 10-digit Indian mobile number.")
+        settings["owner_whatsapp"] = clean
+
+    if "evening_summary_hour" in settings and settings["evening_summary_hour"] is not None:
+        h = settings["evening_summary_hour"]
+        if not isinstance(h, int) or h < 0 or h > 23:
+            raise PlatformError(code="INVALID_SETTING", message="evening_summary_hour must be between 0 and 23")
+
+    if "void_alert_per_hour" in settings and settings["void_alert_per_hour"] is not None:
+        v = settings["void_alert_per_hour"]
+        if not isinstance(v, int) or v < 1:
+            raise PlatformError(code="INVALID_SETTING", message="void_alert_per_hour must be at least 1")
+
+    for bk in ("staff_can_see_money", "staff_can_return", "close_day_reminder"):
+        if bk in settings and settings[bk] is not None:
+            if not isinstance(settings[bk], bool):
+                raise PlatformError(code="INVALID_SETTING", message=f"{bk} must be true or false")
+
 
 @router.post("/api/stores/{store_id}/members")
 def add_store_member(

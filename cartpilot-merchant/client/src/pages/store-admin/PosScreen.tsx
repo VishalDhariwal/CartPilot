@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
   Scan,
   Search,
@@ -27,13 +27,23 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import StoreAdminLayout from "./StoreAdminLayout";
 import { platformApi } from "@/lib/api/platform";
 import { saveOfflineSale, getFailedSales, retryFailedSale, removePendingSale, type QueuedSale } from "@/lib/offlineQueue";
 import { amountLineTotal, formatQty, lineTotal, roundToRupee, rupees } from "@/lib/pricing";
+import { NewOrderAlert } from "@/components/store-admin/NewOrderAlert";
+
+interface HeldBill {
+  id: string;
+  heldAt: string;
+  cart: CartLine[];
+  discountRupees: string;
+  paymentMode: "cash" | "upi" | "card";
+  estimatedTotalPaise: number;
+}
 
 interface CartLine {
   lineId: string;
@@ -152,7 +162,25 @@ export default function PosScreen() {
   const [failedSales, setFailedSales] = useState<QueuedSale[]>([]);
   const [showFailed, setShowFailed] = useState(false);
 
+  // Held bills state
+  const [heldBills, setHeldBills] = useState<HeldBill[]>([]);
+  const [showHeldBills, setShowHeldBills] = useState(false);
+
+  // Discount approval state
+  const [waitingDiscountApproval, setWaitingDiscountApproval] = useState(false);
+  const [discountApprovalId, setDiscountApprovalId] = useState<string | null>(null);
+
   const barcodeInputRef = useRef<HTMLInputElement>(null);
+
+  const loadHeldBills = useCallback((sId: string) => {
+    try {
+      const raw = localStorage.getItem(`cartpilot_held_bills:${sId}`);
+      if (raw) setHeldBills(JSON.parse(raw));
+      else setHeldBills([]);
+    } catch {
+      setHeldBills([]);
+    }
+  }, []);
 
   useEffect(() => {
     const savedStoreId = localStorage.getItem("cartpilot_active_store") || "";
@@ -161,9 +189,100 @@ export default function PosScreen() {
       loadStoreConfig(savedStoreId);
       loadTopItems(savedStoreId);
       refreshFailed(savedStoreId);
+      loadHeldBills(savedStoreId);
       if (new URLSearchParams(window.location.search).get("failed") === "1") setShowFailed(true);
     }
-  }, []);
+  }, [loadHeldBills]);
+
+  const handleHoldBill = () => {
+    if (cart.length === 0 || !storeId) return;
+    try {
+      const raw = localStorage.getItem(`cartpilot_held_bills:${storeId}`);
+      let current: HeldBill[] = raw ? JSON.parse(raw) : [];
+      if (current.length >= 5) {
+        current.shift();
+        toast.warning("Oldest held bill dropped (maximum 5 bills held)");
+      }
+      const newHeld: HeldBill = {
+        id: crypto.randomUUID(),
+        heldAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        cart: [...cart],
+        discountRupees,
+        paymentMode,
+        estimatedTotalPaise: billTotal,
+      };
+      current.push(newHeld);
+      localStorage.setItem(`cartpilot_held_bills:${storeId}`, JSON.stringify(current));
+      setHeldBills(current);
+      resetBill();
+      toast.success("Bill put on hold");
+    } catch {
+      toast.error("Could not hold bill");
+    }
+  };
+
+  const handleResumeHeldBill = (b: HeldBill) => {
+    setCart(b.cart);
+    setDiscountRupees(b.discountRupees);
+    setPaymentMode(b.paymentMode);
+    handleDeleteHeldBill(b.id);
+    setShowHeldBills(false);
+    toast.success("Resumed held bill");
+  };
+
+  const handleDeleteHeldBill = (id: string) => {
+    if (!storeId) return;
+    try {
+      const updated = heldBills.filter((b) => b.id !== id);
+      localStorage.setItem(`cartpilot_held_bills:${storeId}`, JSON.stringify(updated));
+      setHeldBills(updated);
+    } catch {}
+  };
+
+  const handleAskDiscountApproval = async () => {
+    if (!storeId || discountPaise <= 0) return;
+    try {
+      setWaitingDiscountApproval(true);
+      const req = await platformApi.createApprovalRequest(storeId, {
+        kind: "discount_over_limit",
+        amount_paise: discountPaise,
+        payload: {
+          cart_sig: sig,
+          discount_paise: discountPaise,
+          items_count: cart.length,
+        },
+      });
+      toast.info("Approval requested from owner. Waiting for decision...");
+      const reqId = req.id;
+
+      const timer = setInterval(async () => {
+        try {
+          const check = await platformApi.getApprovalRequest(storeId, reqId);
+          if (check.status === "approved") {
+            clearInterval(timer);
+            setWaitingDiscountApproval(false);
+            setDiscountApprovalId(reqId);
+            toast.success("Discount approved by owner!");
+          } else if (check.status === "rejected") {
+            clearInterval(timer);
+            setWaitingDiscountApproval(false);
+            toast.error(
+              check.decision_note
+                ? `Discount rejected: ${check.decision_note}`
+                : "Discount rejected by owner"
+            );
+          } else if (check.status === "expired") {
+            clearInterval(timer);
+            setWaitingDiscountApproval(false);
+            toast.error("Approval request expired");
+          }
+        } catch {}
+      }, 5000);
+    } catch (err: any) {
+      setWaitingDiscountApproval(false);
+      toast.error(err.message || "Could not create approval request");
+    }
+  };
 
   const loadStoreConfig = async (sId: string) => {
     try {
@@ -425,6 +544,8 @@ export default function PosScreen() {
     setUpiConfirmed(false);
     setUpiRef("");
     setQuote(null);
+    setDiscountApprovalId(null);
+    setWaitingDiscountApproval(false);
   };
 
   const handleCompleteSale = async () => {
@@ -438,6 +559,7 @@ export default function PosScreen() {
       client_txn_id: clientTxnId,
       payment_mode: paymentMode,
       discount_paise: billDiscount,
+      approval_id: discountApprovalId || undefined,
       upi_confirmed: paymentMode === "upi" ? upiConfirmed : false,
       payment_ref: paymentMode === "upi" ? upiRef.trim() || undefined : undefined,
     };
@@ -611,7 +733,9 @@ export default function PosScreen() {
 
   return (
     <StoreAdminLayout>
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start pb-12">
+      <div className="space-y-4 pb-12">
+        <NewOrderAlert compact={true} />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: scanner, search, quick grid */}
         <div className="lg:col-span-7 space-y-4">
           <Card className="border-slate-200 dark:border-slate-800 shadow-sm bg-white dark:bg-slate-900">
@@ -782,7 +906,27 @@ export default function PosScreen() {
                   </Badge>
                 )}
               </CardTitle>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                {heldBills.length > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs bg-amber-50 text-amber-900 border-amber-300 font-bold"
+                    onClick={() => setShowHeldBills(true)}
+                  >
+                    Held ({heldBills.length})
+                  </Button>
+                )}
+                {cart.length > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs text-slate-700"
+                    onClick={handleHoldBill}
+                  >
+                    Hold
+                  </Button>
+                )}
                 <Badge variant="secondary" className="font-mono text-xs">
                   {cart.length} line{cart.length !== 1 ? "s" : ""}
                 </Badge>
@@ -864,9 +1008,24 @@ export default function PosScreen() {
                       />
                     </div>
                     {!isManager && discountPaise > storeConfig.max_staff_discount_paise && (
-                      <p className="text-[11px] text-amber-600">
-                        Staff can give up to {rupees(storeConfig.max_staff_discount_paise)}. Ask the owner or manager for more.
-                      </p>
+                      <div className="flex items-center justify-between text-[11px] text-amber-800 bg-amber-50 p-2 rounded-lg border border-amber-200">
+                        <span>Staff limit is {rupees(storeConfig.max_staff_discount_paise)}.</span>
+                        {discountApprovalId ? (
+                          <span className="text-emerald-700 font-bold flex items-center gap-1">
+                            <CheckCircle className="w-3.5 h-3.5" /> Approved
+                          </span>
+                        ) : waitingDiscountApproval ? (
+                          <span className="font-semibold text-amber-800 animate-pulse">Waiting for owner…</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleAskDiscountApproval}
+                            className="font-bold underline text-amber-900 hover:text-amber-950"
+                          >
+                            Ask owner
+                          </button>
+                        )}
+                      </div>
                     )}
                     {billRoundOff !== 0 && (
                       <div className="flex justify-between text-slate-500">
@@ -1000,6 +1159,59 @@ export default function PosScreen() {
           </Card>
         </div>
       </div>
+      </div>
+
+      {/* Held Bills Dialog */}
+      <Dialog open={showHeldBills} onOpenChange={setShowHeldBills}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Held Bills ({heldBills.length})</DialogTitle>
+            <DialogDescription>
+              Resume an earlier bill to quote current prices and complete payment.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2.5 py-2 text-xs">
+            {heldBills.length === 0 ? (
+              <p className="text-slate-400 py-6 text-center">No bills on hold.</p>
+            ) : (
+              heldBills.map((b) => (
+                <div
+                  key={b.id}
+                  className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <span className="font-bold text-slate-900 block">
+                      Held at {b.heldAt} · {b.cart.length} item{b.cart.length !== 1 ? "s" : ""}
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      Est. {rupees(b.estimatedTotalPaise)} · Mode: {b.paymentMode.toUpperCase()}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      onClick={() => handleResumeHeldBill(b)}
+                      className="h-8 bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs"
+                    >
+                      Resume
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => handleDeleteHeldBill(b.id)}
+                      className="h-8 text-rose-600 hover:text-rose-700 hover:bg-rose-50 text-xs"
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Loose goods: by weight or by rupees */}
       <Dialog open={!!weighingProduct} onOpenChange={(open) => !open && setWeighingProduct(null)}>
@@ -1263,9 +1475,9 @@ export default function PosScreen() {
       <Dialog open={!!returnSale} onOpenChange={(open) => !open && setReturnSale(null)}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Return or void bill {rupees(returnSale?.total_paise || 0)}</DialogTitle>
+            <DialogTitle>Return or cancel bill {rupees(returnSale?.total_paise || 0)}</DialogTitle>
             <p className="text-xs text-slate-500">
-              Return: customer brings items back (within 30 days). Void: the bill was a mistake (same day, nothing returned yet).
+              Return: customer brings items back (within 30 days). Cancel: the bill was a mistake (same day, nothing returned yet).
             </p>
           </DialogHeader>
           <div className="space-y-2">
@@ -1313,7 +1525,7 @@ export default function PosScreen() {
           </div>
           <DialogFooter className="gap-2">
             <Button variant="outline" disabled={returnBusy} onClick={() => submitReturn("void")}>
-              Void whole bill
+              Cancel whole bill
             </Button>
             <Button className="bg-emerald-600 hover:bg-emerald-700 text-white" disabled={returnBusy} onClick={() => submitReturn("return")}>
               Record return

@@ -31,6 +31,13 @@ from backend.orders.routes_customer import router as platform_customer_orders_ro
 from backend.orders.routes_store import router as platform_store_orders_router
 from backend.procurement.routes import router as platform_procurement_router
 from backend.ops_agent.routes import router as platform_ops_agent_router
+from backend.storeapp.today import router as storeapp_today_router
+from backend.storeapp.money import router as storeapp_money_router
+from backend.storeapp.stock import router as storeapp_stock_router
+from backend.storeapp.buying import router as storeapp_buying_router
+from backend.storeapp.approvals import router as storeapp_approvals_router
+from backend.storeapp.staff import router as storeapp_staff_router
+from backend.storeapp.ask import router as storeapp_ask_router
 
 
 
@@ -187,6 +194,13 @@ app.include_router(platform_customer_orders_router)
 app.include_router(platform_store_orders_router)
 app.include_router(platform_procurement_router)
 app.include_router(platform_ops_agent_router)
+app.include_router(storeapp_today_router)
+app.include_router(storeapp_money_router)
+app.include_router(storeapp_stock_router)
+app.include_router(storeapp_buying_router)
+app.include_router(storeapp_approvals_router)
+app.include_router(storeapp_staff_router)
+app.include_router(storeapp_ask_router)
 
 # Mount Remote Model Context Protocol (MCP) Servers
 from backend.mcp_server import buyer_mcp, merchant_mcp
