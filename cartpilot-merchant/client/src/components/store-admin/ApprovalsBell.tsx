@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { Check, X, AlertTriangle, ShieldAlert, Clock } from "lucide-react";
+import { Check, X, AlertTriangle, Bell, Clock } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -104,13 +104,15 @@ export function ApprovalsBell({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="relative p-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-        title="Approvals & Pending Requests"
-        aria-label="Approvals"
+        className={`relative w-8 h-8 rounded-lg grid place-items-center transition-colors ${
+          count > 0 ? "text-slate-800 hover:bg-slate-100" : "text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+        }`}
+        title={count > 0 ? `${count} request${count > 1 ? "s" : ""} waiting for your OK` : "Requests"}
+        aria-label="Requests"
       >
-        <ShieldAlert className="w-5 h-5 text-slate-700" />
+        <Bell className="w-[18px] h-[18px]" />
         {count > 0 && (
-          <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold grid place-items-center animate-pulse">
+          <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold grid place-items-center ring-2 ring-white">
             {count}
           </span>
         )}
@@ -121,7 +123,7 @@ export function ApprovalsBell({
           <SheetHeader className="p-4 border-b border-slate-100 bg-slate-50/50">
             <div className="flex items-center justify-between">
               <SheetTitle className="text-base font-bold text-slate-900">
-                Approvals & Action Items
+                Requests
               </SheetTitle>
               {count > 0 && (
                 <span className="text-xs font-semibold bg-rose-100 text-rose-800 px-2 py-0.5 rounded-full">
@@ -130,7 +132,7 @@ export function ApprovalsBell({
               )}
             </div>
             <SheetDescription className="text-xs text-slate-500">
-              Staff discount exceptions, cancel requests, and suggestions needing your sign-off.
+              Things waiting for your OK: staff discounts above the limit, bill cancels and returns, and assistant suggestions.
             </SheetDescription>
           </SheetHeader>
 
@@ -138,8 +140,8 @@ export function ApprovalsBell({
             {items.length === 0 ? (
               <div className="py-12 text-center text-slate-400">
                 <Check className="w-10 h-10 mx-auto text-emerald-500 mb-2 opacity-80" />
-                <p className="text-sm font-semibold text-slate-700">All clear</p>
-                <p className="text-xs text-slate-500 mt-1">No pending staff requests or flagged items.</p>
+                <p className="text-sm font-semibold text-slate-700">Nothing waiting</p>
+                <p className="text-xs text-slate-500 mt-1">When staff ask for your OK, it shows up here.</p>
               </div>
             ) : (
               items.map((it) => (

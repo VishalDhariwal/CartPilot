@@ -322,7 +322,7 @@ def fix_stock(
             remove_qty = abs(req.qty)
             if remove_qty == 0:
                 raise PlatformError("Quantity to remove must be greater than zero")
-            m_type = "EXPIRY" if "expire" in reason_clean.lower() else "DAMAGE"
+            m_type = "EXPIRED" if "expire" in reason_clean.lower() else "DAMAGE"
 
             record_movement(
                 conn,
@@ -512,7 +512,7 @@ def get_stock_movements(
             plain = f"Customer returned {delta_str}"
         elif m_type == "DAMAGE":
             plain = f"Written off damaged {delta_str}"
-        elif m_type == "EXPIRY":
+        elif m_type == "EXPIRED":
             plain = f"Written off expired {delta_str}"
         elif m_type == "ADJUSTMENT_COUNT":
             plain = f"{actor} fixed stock {delta_str}"

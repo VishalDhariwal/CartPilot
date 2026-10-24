@@ -37,11 +37,12 @@ from backend.storeapp.stock import router as storeapp_stock_router
 from backend.storeapp.buying import router as storeapp_buying_router
 from backend.storeapp.approvals import router as storeapp_approvals_router
 from backend.storeapp.staff import router as storeapp_staff_router
-from backend.storeapp.ask import router as storeapp_ask_router
+from backend.copilot.routes import router as copilot_ask_router
 from backend.storeapp.issues_ratings import router as storeapp_issues_ratings_router
 from backend.storeapp.push import router as storeapp_push_router
 from backend.customers.addresses import router as customer_addresses_router, customer_me_router
 from backend.storeapp.export import router as storeapp_export_router
+from backend.storeapp.ledger import router as storeapp_ledger_router
 from backend.core.ratelimit import RateLimitMiddleware
 
 # Sentry Error Tracking (Spec 13 §5.2)
@@ -228,12 +229,13 @@ app.include_router(storeapp_stock_router)
 app.include_router(storeapp_buying_router)
 app.include_router(storeapp_approvals_router)
 app.include_router(storeapp_staff_router)
-app.include_router(storeapp_ask_router)
+app.include_router(copilot_ask_router)
 app.include_router(storeapp_issues_ratings_router)
 app.include_router(storeapp_push_router)
 app.include_router(customer_addresses_router)
 app.include_router(customer_me_router)
 app.include_router(storeapp_export_router)
+app.include_router(storeapp_ledger_router)
 
 
 @app.get("/healthz", tags=["Health"])
@@ -291,6 +293,16 @@ def readyz():
                     failures.append("outbox_backlog_excessive")
     except Exception:
         failures.append("worker_or_outbox_check_failed")
+
+    # 5. Copilot safety self-test (Spec 14 §6.3)
+    try:
+        from backend.copilot.executor import is_copilot_configured, run_copilot_self_test
+        if is_copilot_configured():
+            c_status = run_copilot_self_test()
+            if c_status.get("status") == "unsafe":
+                failures.append(f"copilot_unsafe: {c_status.get('reason')}")
+    except Exception as e:
+        failures.append(f"copilot_check_failed: {str(e)[:50]}")
 
     if failures:
         return JSONResponse(status_code=503, content={"ok": False, "failures": failures})

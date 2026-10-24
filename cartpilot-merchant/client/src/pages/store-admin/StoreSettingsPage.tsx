@@ -16,7 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { platformApi } from "@/lib/api/platform";
+import { platformApi, getAuthToken } from "@/lib/api/platform";
 import { useActiveStoreId } from "@/lib/activeStore";
 import { useStaffAuth, hasRole } from "@/contexts/AuthContext";
 import { playOrderChime } from "@/hooks/useOrderInbox";
@@ -138,7 +138,7 @@ export default function StoreSettingsPage() {
     if (!storeId) return;
     try {
       setDownloadingExport(type);
-      const token = localStorage.getItem("cartpilot_staff_token") || localStorage.getItem("token");
+      const token = getAuthToken();
       const headers: Record<string, string> = {};
       if (token) headers["Authorization"] = `Bearer ${token}`;
 

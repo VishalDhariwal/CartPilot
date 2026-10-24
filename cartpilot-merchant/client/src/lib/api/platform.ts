@@ -609,6 +609,43 @@ export const platformApi = {
     });
   },
 
+  // Ask CartPilot Copilot (Spec 14 §8)
+  async askCopilot(storeId: string, question: string, conversationId?: string) {
+    return apiRequest(`/api/stores/${storeId}/ask`, {
+      method: "POST",
+      body: JSON.stringify({ question, conversation_id: conversationId }),
+    });
+  },
+  async getCopilotConversations(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/ask/conversations`);
+  },
+  async getCopilotConversationMessages(storeId: string, conversationId: string) {
+    return apiRequest(`/api/stores/${storeId}/ask/conversations/${conversationId}`);
+  },
+  async deleteCopilotConversation(storeId: string, conversationId: string) {
+    return apiRequest(`/api/stores/${storeId}/ask/conversations/${conversationId}`, {
+      method: "DELETE",
+    });
+  },
+  async submitCopilotFeedback(storeId: string, messageId: string, helpful: boolean, note?: string) {
+    return apiRequest(`/api/stores/${storeId}/ask/messages/${messageId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify({ helpful, note }),
+    });
+  },
+  async getCopilotSchema(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/ask/schema`);
+  },
+  async getCopilotStatus(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/ask/status`);
+  },
+  async setCopilotConsent(storeId: string, enabled: boolean) {
+    return apiRequest(`/api/stores/${storeId}/ask/consent`, {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    });
+  },
+
   // Products Add / Lookup / Archive / Restore (Spec 13 §1 & §2)
   async lookupProducts(storeId: string, params: { ean?: string; q?: string }) {
     const qs = new URLSearchParams();

@@ -254,7 +254,7 @@ export default function TodayPage() {
           >
             {isOnline ? (
               <>
-                <Wifi className="w-3.5 h-3.5 text-emerald-600" /> Synced
+                <Wifi className="w-3.5 h-3.5 text-emerald-600" /> Online
               </>
             ) : (
               <>

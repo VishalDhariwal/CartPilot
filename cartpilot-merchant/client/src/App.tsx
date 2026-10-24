@@ -15,6 +15,7 @@ import PosScreen from "./pages/store-admin/PosScreen";
 import OnboardingWizard from "./pages/store-admin/OnboardingWizard";
 import TodayPage from "./pages/store-admin/TodayPage";
 import StockPage from "./pages/store-admin/StockPage";
+import StockLedgerPage from "./pages/store-admin/StockLedgerPage";
 import MoneyPage from "./pages/store-admin/MoneyPage";
 import BuyingPage from "./pages/store-admin/BuyingPage";
 import OnlineShopPage from "./pages/store-admin/OnlineShopPage";
@@ -22,6 +23,7 @@ import StaffPage from "./pages/store-admin/StaffPage";
 import StoreSettingsPage from "./pages/store-admin/StoreSettingsPage";
 import StoreOrdersBoard from "./pages/store-admin/StoreOrdersBoard";
 import OpsAgentInboxPage from "./pages/store-admin/OpsAgentInboxPage";
+import AskPage from "./pages/store-admin/AskPage";
 import StoreAdminLayout, { RequireStoreRole } from "./pages/store-admin/StoreAdminLayout";
 import FakeRazorpayCheckout from "./pages/checkout/FakeRazorpayCheckout";
 
@@ -92,12 +94,14 @@ const AdminToday = adminPage("/store-admin", TodayPage);
 const AdminPos = adminPage("/store-admin/pos", PosScreen);
 const AdminOrders = adminPage("/store-admin/orders", StoreOrdersBoard);
 const AdminStock = adminPage("/store-admin/stock", StockPage);
+const AdminStockLedger = adminPage("/store-admin/stock-ledger", StockLedgerPage);
 const AdminMoney = adminPage("/store-admin/money", MoneyPage);
 const AdminBuying = adminPage("/store-admin/buying", BuyingPage);
 const AdminOnlineShop = adminPage("/store-admin/online-shop", OnlineShopPage);
 const AdminStaff = adminPage("/store-admin/staff", StaffPage);
 const AdminSettings = adminPage("/store-admin/settings", StoreSettingsPage);
 const AdminOps = adminPage("/store-admin/ops", OpsAgentInboxPage);
+const AdminAsk = adminPage("/store-admin/ask", AskPage);
 
 // One persistent layout per area: the header/sidebar stays mounted while pages change,
 // so navigation doesn't flash or refetch the chrome.
@@ -106,9 +110,11 @@ function StoreAdminRoutes() {
     <RequireStaff>
       <StoreAdminLayout>
         <Switch>
+          <Route path="/store-admin/ask" component={AdminAsk} />
           <Route path="/store-admin/pos" component={AdminPos} />
           <Route path="/store-admin/orders" component={AdminOrders} />
           <Route path="/store-admin/stock" component={AdminStock} />
+          <Route path="/store-admin/stock-ledger" component={AdminStockLedger} />
           <Route path="/store-admin/money" component={AdminMoney} />
           <Route path="/store-admin/buying" component={AdminBuying} />
           <Route path="/store-admin/online-shop" component={AdminOnlineShop} />

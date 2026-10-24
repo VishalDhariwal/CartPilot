@@ -38,6 +38,7 @@ services:
     environment:
       - PORT=8000
       - DATABASE_URL=postgresql://postgres:postgres@db:5432/cartpilot
+      - COPILOT_DATABASE_URL=postgresql://cartpilot_copilot:cartpilot_copilot_secret_pass@db:5432/cartpilot
     depends_on:
       db:
         condition: service_healthy
