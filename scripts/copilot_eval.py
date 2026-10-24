@@ -23,12 +23,12 @@ load_dotenv(BASE_DIR / ".env")
 
 from backend.copilot.executor import execute_copilot_query, is_copilot_configured
 from backend.copilot.service import process_ask_question
-from backend.core.db import transaction
+from backend.core.db import system_transaction
 
 
 def _get_demo_store() -> Tuple[str, str]:
     """Finds an active store and tenant for evaluation."""
-    with transaction(bypass_rls=True) as conn:
+    with system_transaction() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT id, tenant_id FROM stores WHERE active = true ORDER BY created_at ASC LIMIT 1;")
             row = cur.fetchone()

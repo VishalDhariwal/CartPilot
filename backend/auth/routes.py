@@ -19,7 +19,7 @@ from backend.core.auth import (
     verify_password,
 )
 from backend.core.config import get_settings
-from backend.core.db import transaction
+from backend.core.db import customer_transaction, system_transaction, transaction
 from backend.core.errors import ConflictError, ForbiddenError, NotFoundError, PlatformError, UnauthorizedError
 from backend.core.ids import new_id
 
@@ -82,43 +82,24 @@ def staff_signup(req: StaffSignupRequest):
     leg_name = req.legal_name or biz_name
     pw_hash = hash_password(req.password)
 
-    with transaction(bypass_rls=True) as conn:
+    with transaction() as conn:
         with conn.cursor() as cur:
-            # Check for existing email
-            cur.execute("SELECT id FROM users WHERE email = %s;", (req.email.lower(),))
-            if cur.fetchone():
-                raise ConflictError("An account with this email already exists", code="EMAIL_ALREADY_EXISTS")
-
-            # Insert tenant
-            cur.execute(
-                """
-                INSERT INTO tenants (id, name, legal_name, gstin, status)
-                VALUES (%s, %s, %s, %s, %s)
-                RETURNING id, name, legal_name, status, created_at;
-                """,
-                (tenant_id, biz_name, leg_name, req.gstin, tenant_status),
-            )
-            tenant_row = cur.fetchone()
-
-            # Insert user
-            cur.execute(
-                """
-                INSERT INTO users (id, email, phone, password_hash, name, is_platform_admin)
-                VALUES (%s, %s, %s, %s, %s, %s)
-                RETURNING id, email, phone, name, is_platform_admin, created_at;
-                """,
-                (user_id, req.email.lower(), req.phone, pw_hash, req.name, False),
-            )
-            user_row = cur.fetchone()
-
-            # Insert owner membership (store_id NULL applies to all stores of the tenant)
-            cur.execute(
-                """
-                INSERT INTO memberships (id, user_id, tenant_id, store_id, role)
-                VALUES (%s, %s, %s, NULL, 'owner');
-                """,
-                (membership_id, user_id, tenant_id),
-            )
+            try:
+                cur.execute(
+                    """
+                    SELECT auth.create_tenant_with_owner(
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                    ) AS res;
+                    """,
+                    (tenant_id, biz_name, leg_name, req.gstin, tenant_status, user_id, req.email.lower(), req.phone, pw_hash, req.name, membership_id),
+                )
+                res = cur.fetchone()["res"]
+                tenant_row = res["tenant"]
+                user_row = res["user"]
+            except Exception as e:
+                if "already exists" in str(e):
+                    raise ConflictError("An account with this email already exists", code="EMAIL_ALREADY_EXISTS")
+                raise
 
     token = create_access_token(subject=user_id, kind="staff")
     return AuthTokenResponse(
@@ -139,14 +120,13 @@ def staff_login(req: StaffLoginRequest):
     Staff / Owner login with email and password.
     Returns staff JWT token.
     """
-    with transaction(bypass_rls=True) as conn:
+    with transaction() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT id, email, phone, password_hash, name, is_platform_admin,
-                       COALESCE(token_version, 0) AS token_version,
-                       COALESCE(must_change_password, false) AS must_change_password
-                FROM users WHERE email = %s;
+                       token_version, must_change_password
+                FROM auth.find_staff_by_email(%s);
                 """,
                 (req.email.lower(),),
             )
@@ -175,7 +155,7 @@ def change_password(
     """
     User changes their own password. Clears must_change_password flag and updates token_version (Spec 13 §8).
     """
-    with transaction(bypass_rls=True) as conn:
+    with transaction(user_id=staff.user_id) as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT password_hash, token_version FROM users WHERE id = %s;", (staff.user_id,))
             user = cur.fetchone()
@@ -202,7 +182,7 @@ def logout_all_sessions(staff: StaffContext = Depends(current_staff)):
     """
     Invalidates all currently active JWT tokens for this staff member (Spec 13 §8).
     """
-    with transaction(bypass_rls=True) as conn:
+    with transaction(user_id=staff.user_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 "UPDATE users SET token_version = token_version + 1, updated_at = now() WHERE id = %s;",
@@ -221,24 +201,8 @@ def request_customer_otp(req: OtpRequest):
     settings = get_settings()
     phone = req.phone.strip()
 
-    with transaction(bypass_rls=True) as conn:
+    with transaction() as conn:
         with conn.cursor() as cur:
-            # Check rate limit (last 1 hour)
-            cur.execute(
-                """
-                SELECT COUNT(*) FROM otp_codes
-                WHERE phone = %s AND created_at > (now() - INTERVAL '1 hour');
-                """,
-                (phone,),
-            )
-            count = cur.fetchone()["count"]
-            if count >= 5:
-                raise PlatformError(
-                    code="RATE_LIMIT_EXCEEDED",
-                    message="Too many OTP requests for this phone number. Please wait an hour.",
-                    status_code=429,
-                )
-
             # Generate OTP code
             if settings.otp_dev_mode:
                 code = "123456"
@@ -248,13 +212,13 @@ def request_customer_otp(req: OtpRequest):
             code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
             expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
 
-            cur.execute(
-                """
-                INSERT INTO otp_codes (phone, code_hash, expires_at, attempts)
-                VALUES (%s, %s, %s, 0);
-                """,
-                (phone, code_hash, expires_at),
-            )
+            cur.execute("SELECT auth.request_otp(%s, %s, %s) AS ok;", (phone, code_hash, expires_at))
+            if not cur.fetchone()["ok"]:
+                raise PlatformError(
+                    code="RATE_LIMIT_EXCEEDED",
+                    message="Too many OTP requests for this phone number. Please wait an hour.",
+                    status_code=429,
+                )
 
     get_sms_sender().send_otp(phone, code)
     return {"message": "OTP sent successfully", "phone": phone}
@@ -273,59 +237,26 @@ def verify_customer_otp(req: OtpVerifyRequest):
 
     customer_id = new_id("cus")
 
-    with transaction(bypass_rls=True) as conn:
+    with transaction() as conn:
         with conn.cursor() as cur:
-            # In dev mode, '123456' is unconditionally accepted
-            is_valid = False
-            if settings.otp_dev_mode and code == "123456":
-                is_valid = True
-            else:
-                # Find latest active unexpired OTP for this phone
+            try:
                 cur.execute(
-                    """
-                    SELECT phone, code_hash, expires_at, attempts, created_at
-                    FROM otp_codes
-                    WHERE phone = %s AND expires_at > now()
-                    ORDER BY created_at DESC
-                    LIMIT 1
-                    FOR UPDATE;
-                    """,
-                    (phone,),
+                    "SELECT * FROM auth.verify_otp(%s, %s, %s, %s);",
+                    (phone, code, settings.otp_dev_mode, customer_id),
                 )
-                otp_row = cur.fetchone()
-                if not otp_row:
+                customer_row = cur.fetchone()
+            except Exception as e:
+                err_msg = str(e)
+                if "OTP_NOT_FOUND" in err_msg:
                     raise UnauthorizedError("No active OTP found. Please request a new code.", code="OTP_NOT_FOUND")
-
-                if otp_row["attempts"] >= 5:
+                elif "MAX_ATTEMPTS_EXCEEDED" in err_msg:
                     raise UnauthorizedError("Maximum OTP attempts exceeded. Please request a new code.", code="MAX_ATTEMPTS_EXCEEDED")
+                elif "INVALID_OTP" in err_msg:
+                    raise UnauthorizedError("Incorrect verification code", code="INVALID_OTP")
+                raise
 
-                submitted_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
-                if submitted_hash == otp_row["code_hash"]:
-                    is_valid = True
-                else:
-                    cur.execute(
-                        """
-                        UPDATE otp_codes
-                        SET attempts = attempts + 1
-                        WHERE phone = %s AND created_at = %s;
-                        """,
-                        (phone, otp_row["created_at"]),
-                    )
-
-            if not is_valid:
-                raise UnauthorizedError("Incorrect verification code", code="INVALID_OTP")
-
-            # Upsert customer record
-            cur.execute(
-                """
-                INSERT INTO customers (id, phone)
-                VALUES (%s, %s)
-                ON CONFLICT (phone) DO UPDATE SET updated_at = now()
-                RETURNING id, phone, name, email, default_address;
-                """,
-                (customer_id, phone),
-            )
-            customer_row = cur.fetchone()
+    token = create_access_token(subject=customer_row["id"], kind="customer")
+    return AuthTokenResponse(token=token, customer=dict(customer_row))
 
     token = create_access_token(subject=customer_row["id"], kind="customer")
     return AuthTokenResponse(token=token, customer=dict(customer_row))
@@ -342,9 +273,9 @@ def get_current_user_profile(token: str = Depends(get_token_from_credentials)):
     kind = payload.get("kind")
     subject_id = payload.get("sub")
 
-    with transaction(bypass_rls=True) as conn:
-        with conn.cursor() as cur:
-            if kind == "staff":
+    if kind == "staff":
+        with system_transaction() as conn:
+            with conn.cursor() as cur:
                 cur.execute(
                     """
                     SELECT id, email, phone, name, is_platform_admin, must_change_password, created_at
@@ -402,7 +333,9 @@ def get_current_user_profile(token: str = Depends(get_token_from_credentials)):
                     "stores": stores,
                 }
 
-            elif kind == "customer":
+    elif kind == "customer":
+        with customer_transaction(subject_id) as conn:
+            with conn.cursor() as cur:
                 cur.execute(
                     """
                     SELECT id, phone, name, email, default_address, created_at
@@ -419,8 +352,8 @@ def get_current_user_profile(token: str = Depends(get_token_from_credentials)):
                     "customer": dict(customer),
                 }
 
-            else:
-                raise UnauthorizedError("Unknown token kind")
+    else:
+        raise UnauthorizedError("Unknown token kind")
 
 
 @router.delete("/me")
@@ -435,7 +368,7 @@ def delete_customer_account(token: str = Depends(get_token_from_credentials)):
     if not customer_id:
         raise UnauthorizedError("Invalid token")
 
-    with transaction(bypass_rls=True) as conn:
+    with customer_transaction(customer_id) as conn:
         with conn.cursor() as cur:
             # Check for open orders
             cur.execute(

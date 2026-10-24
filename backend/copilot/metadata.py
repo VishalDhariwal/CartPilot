@@ -13,6 +13,7 @@ COPILOT_SCHEMA: Dict[str, Dict[str, Any]] = {
         "grain": "one row per item in this shop",
         "sensitivity": "mixed",
         "columns": [
+            {"name": "item_sku", "type": "text", "description": "Canonical SKU code (e.g. FLO-001-5KG). Use = after upper-casing or LIKE 'FLO-001-%'."},
             {"name": "item_name", "type": "text", "description": "Display name of the item. Use ILIKE '%term%'."},
             {"name": "brand", "type": "text", "description": "Brand name of the item."},
             {"name": "category", "type": "text", "description": "Category name."},
@@ -94,6 +95,7 @@ COPILOT_SCHEMA: Dict[str, Dict[str, Any]] = {
             {"name": "sale_date", "type": "date", "description": "Local date of the sale."},
             {"name": "hour", "type": "int", "description": "Hour of sale (0-23)."},
             {"name": "cashier_name", "type": "text", "description": "Staff cashier name. Use ILIKE."},
+            {"name": "item_sku", "type": "text", "description": "Canonical SKU code of the item sold (e.g. FLO-001-5KG)."},
             {"name": "item_name", "type": "text", "description": "Item name. Use ILIKE '%term%'."},
             {"name": "category", "type": "text", "description": "Category name."},
             {"name": "unit_label", "type": "text", "enum": ["kg", "L", "pcs"], "description": "Display unit: kg, L or pcs."},
@@ -145,6 +147,7 @@ COPILOT_SCHEMA: Dict[str, Dict[str, Any]] = {
         "columns": [
             {"name": "order_code", "type": "text", "description": "Order code linking to online_orders."},
             {"name": "order_date", "type": "date", "description": "Date order was placed."},
+            {"name": "item_sku", "type": "text", "description": "Canonical SKU code of the item ordered (e.g. FLO-001-5KG)."},
             {"name": "item_name", "type": "text", "description": "Item name at the time of purchase. Use ILIKE '%term%'."},
             {"name": "category", "type": "text", "description": "Category name."},
             {"name": "unit_label", "type": "text", "enum": ["kg", "L", "pcs"], "description": "Display unit: kg, L or pcs."},
@@ -167,6 +170,7 @@ COPILOT_SCHEMA: Dict[str, Dict[str, Any]] = {
         "columns": [
             {"name": "changed_at", "type": "timestamptz", "description": "Local timestamp when stock change occurred."},
             {"name": "change_date", "type": "date", "description": "Local date of the stock movement."},
+            {"name": "item_sku", "type": "text", "description": "Canonical SKU code of the item affected (e.g. FLO-001-5KG)."},
             {"name": "item_name", "type": "text", "description": "Item name. Use ILIKE '%term%'."},
             {"name": "unit_label", "type": "text", "enum": ["kg", "L", "pcs"], "description": "Display unit: kg, L or pcs."},
             {"name": "change_qty", "type": "numeric", "unit": "kg/L/pcs", "description": "Delta in stock in display units (positive for additions, negative for reductions)."},
@@ -211,6 +215,7 @@ COPILOT_SCHEMA: Dict[str, Dict[str, Any]] = {
             {"name": "received_at", "type": "timestamptz", "description": "Local timestamp of receipt."},
             {"name": "received_date", "type": "date", "description": "Local date when stock arrived."},
             {"name": "supplier_name", "type": "text", "description": "Name of supplier. Use ILIKE."},
+            {"name": "item_sku", "type": "text", "description": "Canonical SKU code of the item received (e.g. FLO-001-5KG)."},
             {"name": "item_name", "type": "text", "description": "Item name. Use ILIKE '%term%'."},
             {"name": "unit_label", "type": "text", "enum": ["kg", "L", "pcs"], "description": "Display unit: kg, L or pcs."},
             {"name": "qty", "type": "numeric", "unit": "kg/L/pcs", "description": "Quantity received in display units."},

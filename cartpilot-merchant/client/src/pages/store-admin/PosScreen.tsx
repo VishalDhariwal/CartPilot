@@ -51,6 +51,7 @@ interface CartLine {
   name: string;
   brand?: string;
   ean?: string;
+  sku?: string;
   unit: string;
   priceUnitQty: number;
   pricePaise: number;
@@ -75,7 +76,7 @@ interface CompletedSale {
   txnId: string;
   offline: boolean;
   paymentMode: string;
-  lines: Array<{ name: string; qty: number; unit: string; line_total_paise: number }>;
+  lines: Array<{ name: string; sku?: string; qty: number; unit: string; line_total_paise: number }>;
   itemsTotalPaise: number;
   discountPaise: number;
   roundOffPaise: number;
@@ -115,6 +116,8 @@ export default function PosScreen() {
     upi_vpa: string | null;
     upi_payee_name?: string;
     max_staff_discount_paise: number;
+    print_sku_on_receipt?: boolean;
+    settings?: Record<string, any>;
     role?: string;
   }>({ upi_vpa: null, max_staff_discount_paise: 500 });
   const isManager = storeConfig.role === "owner" || storeConfig.role === "manager";
@@ -392,6 +395,7 @@ export default function PosScreen() {
           name: product.name,
           brand: product.brand,
           ean: product.ean,
+          sku: product.store_sku || product.sku,
           unit: "piece",
           priceUnitQty: 1,
           pricePaise: product.price_paise,
@@ -438,6 +442,7 @@ export default function PosScreen() {
         name: weighingProduct.name,
         brand: weighingProduct.brand,
         ean: weighingProduct.ean,
+        sku: weighingProduct.store_sku || weighingProduct.sku,
         unit: weighingProduct.unit || "g",
         priceUnitQty: unitQty,
         pricePaise: price,
@@ -579,7 +584,13 @@ export default function PosScreen() {
         txnId: clientTxnId,
         offline: false,
         paymentMode,
-        lines: (sale.items || []).map((it: any) => ({ name: it.product_name, qty: it.qty, unit: it.unit, line_total_paise: it.line_total_paise })),
+        lines: (sale.items || []).map((it: any, idx: number) => ({
+          name: it.product_name,
+          sku: cart[idx]?.sku || it.sku || it.store_sku,
+          qty: it.qty,
+          unit: it.unit,
+          line_total_paise: it.line_total_paise,
+        })),
         itemsTotalPaise: sale.items_total_paise ?? sale.total_paise,
         discountPaise: sale.discount_paise || 0,
         roundOffPaise: sale.round_off_paise || 0,
@@ -619,7 +630,13 @@ export default function PosScreen() {
             txnId: clientTxnId,
             offline: true,
             paymentMode,
-            lines: cart.map((l) => ({ name: l.name, qty: l.qty, unit: l.unit, line_total_paise: l.lineTotalPaise })),
+            lines: cart.map((l) => ({
+              name: l.name,
+              sku: l.sku,
+              qty: l.qty,
+              unit: l.unit,
+              line_total_paise: l.lineTotalPaise,
+            })),
             itemsTotalPaise: billItemsTotal,
             discountPaise: billDiscount,
             roundOffPaise: billRoundOff,
@@ -810,7 +827,12 @@ export default function PosScreen() {
                               </Badge>
                             )}
                           </div>
-                          <div className="text-xs text-slate-500 mt-0.5">
+                          <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                            {(item.store_sku || item.sku) && (
+                              <span className="font-mono text-[10px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-1 py-0.2 rounded">
+                                {item.store_sku || item.sku}
+                              </span>
+                            )}
                             {item.brand && `${item.brand} • `}In stock: {stockLabel(item)}
                           </div>
                         </div>
@@ -1614,7 +1636,10 @@ export default function PosScreen() {
               {lastCompletedSale.lines.map((l: any, i: number) => (
                 <tr key={i} style={{ borderBottom: "1px dashed #ccc" }}>
                   <td style={{ padding: "2px 0", maxWidth: "120px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {l.name}
+                    <div>{l.name}</div>
+                    {(storeConfig.print_sku_on_receipt || storeConfig.settings?.print_sku_on_receipt) && (l.sku || l.store_sku) && (
+                      <div style={{ fontSize: "8px", color: "#555", fontFamily: "monospace" }}>{l.sku || l.store_sku}</div>
+                    )}
                   </td>
                   <td style={{ textAlign: "right", padding: "2px 0" }}>{formatQty(l.qty, l.unit)}</td>
                   <td style={{ textAlign: "right", padding: "2px 0" }}>{rupees(l.line_total_paise)}</td>

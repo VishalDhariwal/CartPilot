@@ -106,9 +106,9 @@ def search_catalog(
     Enforces Data Privacy Invariant I6: never exposes wholesale cost_paise or internal on_hand.
     """
     try:
-        from backend.core.db import transaction
+        from backend.core.db import public_transaction
         from backend.marketplace.search import search_marketplace
-        with transaction(bypass_rls=True) as conn:
+        with public_transaction() as conn:
             store_slug = None
             if store_id:
                 with conn.cursor() as cur:
@@ -225,8 +225,8 @@ def get_product(
     Retrieve specifications, pricing, and live availability for a specific SKU or product_id.
     """
     try:
-        from backend.core.db import transaction
-        with transaction(bypass_rls=True) as conn:
+        from backend.core.db import public_transaction
+        with public_transaction() as conn:
             with conn.cursor() as cur:
                 clauses = ["(ls.product_id = %s OR ls.product_id ILIKE %s)"]
                 params: list = [sku, f"%{sku}%"]
@@ -317,8 +317,8 @@ def propose_cart(
     store_name = "Physical Store"
     store_slug = ""
     try:
-        from backend.core.db import transaction
-        with transaction(bypass_rls=True) as conn:
+        from backend.core.db import public_transaction
+        with public_transaction() as conn:
             with conn.cursor() as cur:
                 if resolved_store_id:
                     cur.execute("SELECT id, name, slug FROM stores WHERE id = %s OR slug = %s LIMIT 1;", (resolved_store_id, resolved_store_id))
@@ -494,8 +494,8 @@ def add_item_to_cart(
     image_url = ""
 
     try:
-        from backend.core.db import transaction
-        with transaction(bypass_rls=True) as conn:
+        from backend.core.db import public_transaction
+        with public_transaction() as conn:
             with conn.cursor() as cur:
                 clauses = ["(product_id = %s OR product_id ILIKE %s)"]
                 params: list = [sku, f"%{sku}%"]
@@ -597,8 +597,9 @@ def checkout(
     if not order_items:
         return {"error": "No items provided for checkout."}
 
+    from backend.core.db import public_transaction
     # Resolve store slug
-    with transaction(bypass_rls=True) as conn:
+    with public_transaction() as conn:
         with conn.cursor() as cur:
             if store_id:
                 cur.execute("SELECT slug FROM stores WHERE id = %s OR slug = %s LIMIT 1;", (store_id, store_id))
@@ -639,9 +640,9 @@ def check_order_status(order_id: str) -> Dict[str, Any]:
     since anyone holding an order id could otherwise collect someone else's order).
     """
     try:
-        from backend.core.db import transaction
+        from backend.core.db import system_transaction
         from backend.orders.service import get_order_details
-        with transaction(bypass_rls=True) as conn:
+        with system_transaction() as conn:
             details = get_order_details(conn, order_id=order_id)
             return {
                 "order_id": details["id"],

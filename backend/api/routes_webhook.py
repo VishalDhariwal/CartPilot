@@ -43,8 +43,8 @@ async def razorpay_webhook(request: Request):
         event_id = f"{event}_{_entity_id}_{payload.get('created_at', '')}"
 
     # Durable Provider Event Idempotency Check using processed_webhooks (§9.4)
-    from backend.core.db import transaction
-    with transaction(bypass_rls=True) as conn:
+    from backend.core.db import system_transaction
+    with system_transaction() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -83,7 +83,7 @@ async def razorpay_webhook(request: Request):
         if target_order_id and str(target_order_id).startswith("ord_"):
             if event in ["payment.captured", "payment_link.paid", "order.paid"]:
                 from backend.orders.service import handle_payment_captured
-                with transaction(bypass_rls=True) as conn:
+                with system_transaction() as conn:
                     handle_payment_captured(
                         conn,
                         razorpay_order_id=order_id or target_order_id,
@@ -93,7 +93,7 @@ async def razorpay_webhook(request: Request):
                 return {"status": "ok", "processed": "platform_order_captured"}
             elif event == "payment.failed":
                 from backend.orders.service import handle_payment_failed
-                with transaction(bypass_rls=True) as conn:
+                with system_transaction() as conn:
                     handle_payment_failed(
                         conn,
                         razorpay_order_id=order_id or target_order_id,

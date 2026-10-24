@@ -9,7 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
 from backend.core.config import get_settings
-from backend.core.db import transaction
+from backend.core.db import customer_transaction, system_transaction, transaction
 from backend.core.errors import ForbiddenError, NotFoundError, UnauthorizedError
 
 logger = logging.getLogger("cartpilot.auth")
@@ -162,14 +162,13 @@ def current_staff(token: str = Depends(get_token_from_credentials)) -> StaffCont
     if not user_id:
         raise UnauthorizedError("Token missing subject identifier", code="INVALID_TOKEN")
 
-    with transaction(bypass_rls=True) as conn:
+    with transaction() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT id, email, phone, name, is_platform_admin,
-                       COALESCE(token_version, 0) AS token_version,
-                       COALESCE(must_change_password, false) AS must_change_password
-                FROM users WHERE id = %s;
+                       token_version, must_change_password
+                FROM auth.find_staff_by_id(%s);
                 """,
                 (user_id,),
             )
@@ -186,7 +185,7 @@ def current_staff(token: str = Depends(get_token_from_credentials)) -> StaffCont
             cur.execute(
                 """
                 SELECT tenant_id, store_id, role
-                FROM memberships WHERE user_id = %s;
+                FROM auth.get_user_memberships(%s);
                 """,
                 (user_id,),
             )
@@ -216,7 +215,7 @@ def current_customer(token: str = Depends(get_token_from_credentials)) -> Custom
     if not customer_id:
         raise UnauthorizedError("Token missing customer identifier", code="INVALID_TOKEN")
 
-    with transaction(bypass_rls=True) as conn:
+    with customer_transaction(customer_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -264,7 +263,7 @@ def require_store_access(roles: Optional[Set[str]] = None):
                 detail={"code": "PASSWORD_CHANGE_REQUIRED", "message": "Password change required before accessing the system."},
             )
 
-        with transaction(bypass_rls=True) as conn:
+        with system_transaction() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """

@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from fastapi import HTTPException
-from backend.core.db import transaction
+from backend.core.db import public_transaction
 from backend.marketplace.search import haversine_distance_km, search_marketplace
 
 
@@ -201,16 +201,14 @@ def process_assistant_chat(
         # Authoritative re-pricing from database (C16)
         cart_pids = [it.product_id for it in req.cart.items]
         prices: Dict[str, int] = {}
-        with transaction(bypass_rls=True) as conn:
+        with public_transaction() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT sp.product_id, sp.price_paise, sp.online_price_paise, sp.price_unit_qty,
-                           sp.pack_options, p.unit
-                    FROM store_products sp
-                    JOIN stores s ON s.id = sp.store_id
-                    JOIN products p ON p.id = sp.product_id
-                    WHERE sp.product_id = ANY(%s) AND (%s::text IS NULL OR s.slug = %s);
+                    SELECT product_id, price_paise, price_unit_qty,
+                           pack_options, unit
+                    FROM public_api.listings
+                    WHERE product_id = ANY(%s) AND (%s::text IS NULL OR store_slug = %s);
                     """,
                     (cart_pids, req.cart.store_slug, req.cart.store_slug),
                 )
@@ -251,7 +249,7 @@ def process_assistant_chat(
     stop_words = {"what", "give", "find", "show", "items", "some", "want", "need", "like", "under", "with", "from", "near"}
     keywords = [w for w in tokens if w not in stop_words]
 
-    with transaction(bypass_rls=True) as conn:
+    with public_transaction() as conn:
         candidates = _get_candidate_listings(
             conn,
             keywords=keywords,

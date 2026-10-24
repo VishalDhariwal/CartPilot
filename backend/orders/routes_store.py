@@ -105,7 +105,7 @@ def get_orders_inbox_summary(
 @router.get("")
 def list_store_orders(
     store_id: str = Path(...),
-    tab: Optional[str] = Query(None, description="Filter tab: new | packing | ready | done_today"),
+    tab: Optional[str] = Query(None, description="Filter tab: active | new | packing | ready | done_today"),
     status: Optional[str] = Query(None, description="Direct status filter"),
     q: Optional[str] = Query(None, description="Search by short code, customer name or phone"),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
@@ -125,6 +125,9 @@ def list_store_orders(
             conditions.append("o.status = 'PICKING'")
         elif t == "ready":
             conditions.append("o.status IN ('READY_FOR_PICKUP', 'OUT_FOR_DELIVERY')")
+        elif t == "active":
+            # live board: everything the shop still has to act on
+            conditions.append("o.status IN ('CONFIRMED', 'RESERVED', 'PICKING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY')")
         elif t == "done_today":
             conditions.append(
                 f"o.status IN ('COMPLETED', 'CANCELLED', 'EXPIRED') AND (COALESCE(o.updated_at, o.created_at) AT TIME ZONE '{store_tz}')::date = (now() AT TIME ZONE '{store_tz}')::date"

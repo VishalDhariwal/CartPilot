@@ -117,7 +117,7 @@ def _load(ctx: StoreContext, from_d: date, to_d: date, kind: str, q: Optional[st
         filters.append("m.type = ANY(%(types)s)")
         params["types"] = list(types)
     if q and q.strip():
-        filters.append("(p.name ILIKE %(q)s OR p.brand ILIKE %(q)s OR c.name ILIKE %(q)s OR s.name ILIKE %(q)s)")
+        filters.append("(sp.store_sku ILIKE %(q)s OR p.name ILIKE %(q)s OR p.brand ILIKE %(q)s OR c.name ILIKE %(q)s OR s.name ILIKE %(q)s)")
         params["q"] = f"%{q.strip()}%"
     where = " AND ".join(filters)
 
@@ -139,6 +139,7 @@ def _load(ctx: StoreContext, from_d: date, to_d: date, kind: str, q: Optional[st
         )
         SELECT m.id, m.type, m.qty_delta, m.balance_after, m.local_ts, m.ref_type, m.ref_id, m.reason,
                m.actor_type,
+               sp.store_sku AS item_sku,
                p.name AS item_name, p.brand, p.unit,
                u.name AS by_name,
                c.name AS customer_name,
@@ -148,6 +149,7 @@ def _load(ctx: StoreContext, from_d: date, to_d: date, kind: str, q: Optional[st
                s.name AS supplier_name
         FROM m
         JOIN products p ON p.id = m.product_id
+        LEFT JOIN store_products sp ON sp.store_id = m.store_id AND sp.product_id = m.product_id
         LEFT JOIN users u ON u.id = m.actor_id
         LEFT JOIN orders o ON m.ref_type = 'order' AND o.id = m.ref_id
         LEFT JOIN customers c ON c.id = o.customer_id
@@ -194,6 +196,7 @@ def _load(ctx: StoreContext, from_d: date, to_d: date, kind: str, q: Optional[st
             "id": r["id"],
             "date": ts.strftime("%Y-%m-%d"),
             "time": ts.strftime("%H:%M"),
+            "sku": r.get("item_sku") or "",
             "item": r["item_name"],
             "brand": r.get("brand") or "",
             "movement": TYPE_LABELS.get(r["type"], r["type"].replace("_", " ").title()),
@@ -241,10 +244,10 @@ def stock_ledger(
                 f"That's {total:,} rows. Pick a shorter date range (max {MAX_EXPORT_ROWS:,} rows per file).",
                 code="TOO_MANY_ROWS",
             )
-        headers = ["Date", "Time", "Item", "Brand", "Movement", "Channel", "Customer / Party", "Reference",
+        headers = ["Date", "Time", "SKU", "Item", "Brand", "Movement", "Channel", "Customer / Party", "Reference",
                    "Qty change", "Unit", "Stock after", "By", "Note"]
         data = [
-            [r["date"], r["time"], r["item"], r["brand"], r["movement"], r["channel"], r["party"], r["reference"],
+            [r["date"], r["time"], r["sku"], r["item"], r["brand"], r["movement"], r["channel"], r["party"], r["reference"],
              r["qty_change"], r["unit"], r["stock_after"], r["by"], r["note"]]
             for r in rows
         ]
@@ -253,7 +256,7 @@ def stock_ledger(
                         ["Movements", summary["total"]], ["", ""], ["Movement", "Count"]]
         summary_rows += [[b["movement"], b["movements"]] for b in summary["by_type"]]
         content = build_xlsx([
-            ("Ledger", headers, data, [11, 7, 30, 16, 22, 10, 26, 16, 11, 6, 11, 16, 36]),
+            ("Ledger", headers, data, [11, 7, 18, 30, 16, 22, 10, 26, 16, 11, 6, 11, 16, 36]),
             ("Summary", ["Stock ledger", ""], summary_rows, [22, 28]),
         ])
         fname = f"stock-ledger_{from_d.isoformat()}_to_{to_d.isoformat()}.xlsx"

@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Path
 from pydantic import BaseModel, Field
 
 from backend.core.auth import CustomerContext, current_customer
-from backend.core.db import transaction
+from backend.core.db import customer_transaction
 from backend.core.errors import NotFoundError
 from backend.core.ids import new_id
 
@@ -24,7 +24,7 @@ class AddressCreateUpdateRequest(BaseModel):
 @router.get("")
 def list_addresses(cust: CustomerContext = Depends(current_customer)):
     """List all saved delivery addresses for the logged-in customer."""
-    with transaction(bypass_rls=True) as conn:
+    with customer_transaction(cust.customer_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -43,7 +43,7 @@ def list_addresses(cust: CustomerContext = Depends(current_customer)):
 def create_address(req: AddressCreateUpdateRequest, cust: CustomerContext = Depends(current_customer)):
     """Add a new delivery address."""
     addr_id = new_id("addr")
-    with transaction(bypass_rls=True) as conn:
+    with customer_transaction(cust.customer_id) as conn:
         with conn.cursor() as cur:
             if req.is_default:
                 cur.execute(
@@ -91,7 +91,7 @@ def update_address(
     cust: CustomerContext = Depends(current_customer),
 ):
     """Update an existing delivery address."""
-    with transaction(bypass_rls=True) as conn:
+    with customer_transaction(cust.customer_id) as conn:
         with conn.cursor() as cur:
             if req.is_default:
                 cur.execute(
@@ -137,7 +137,7 @@ def update_address(
 @router.delete("/{address_id}")
 def delete_address(address_id: str = Path(...), cust: CustomerContext = Depends(current_customer)):
     """Delete a saved delivery address."""
-    with transaction(bypass_rls=True) as conn:
+    with customer_transaction(cust.customer_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 "DELETE FROM customer_addresses WHERE id = %s AND customer_id = %s RETURNING id;",
@@ -156,7 +156,7 @@ def get_customer_regulars(cust: CustomerContext = Depends(current_customer)):
     """
     Top 10 products purchased by this customer in completed orders over the last 90 days (Spec 13 §10.1).
     """
-    with transaction(bypass_rls=True) as conn:
+    with customer_transaction(cust.customer_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -194,7 +194,7 @@ def delete_customer_profile(cust: CustomerContext = Depends(current_customer)):
     Anonymises customer profile after verifying no open orders exist (Spec 13 §10.4).
     """
     from backend.core.errors import PlatformError
-    with transaction(bypass_rls=True) as conn:
+    with customer_transaction(cust.customer_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """

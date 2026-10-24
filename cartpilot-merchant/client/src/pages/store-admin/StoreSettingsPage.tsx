@@ -10,6 +10,9 @@ import {
   CheckCircle2,
   Volume2,
   Share2,
+  Tag,
+  RefreshCw,
+  Plus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,6 +47,14 @@ export default function StoreSettingsPage() {
 
   // Receipt & Printer
   const [receiptFooter, setReceiptFooter] = useState("Thank you for shopping with us!");
+  const [printSkuOnReceipt, setPrintSkuOnReceipt] = useState(false);
+
+  // SKU Management State (Spec 15 §B)
+  const [skuCategories, setSkuCategories] = useState<any[]>([]);
+  const [newCatCode, setNewCatCode] = useState("");
+  const [newCatLabel, setNewCatLabel] = useState("");
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [regeneratingSkus, setRegeneratingSkus] = useState(false);
 
   // Owner WhatsApp & Notifications
   const [ownerWhatsapp, setOwnerWhatsapp] = useState("");
@@ -180,9 +191,15 @@ export default function StoreSettingsPage() {
       setUpiVpa(s.upi_vpa || "");
       setUpiPayeeName(s.upi_payee_name || "");
       setReceiptFooter(s.receipt_footer || "Thank you for shopping with us!");
+      setPrintSkuOnReceipt(Boolean(s.print_sku_on_receipt));
       setOwnerWhatsapp(s.owner_whatsapp || "");
       setEveningSummaryHour((s.evening_summary_hour ?? 21).toString());
       setCloseDayReminder(s.close_day_reminder ?? true);
+
+      try {
+        const catRes = await platformApi.getSkuCategories(storeId);
+        setSkuCategories(catRes.categories || []);
+      } catch {}
     } catch (err: any) {
       toast.error(err.message || "Failed to load store settings");
     } finally {
@@ -193,6 +210,46 @@ export default function StoreSettingsPage() {
   useEffect(() => {
     loadSettings();
   }, [loadSettings]);
+
+  const handleSaveCategory = async () => {
+    if (!storeId || !isOwner) return;
+    const code = newCatCode.trim().toUpperCase();
+    const label = newCatLabel.trim();
+    if (!code || code.length !== 3) {
+      toast.error("Category code must be exactly 3 uppercase letters");
+      return;
+    }
+    if (!label) {
+      toast.error("Category label cannot be empty");
+      return;
+    }
+    setSavingCategory(true);
+    try {
+      await platformApi.upsertSkuCategory(storeId, { category_code: code, label });
+      toast.success(`Category ${code} saved!`);
+      setNewCatCode("");
+      setNewCatLabel("");
+      const catRes = await platformApi.getSkuCategories(storeId);
+      setSkuCategories(catRes.categories || []);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to save category");
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleRegenerateSkus = async () => {
+    if (!storeId || !isOwner) return;
+    setRegeneratingSkus(true);
+    try {
+      const res = await platformApi.regenerateMissingSkus(storeId);
+      toast.success(`Generated SKUs for ${res.count || 0} products`);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to regenerate SKUs");
+    } finally {
+      setRegeneratingSkus(false);
+    }
+  };
 
   const handleSave = async () => {
     if (!storeId || !isOwner) return;
@@ -221,6 +278,7 @@ export default function StoreSettingsPage() {
           upi_vpa: upiVpa.trim(),
           upi_payee_name: upiPayeeName.trim(),
           receipt_footer: receiptFooter.trim(),
+          print_sku_on_receipt: printSkuOnReceipt,
           owner_whatsapp: cleanOwnerWhatsapp,
           evening_summary_hour: summaryHr,
           close_day_reminder: closeDayReminder,
@@ -409,10 +467,114 @@ export default function StoreSettingsPage() {
               className="text-xs"
             />
           </div>
+
+          <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl">
+            <div>
+              <span className="font-bold text-slate-900 block">Print SKU on customer receipts</span>
+              <span className="text-slate-500 text-[11px]">
+                Prints small item SKU code directly under each product name on the counter receipt.
+              </span>
+            </div>
+            <Switch
+              checked={printSkuOnReceipt}
+              disabled={!isOwner}
+              onCheckedChange={setPrintSkuOnReceipt}
+              className="data-[state=checked]:bg-teal-700"
+            />
+          </div>
         </CardContent>
       </Card>
 
-      {/* 4. Owner WhatsApp & Alerts */}
+      {/* 4. SKU Codes & Categories (Spec 15 §B) */}
+      <Card className="border-slate-200 rounded-2xl shadow-sm">
+        <CardHeader className="pb-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <CardTitle className="text-base font-bold flex items-center gap-2">
+              <Tag className="w-4 h-4 text-teal-700" />
+              SKU Codes & Categories
+            </CardTitle>
+            <CardDescription className="text-xs text-slate-500">
+              Manage 3-letter SKU prefix categories, edit category names, or generate missing SKUs across inventory.
+            </CardDescription>
+          </div>
+          {isOwner && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={regeneratingSkus}
+              onClick={handleRegenerateSkus}
+              className="text-xs font-bold gap-1.5 self-start sm:self-auto border-teal-200 text-teal-900 hover:bg-teal-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${regeneratingSkus ? "animate-spin" : ""}`} />
+              {regeneratingSkus ? "Generating..." : "Regenerate SKUs for items without one"}
+            </Button>
+          )}
+        </CardHeader>
+        <CardContent className="pt-4 space-y-4 text-xs">
+          {/* Add / Edit Category Code */}
+          {isOwner && (
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+              <span className="font-bold text-slate-800 block text-xs">Add or Update Category Prefix</span>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <Input
+                  placeholder="CODE (e.g. SNK)"
+                  maxLength={3}
+                  value={newCatCode}
+                  onChange={(e) => setNewCatCode(e.target.value.toUpperCase())}
+                  className="font-mono uppercase text-xs sm:w-28"
+                />
+                <Input
+                  placeholder="Category label (e.g. Snacks & Namkeen)"
+                  value={newCatLabel}
+                  onChange={(e) => setNewCatLabel(e.target.value)}
+                  className="text-xs flex-1"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={savingCategory || !newCatCode.trim() || !newCatLabel.trim()}
+                  onClick={handleSaveCategory}
+                  className="bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs shrink-0 gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Save Code
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Categories Table */}
+          <div className="border border-slate-200 rounded-xl overflow-hidden">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="text-left font-semibold px-3 py-2 w-24">Prefix</th>
+                  <th className="text-left font-semibold px-3 py-2">Category Label</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {skuCategories.length === 0 ? (
+                  <tr>
+                    <td colSpan={2} className="px-3 py-4 text-center text-slate-400">
+                      No SKU categories configured.
+                    </td>
+                  </tr>
+                ) : (
+                  skuCategories.map((c) => (
+                    <tr key={c.category_code} className="hover:bg-slate-50/60">
+                      <td className="px-3 py-2 font-mono font-bold text-teal-800">{c.category_code}</td>
+                      <td className="px-3 py-2 text-slate-700 font-medium">{c.label}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 5. Owner WhatsApp & Alerts */}
       <Card className="border-slate-200 rounded-2xl shadow-sm">
         <CardHeader className="pb-3 border-b border-slate-100">
           <CardTitle className="text-base font-bold flex items-center gap-2">

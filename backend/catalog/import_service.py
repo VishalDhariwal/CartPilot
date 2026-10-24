@@ -169,12 +169,17 @@ def parse_and_match_csv(
             error_msg = None
 
             # Validation
+            raw_sku = (raw_row.get("sku") or "").strip().upper()
             if not name:
                 error_msg = "Product name is required"
             elif unit is None:
                 error_msg = f"Invalid unit '{raw_row.get('unit')}'. Use piece for packed items, kg or litre for loose items"
             elif cat_name not in cat_map:
                 error_msg = f"Category '{raw_row.get('category')}' not found. Please map to standard category."
+            elif raw_sku:
+                from backend.catalog.sku import validate_sku
+                if not validate_sku(raw_sku):
+                    error_msg = f"Invalid SKU format '{raw_sku}'. Must match CATEGORY-001-VARIANT"
 
             price_str = raw_row.get("price_rupees") or "0"
             price_paise = 0
@@ -429,6 +434,11 @@ def commit_import_job(
             else:
                 # Re-import never alters existing listing choices
                 listed = existing_sp["listed"]
+
+            # Assign canonical tenant SKU (Spec 15 §B4)
+            from backend.catalog.sku import assign_sku
+            assigned_sku = assign_sku(conn, tenant_id, product_id, sku_override=store_sku)
+            store_sku = assigned_sku
 
             cur.execute(
                 """

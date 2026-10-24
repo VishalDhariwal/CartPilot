@@ -109,9 +109,9 @@ def send_store_push_notification(store_id: str, title: str, body: str, url: str 
         return 0
 
     # Read active subscriptions
-    from backend.core.db import transaction
+    from backend.core.db import system_transaction
 
-    with transaction(bypass_rls=True) as conn:
+    with system_transaction() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -159,7 +159,7 @@ def send_store_push_notification(store_id: str, title: str, body: str, url: str 
 
     if endpoints_to_disable or endpoints_ok:
         try:
-            with transaction(bypass_rls=True) as conn:
+            with system_transaction() as conn:
                 with conn.cursor() as cur:
                     if endpoints_to_disable:
                         cur.execute(

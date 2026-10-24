@@ -93,7 +93,8 @@ def migrate_legacy_catalog(limit: Optional[int] = None) -> Dict[str, Any]:
         "enable_auto_po": True,
     })
 
-    with transaction(bypass_rls=True) as conn:
+    from backend.core.db import system_transaction
+    with system_transaction() as conn:
         with conn.cursor() as cur:
             # 1. Provision Demo Tenant
             cur.execute(

@@ -20,11 +20,21 @@ import {
   Archive,
   RotateCcw,
   Upload,
+  Copy,
+  Tag,
+  Barcode,
+  FolderInput,
+  LayoutList,
+  LayoutGrid,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Badge } from "@/components/ui/badge";
 import { AddItemSheet } from "@/components/store-admin/stock/AddItemSheet";
 import { CsvImportSheet } from "@/components/store-admin/stock/CsvImportSheet";
 import {
@@ -79,8 +89,16 @@ export default function StockPage() {
     out: 0,
     not_selling: 0,
     expiring: 0,
+    online_off: 0,
+    archived: 0,
   });
   const [loading, setLoading] = useState(true);
+
+  // View Mode & Pagination
+  const [viewMode, setViewMode] = useState<"table" | "cards">("table");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [totalItems, setTotalItems] = useState(0);
 
   // Item Panel Drawer
   const [selectedItem, setSelectedItem] = useState<any | null>(null);
@@ -104,6 +122,22 @@ export default function StockPage() {
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
   const [submittingBulk, setSubmittingBulk] = useState(false);
 
+  // Selection helpers
+  const isAllSelected = items.length > 0 && items.every((it) => selectedProductIds.includes(it.product_id));
+  const toggleSelectAll = () => {
+    if (isAllSelected) {
+      setSelectedProductIds([]);
+    } else {
+      setSelectedProductIds(items.map((it) => it.product_id));
+    }
+  };
+  const toggleSelectItem = (productId: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setSelectedProductIds((prev) =>
+      prev.includes(productId) ? prev.filter((id) => id !== productId) : [...prev, productId]
+    );
+  };
+
   // Add Item & Import Sheets
   const [addItemOpen, setAddItemOpen] = useState(false);
   const [csvImportOpen, setCsvImportOpen] = useState(false);
@@ -126,6 +160,17 @@ export default function StockPage() {
   const [editMaxOnline, setEditMaxOnline] = useState("");
   const [savingDetails, setSavingDetails] = useState(false);
 
+  // SKU Management State (Spec 15 §B)
+  const [itemSkuInfo, setItemSkuInfo] = useState<any | null>(null);
+  const [editSkuOpen, setEditSkuOpen] = useState(false);
+  const [newSkuInput, setNewSkuInput] = useState("");
+  const [skuEditReason, setSkuEditReason] = useState("");
+  const [submittingSkuEdit, setSubmittingSkuEdit] = useState(false);
+
+  const [moveFamilyOpen, setMoveFamilyOpen] = useState(false);
+  const [targetFamilyInput, setTargetFamilyInput] = useState("");
+  const [submittingMoveFamily, setSubmittingMoveFamily] = useState(false);
+
   const loadStock = useCallback(async () => {
     if (!storeId) return;
     setLoading(true);
@@ -133,20 +178,27 @@ export default function StockPage() {
       const res = await platformApi.getStockOverview(storeId, {
         filter: activeFilter,
         q: searchQuery.trim() || undefined,
-        limit: 100,
+        page,
+        limit: pageSize,
       });
       setItems(res.items || []);
+      setTotalItems(res.total || 0);
       if (res.tiles) setTiles(res.tiles);
     } catch (err: any) {
       toast.error(err.message || "Failed to load stock overview");
     } finally {
       setLoading(false);
     }
-  }, [storeId, activeFilter, searchQuery]);
+  }, [storeId, activeFilter, searchQuery, page, pageSize]);
 
   useEffect(() => {
     loadStock();
   }, [loadStock]);
+
+  // Reset page when filter or search changes
+  useEffect(() => {
+    setPage(1);
+  }, [activeFilter, searchQuery]);
 
   const openItemPanel = async (item: any) => {
     setSelectedItem(item);
@@ -167,20 +219,80 @@ export default function StockPage() {
       setEditBuffer(item.online_buffer != null ? String(item.online_buffer / f) : "");
       setEditMaxOnline(item.max_online_qty != null ? String(item.max_online_qty / f) : "");
     }
+    setItemSkuInfo(null);
     setPanelOpen(true);
 
     if (storeId) {
       setLoadingMovements(true);
       try {
-        const [movRes, batchRes] = await Promise.allSettled([
+        const [movRes, batchRes, skuRes] = await Promise.allSettled([
           platformApi.getStockMovements(storeId, item.product_id),
           platformApi.getStockBatches(storeId, item.product_id),
+          platformApi.getProductSku(storeId, item.product_id),
         ]);
         if (movRes.status === "fulfilled") setMovements(movRes.value.movements || []);
         if (batchRes.status === "fulfilled") setBatches(batchRes.value.batches || []);
+        if (skuRes.status === "fulfilled") setItemSkuInfo(skuRes.value || null);
       } finally {
         setLoadingMovements(false);
       }
+    }
+  };
+
+  const handleUpdateSku = async () => {
+    if (!storeId || !selectedItem || !isOwnerOrManager) return;
+    const sku = newSkuInput.trim().toUpperCase();
+    if (!sku) {
+      toast.error("SKU cannot be empty");
+      return;
+    }
+    setSubmittingSkuEdit(true);
+    try {
+      const res = await platformApi.updateProductSku(storeId, selectedItem.product_id, {
+        sku,
+        reason: skuEditReason.trim() || undefined,
+      });
+      toast.success(`SKU updated to ${res.sku}`);
+      setItemSkuInfo((prev: any) => ({ ...prev, sku: res.sku, status: res.status }));
+      setItems((prev) =>
+        prev.map((it) => (it.product_id === selectedItem.product_id ? { ...it, sku: res.sku } : it))
+      );
+      setEditSkuOpen(false);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update SKU");
+    } finally {
+      setSubmittingSkuEdit(false);
+    }
+  };
+
+  const handleMoveFamily = async () => {
+    if (!storeId || !selectedItem || !isOwnerOrManager) return;
+    const fam = targetFamilyInput.trim();
+    if (!fam) {
+      toast.error("Target Family ID or Name is required");
+      return;
+    }
+    setSubmittingMoveFamily(true);
+    try {
+      const res = await platformApi.moveProductFamily(storeId, {
+        product_id: selectedItem.product_id,
+        target_family_id: fam,
+      });
+      toast.success(`Moved to family! New SKU: ${res.new_sku}`);
+      setItemSkuInfo((prev: any) => ({
+        ...prev,
+        sku: res.new_sku,
+        family_id: res.family_id,
+        family_name: res.family_name,
+      }));
+      setItems((prev) =>
+        prev.map((it) => (it.product_id === selectedItem.product_id ? { ...it, sku: res.new_sku } : it))
+      );
+      setMoveFamilyOpen(false);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to move family");
+    } finally {
+      setSubmittingMoveFamily(false);
     }
   };
 
@@ -483,37 +595,335 @@ export default function StockPage() {
           </button>
         </div>
 
-        <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 absolute left-2.5 top-2.5 text-slate-400" />
-          <Input
-            placeholder="Search item, brand, barcode..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-8 text-xs h-9 bg-white"
-          />
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:w-72">
+            <Search className="w-4 h-4 absolute left-2.5 top-2.5 text-slate-400" />
+            <Input
+              placeholder="Search item, brand, barcode..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-8 text-xs h-9 bg-white"
+            />
+          </div>
+          <div className="flex items-center rounded-lg border border-slate-200 bg-white p-0.5 shrink-0 shadow-xs">
+            <button
+              type="button"
+              title="Table View"
+              onClick={() => setViewMode("table")}
+              className={`p-1.5 rounded-md text-xs transition-colors ${
+                viewMode === "table" ? "bg-slate-900 text-white shadow-xs" : "text-slate-500 hover:text-slate-900"
+              }`}
+            >
+              <LayoutList className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              title="Cards View"
+              onClick={() => setViewMode("cards")}
+              className={`p-1.5 rounded-md text-xs transition-colors ${
+                viewMode === "cards" ? "bg-slate-900 text-white shadow-xs" : "text-slate-500 hover:text-slate-900"
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* 9.1 (3) Item Rows */}
+      {/* 9.1 (3) Items Section (Table View by Default) */}
       {loading ? (
         <div className="space-y-2">
-          {[1, 2, 3, 4, 5].map((n) => (
-            <div key={n} className="h-16 bg-white rounded-xl border border-slate-200 animate-pulse" />
+          {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+            <div key={n} className="h-14 bg-white rounded-xl border border-slate-200 animate-pulse" />
           ))}
         </div>
       ) : items.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center max-w-md mx-auto my-6 space-y-2">
+        <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center max-w-md mx-auto my-6 space-y-2 shadow-sm">
           <Package className="w-10 h-10 text-slate-300 mx-auto" />
           <h3 className="font-bold text-slate-900">No items match your filter</h3>
           <p className="text-xs text-slate-500">
             Try clearing the search query or selecting "All items".
           </p>
         </div>
+      ) : viewMode === "table" ? (
+        <div className="space-y-3">
+          {/* Desktop Table View */}
+          <div className="hidden md:block bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left border-collapse">
+                <thead className="bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th className="py-3 px-3 w-10 text-center">
+                      <Checkbox
+                        checked={isAllSelected}
+                        onCheckedChange={toggleSelectAll}
+                        aria-label="Select all items"
+                      />
+                    </th>
+                    <th className="py-3 px-4 font-semibold">Item & Brand</th>
+                    <th className="py-3 px-3 font-semibold">SKU</th>
+                    <th className="py-3 px-3 font-semibold">Category</th>
+                    <th className="py-3 px-3 font-semibold text-right">In Stock</th>
+                    <th className="py-3 px-3 font-semibold text-right">Counter Price</th>
+                    <th className="py-3 px-3 font-semibold text-right">Online Price</th>
+                    {isOwnerOrManager && (
+                      <th className="py-3 px-3 font-semibold text-right">Cost Price</th>
+                    )}
+                    <th className="py-3 px-3 font-semibold text-center">Online</th>
+                    <th className="py-3 px-4 font-semibold text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {items.map((it) => {
+                    const isOutOfStock = it.on_hand <= 0;
+                    const isLow =
+                      it.availability_state === "few_left" ||
+                      (it.on_hand > 0 &&
+                        it.on_hand < (it.unit === "g" || it.unit === "ml" ? 5000 : 10));
+                    const isSelected = selectedProductIds.includes(it.product_id);
+                    const isLoose = it.unit === "g" || it.unit === "ml";
+                    const unitLabel = isLoose ? (it.unit === "g" ? "kg" : "L") : "pc";
+                    const marginPct =
+                      it.price_paise && it.cost_paise != null
+                        ? Math.round(((it.price_paise - it.cost_paise) / it.price_paise) * 100)
+                        : null;
+
+                    return (
+                      <tr
+                        key={it.product_id}
+                        onClick={() => openItemPanel(it)}
+                        className={`group hover:bg-slate-50/80 cursor-pointer transition-colors ${
+                          isSelected ? "bg-teal-50/40" : ""
+                        }`}
+                      >
+                        <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                          <Checkbox
+                            checked={isSelected}
+                            onCheckedChange={() => toggleSelectItem(it.product_id)}
+                            aria-label={`Select ${it.name}`}
+                          />
+                        </td>
+                        <td className="py-3 px-4 min-w-[200px]">
+                          <div className="font-bold text-slate-900 group-hover:text-teal-700 transition-colors line-clamp-1">
+                            {it.name}
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            {it.brand && (
+                              <span className="text-xs text-slate-400 font-medium">
+                                {it.brand}
+                              </span>
+                            )}
+                            {it.ean && (
+                              <span className="text-[10px] text-slate-400 font-mono">
+                                · EAN: {it.ean}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          {it.sku ? (
+                            <span className="inline-flex items-center font-mono text-xs font-semibold text-teal-900 bg-teal-50 border border-teal-200/80 px-2 py-0.5 rounded shadow-xs">
+                              {it.sku}
+                            </span>
+                          ) : (
+                            <span className="text-slate-300 text-xs">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <Badge
+                            variant="outline"
+                            className="text-[11px] font-medium text-slate-600 bg-slate-50 border-slate-200"
+                          >
+                            {it.category_name || "General"}
+                          </Badge>
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          <div className="font-extrabold font-mono text-sm text-slate-900">
+                            {formatQty(it.on_hand, it.unit)}
+                          </div>
+                          <div className="flex items-center justify-end gap-1 mt-0.5">
+                            <span
+                              className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                isOutOfStock
+                                  ? "bg-rose-100 text-rose-800"
+                                  : isLow
+                                  ? "bg-amber-100 text-amber-900"
+                                  : "bg-emerald-50 text-emerald-800 border border-emerald-200/60"
+                              }`}
+                            >
+                              {isOutOfStock ? "Out of stock" : isLow ? "Running low" : "In stock"}
+                            </span>
+                            {it.nearest_expiry && (
+                              <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                Exp: {String(it.nearest_expiry).slice(0, 10)}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          <div className="font-mono font-bold text-slate-900">
+                            {rupees(it.price_paise)} / {unitLabel}
+                          </div>
+                          {it.mrp_paise > 0 && (
+                            <div className="text-[11px] text-slate-400 line-through">
+                              MRP {rupees(it.mrp_paise)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          {it.online_price_paise && it.online_price_paise !== it.price_paise ? (
+                            <span className="font-mono font-bold text-emerald-700">
+                              {rupees(it.online_price_paise)}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">Same as counter</span>
+                          )}
+                        </td>
+                        {isOwnerOrManager && (
+                          <td className="py-3 px-3 text-right whitespace-nowrap">
+                            <div className="font-mono text-slate-700 text-xs">
+                              {it.cost_paise != null ? rupees(it.cost_paise) : "—"}
+                            </div>
+                            {marginPct != null && (
+                              <span className="text-[10px] font-semibold text-emerald-600 block">
+                                {marginPct}% margin
+                              </span>
+                            )}
+                          </td>
+                        )}
+                        <td className="py-3 px-3 text-center whitespace-nowrap">
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1.5"
+                          >
+                            <Switch
+                              checked={Boolean(it.listed)}
+                              disabled={!isOwnerOrManager}
+                              onCheckedChange={() => handleToggleOnline(it)}
+                              className="data-[state=checked]:bg-teal-700"
+                            />
+                            <span className="text-[11px] font-semibold text-slate-600">
+                              {it.listed ? "Online" : "Off"}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 gap-1"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openItemPanel(it);
+                            }}
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                            Edit
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Mobile Fallback Card Rows (visible on small screens) */}
+          <div className="md:hidden bg-white border border-slate-200 rounded-2xl shadow-sm divide-y divide-slate-100 overflow-hidden">
+            {items.map((it) => {
+              const isOutOfStock = it.on_hand <= 0;
+              const isLow =
+                it.availability_state === "few_left" ||
+                (it.on_hand > 0 &&
+                  it.on_hand < (it.unit === "g" || it.unit === "ml" ? 5000 : 10));
+              return (
+                <div
+                  key={it.product_id}
+                  onClick={() => openItemPanel(it)}
+                  className="p-3.5 hover:bg-slate-50/80 cursor-pointer flex flex-col justify-between gap-2.5 transition-colors"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-bold text-sm text-slate-900 truncate">
+                          {it.name}
+                        </span>
+                        {it.brand && (
+                          <span className="text-[11px] text-slate-400 font-medium shrink-0">
+                            ({it.brand})
+                          </span>
+                        )}
+                      </div>
+                      {it.sku && (
+                        <div className="mt-0.5">
+                          <span className="inline-flex items-center font-mono text-[11px] font-semibold text-teal-850 bg-teal-50 border border-teal-200/60 px-1.5 py-0.2 rounded">
+                            {it.sku}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-sm font-extrabold font-mono text-slate-900">
+                        {formatQty(it.on_hand, it.unit)}
+                      </div>
+                      <span
+                        className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full mt-0.5 ${
+                          isOutOfStock
+                            ? "bg-rose-100 text-rose-800"
+                            : isLow
+                            ? "bg-amber-100 text-amber-900"
+                            : "bg-emerald-50 text-emerald-800"
+                        }`}
+                      >
+                        {isOutOfStock ? "Out of stock" : isLow ? "Running low" : "In stock"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-1 border-t border-slate-50 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 text-slate-500">
+                      <span className="font-mono font-bold text-slate-700">
+                        {it.unit === "g" || it.unit === "ml"
+                          ? `${rupees(it.price_paise)} / ${it.unit === "g" ? "kg" : "L"}`
+                          : `${rupees(it.price_paise)} / pc`}
+                      </span>
+                      {it.mrp_paise > 0 && (
+                        <span className="text-[11px] text-slate-400 line-through">
+                          MRP {rupees(it.mrp_paise)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex items-center gap-1.5"
+                    >
+                      <Switch
+                        checked={Boolean(it.listed)}
+                        disabled={!isOwnerOrManager}
+                        onCheckedChange={() => handleToggleOnline(it)}
+                        className="data-[state=checked]:bg-teal-700"
+                      />
+                      <span className="text-xs font-semibold text-slate-600">
+                        {it.listed ? "Online" : "Off"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       ) : (
+        /* Cards View */
         <div className="bg-white border border-slate-200 rounded-2xl shadow-sm divide-y divide-slate-100 overflow-hidden">
           {items.map((it) => {
             const isOutOfStock = it.on_hand <= 0;
-            const isLow = it.availability_state === "few_left" || (it.on_hand > 0 && it.on_hand < 3000);
+            const isLow =
+              it.availability_state === "few_left" ||
+              (it.on_hand > 0 &&
+                it.on_hand < (it.unit === "g" || it.unit === "ml" ? 5000 : 10));
             return (
               <div
                 key={it.product_id}
@@ -529,6 +939,13 @@ export default function StockPage() {
                       </span>
                     )}
                   </div>
+                  {it.sku && (
+                    <div className="mt-0.5">
+                      <span className="inline-flex items-center font-mono text-[11px] font-semibold text-teal-850 bg-teal-50 border border-teal-200/60 px-1.5 py-0.2 rounded">
+                        {it.sku}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-slate-500">
                     <span className="font-mono font-bold text-slate-700">
                       {it.unit === "g" || it.unit === "ml"
@@ -549,7 +966,6 @@ export default function StockPage() {
                 </div>
 
                 <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
-                  {/* Stock Quantity & Status Pill */}
                   <div className="text-right">
                     <div className="text-sm font-extrabold font-mono text-slate-900">
                       {formatQty(it.on_hand, it.unit)}
@@ -567,7 +983,6 @@ export default function StockPage() {
                     </span>
                   </div>
 
-                  {/* Online Switch */}
                   <div
                     onClick={(e) => e.stopPropagation()}
                     className="flex items-center gap-2 pl-3 border-l border-slate-100"
@@ -590,6 +1005,95 @@ export default function StockPage() {
         </div>
       )}
 
+      {/* Pagination & Count Controls */}
+      {!loading && totalItems > 0 && (
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 bg-white border border-slate-200 rounded-2xl shadow-xs text-xs text-slate-600">
+          <div className="flex flex-wrap items-center gap-3">
+            <span>
+              Showing{" "}
+              <span className="font-semibold text-slate-900">
+                {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, totalItems)}
+              </span>{" "}
+              of <span className="font-semibold text-slate-900">{totalItems}</span> items
+            </span>
+            <div className="flex items-center gap-1.5 pl-3 border-l border-slate-200">
+              <span className="text-slate-400">Rows per page:</span>
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="h-7 rounded-md border border-slate-200 bg-white px-2 py-0 text-xs font-semibold text-slate-700 cursor-pointer hover:border-slate-300"
+              >
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+                <option value={200}>200</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 px-2.5 text-xs font-semibold gap-1"
+              disabled={page <= 1 || loading}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              Previous
+            </Button>
+            <span className="px-2 text-xs font-semibold text-slate-700">
+              Page {page} of {Math.max(1, Math.ceil(totalItems / pageSize))}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 px-2.5 text-xs font-semibold gap-1"
+              disabled={page >= Math.ceil(totalItems / pageSize) || loading}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              Next
+              <ChevronRight className="w-3.5 h-3.5" />
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Bulk Selection Action Bar */}
+      {selectedProductIds.length > 0 && (
+        <div className="sticky bottom-4 z-20 flex items-center justify-between gap-3 px-4 py-2.5 bg-slate-900 text-white rounded-xl shadow-xl animate-in fade-in slide-in-from-bottom-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <span className="text-xs font-semibold">
+              {selectedProductIds.length} item{selectedProductIds.length === 1 ? "" : "s"} selected
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 text-xs text-slate-300 hover:text-white"
+              onClick={() => setSelectedProductIds([])}
+            >
+              Clear selection
+            </Button>
+            {isOwnerOrManager && (
+              <Button
+                size="sm"
+                className="h-7 text-xs font-bold bg-emerald-500 hover:bg-emerald-600 text-white gap-1"
+                onClick={() => setBulkPriceOpen(true)}
+              >
+                <DollarSign className="w-3.5 h-3.5" />
+                Change prices ({selectedProductIds.length})
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 9.1 (4) Item Panel Drawer */}
       <Sheet open={panelOpen} onOpenChange={setPanelOpen}>
         <SheetContent side="right" className="w-full sm:max-w-lg p-0 flex flex-col">
@@ -597,7 +1101,62 @@ export default function StockPage() {
             <SheetTitle className="text-base font-bold text-slate-900">
               {selectedItem?.name}
             </SheetTitle>
-            <SheetDescription className="text-xs text-slate-500">
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {itemSkuInfo?.sku ? (
+                <>
+                  <span className="font-mono text-xs font-bold text-teal-900 bg-teal-50 border border-teal-200/80 px-2 py-0.5 rounded shadow-xs">
+                    {itemSkuInfo.sku}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-[11px] text-slate-600 hover:text-slate-900"
+                    onClick={() => {
+                      navigator.clipboard.writeText(itemSkuInfo.sku);
+                      toast.success("SKU copied to clipboard");
+                    }}
+                  >
+                    <Copy className="w-3 h-3 mr-1" />
+                    Copy
+                  </Button>
+                  {isOwnerOrManager && (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={() => {
+                          setNewSkuInput(itemSkuInfo.sku);
+                          setSkuEditReason("");
+                          setEditSkuOpen(true);
+                        }}
+                      >
+                        <Tag className="w-3 h-3 mr-1" />
+                        Edit SKU
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={() => {
+                          setTargetFamilyInput(itemSkuInfo.family_id || itemSkuInfo.family_name || "");
+                          setMoveFamilyOpen(true);
+                        }}
+                      >
+                        <FolderInput className="w-3 h-3 mr-1" />
+                        Move Family
+                      </Button>
+                    </>
+                  )}
+                </>
+              ) : (
+                <span className="text-[11px] text-slate-400 font-mono">No SKU assigned</span>
+              )}
+            </div>
+            <SheetDescription className="text-xs text-slate-500 pt-1">
               Current stock: <strong>{selectedItem ? formatQty(selectedItem.on_hand, selectedItem.unit) : "—"}</strong>
               {" · "}
               Price: <strong>{selectedItem ? rupees(selectedItem.price_paise) : "—"}</strong>
@@ -614,6 +1173,46 @@ export default function StockPage() {
 
             {/* TAB: Details */}
             <TabsContent value="details" className="flex-1 overflow-y-auto p-4 space-y-4">
+              {itemSkuInfo && (
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                      <Barcode className="w-3.5 h-3.5 text-teal-700" />
+                      Product Family & SKU
+                    </span>
+                    {itemSkuInfo.status && (
+                      <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                        {itemSkuInfo.status}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">Family Name</span>
+                      <span className="font-medium text-slate-800">{itemSkuInfo.family_name || "—"}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">Category Code & Variant</span>
+                      <span className="font-mono text-slate-800">
+                        {itemSkuInfo.category_code || "—"} / {itemSkuInfo.variant || "—"}
+                      </span>
+                    </div>
+                  </div>
+                  {Array.isArray(itemSkuInfo.aliases) && itemSkuInfo.aliases.length > 0 && (
+                    <div className="pt-1.5 border-t border-slate-200/60 text-[11px]">
+                      <span className="text-[10px] text-slate-400 block mb-0.5">Scannable Aliases:</span>
+                      <div className="flex flex-wrap gap-1">
+                        {itemSkuInfo.aliases.map((al: any, idx: number) => (
+                          <span key={idx} className="font-mono text-[10px] bg-white border border-slate-200 px-1.5 py-0.5 rounded text-slate-600">
+                            {al.alias || al}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
@@ -1048,6 +1647,101 @@ export default function StockPage() {
         storeId={storeId}
         onImportCompleted={() => loadStock()}
       />
+
+      {/* Edit SKU Dialog (Spec 15 §B) */}
+      <Dialog open={editSkuOpen} onOpenChange={setEditSkuOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Tag className="w-4 h-4 text-teal-700" /> Edit Canonical SKU
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Update the unique SKU code for <strong>{selectedItem?.name}</strong>. The old code will be preserved as a scannable alias.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-xs">
+            <div className="space-y-1">
+              <Label className="font-bold text-slate-700">Canonical SKU Code</Label>
+              <Input
+                value={newSkuInput}
+                onChange={(e) => setNewSkuInput(e.target.value.toUpperCase())}
+                placeholder="e.g. FLO-001-5KG"
+                className="font-mono uppercase text-xs"
+              />
+              <span className="text-[11px] text-slate-400">Format: 3 letters - 3 digits - variant (e.g. FLO-001-5KG, GRO-002-LOOSE)</span>
+            </div>
+            <div className="space-y-1">
+              <Label className="font-bold text-slate-700">Reason for change (optional)</Label>
+              <Input
+                value={skuEditReason}
+                onChange={(e) => setSkuEditReason(e.target.value)}
+                placeholder="e.g. Rebranding, size correction, manufacturer code update"
+                className="text-xs"
+              />
+            </div>
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              variant="outline"
+              onClick={() => setEditSkuOpen(false)}
+              disabled={submittingSkuEdit}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleUpdateSku}
+              disabled={submittingSkuEdit}
+              className="bg-teal-700 hover:bg-teal-800 text-white font-bold"
+            >
+              {submittingSkuEdit ? "Saving..." : "Update SKU"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Move Family Dialog (Spec 15 §B) */}
+      <Dialog open={moveFamilyOpen} onOpenChange={setMoveFamilyOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <FolderInput className="w-4 h-4 text-teal-700" /> Move to Product Family
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Reassign <strong>{selectedItem?.name}</strong> to share a product code with other pack sizes of the same family.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-xs">
+            <div className="space-y-1">
+              <Label className="font-bold text-slate-700">Target Family ID or Name</Label>
+              <Input
+                value={targetFamilyInput}
+                onChange={(e) => setTargetFamilyInput(e.target.value)}
+                placeholder="e.g. fml_123abc or aashirvaad atta"
+                className="text-xs"
+              />
+              <span className="text-[11px] text-slate-400">
+                Enter the Family ID or the normalized family name of the target group.
+              </span>
+            </div>
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              variant="outline"
+              onClick={() => setMoveFamilyOpen(false)}
+              disabled={submittingMoveFamily}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleMoveFamily}
+              disabled={submittingMoveFamily}
+              className="bg-teal-700 hover:bg-teal-800 text-white font-bold"
+            >
+              {submittingMoveFamily ? "Moving..." : "Move Family"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Archive Item Confirmation Dialog (Spec 13 §2) */}
       <Dialog open={archiveDialogOpen} onOpenChange={setArchiveDialogOpen}>

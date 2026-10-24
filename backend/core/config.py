@@ -9,12 +9,24 @@ load_dotenv()
 
 class Settings:
     def __init__(self):
-        # Database URLs
+        # Database URLs (Role-Based Multi-Pool Architecture)
         self.database_url: str = os.getenv(
-            "DATABASE_URL", "postgresql://cartpilot_app:cartpilot_pass@localhost:5432/cartpilot"
+            "DATABASE_URL", "postgresql://cartpilot_app:cartpilot_app_secret_pass@localhost:5432/cartpilot"
+        )
+        self.database_customer_url: str = os.getenv(
+            "DATABASE_CUSTOMER_URL", "postgresql://cp_customer:cp_customer_secret_pass@localhost:5432/cartpilot"
+        )
+        self.database_public_url: str = os.getenv(
+            "DATABASE_PUBLIC_URL", "postgresql://cp_public:cp_public_secret_pass@localhost:5432/cartpilot"
+        )
+        self.database_system_url: str = os.getenv(
+            "DATABASE_SYSTEM_URL", "postgresql://cp_system:cp_system_secret_pass@localhost:5432/cartpilot"
         )
         self.database_admin_url: Optional[str] = os.getenv(
-            "DATABASE_ADMIN_URL", os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/cartpilot")
+            "DATABASE_ADMIN_URL", "postgresql://cp_migrator:cp_migrator_secret_pass@localhost:5432/cartpilot"
+        )
+        self.context_hmac_key: str = os.getenv(
+            "CONTEXT_HMAC_KEY", "c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01"
         )
         self.db_pool_max: int = int(os.getenv("DB_POOL_MAX", "20"))
         self.test_database_url: Optional[str] = os.getenv("TEST_DATABASE_URL")

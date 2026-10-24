@@ -17,6 +17,7 @@ interface LedgerRow {
   id: string;
   date: string;
   time: string;
+  sku?: string;
   item: string;
   brand: string;
   movement: string;
@@ -241,6 +242,7 @@ export default function StockLedgerPage() {
             <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
               <tr>
                 <th className="text-left font-semibold px-4 py-2">When</th>
+                <th className="text-left font-semibold px-3 py-2">SKU</th>
                 <th className="text-left font-semibold px-3 py-2">Item</th>
                 <th className="text-left font-semibold px-3 py-2">Movement</th>
                 <th className="text-left font-semibold px-3 py-2">Customer / Party</th>
@@ -252,7 +254,7 @@ export default function StockLedgerPage() {
             <tbody className="divide-y divide-slate-100">
               {!loading && rows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                  <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
                     No stock movements in this period.
                   </td>
                 </tr>
@@ -261,6 +263,15 @@ export default function StockLedgerPage() {
                 <tr key={r.id} className="hover:bg-slate-50/60">
                   <td className="px-4 py-2.5 whitespace-nowrap text-slate-600">
                     {fmtDate(r.date)} <span className="text-slate-400">{r.time}</span>
+                  </td>
+                  <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs font-semibold text-teal-800">
+                    {r.sku ? (
+                      <span className="bg-teal-50 border border-teal-200/60 px-1.5 py-0.5 rounded">
+                        {r.sku}
+                      </span>
+                    ) : (
+                      <span className="text-slate-300">—</span>
+                    )}
                   </td>
                   <td className="px-3 py-2.5">
                     <div className="font-medium text-slate-900">{r.item}</div>
@@ -302,9 +313,14 @@ export default function StockLedgerPage() {
               <div className="flex justify-between gap-3">
                 <div className="min-w-0">
                   <div className="font-medium text-slate-900 truncate">{r.item}</div>
-                  <div className="text-xs text-slate-500">
-                    {r.movement}
-                    {r.party ? ` · ${r.party}` : ""}
+                  <div className="text-xs text-slate-500 flex items-center gap-1.5 flex-wrap mt-0.5">
+                    {r.sku && (
+                      <span className="font-mono text-[10px] font-bold text-teal-800 bg-teal-50 border border-teal-200/60 px-1 py-0.2 rounded">
+                        {r.sku}
+                      </span>
+                    )}
+                    <span>{r.movement}</span>
+                    {r.party ? <span>· {r.party}</span> : null}
                   </div>
                 </div>
                 <div className={`text-right tabular-nums font-semibold ${r.qty_change < 0 ? "text-rose-700" : "text-emerald-700"}`}>

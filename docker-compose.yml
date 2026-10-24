@@ -37,7 +37,12 @@ services:
       - .env
     environment:
       - PORT=8000
-      - DATABASE_URL=postgresql://postgres:postgres@db:5432/cartpilot
+      - DATABASE_URL=postgresql://cartpilot_app:cartpilot_app_secret_pass@db:5432/cartpilot
+      - DATABASE_CUSTOMER_URL=postgresql://cp_customer:cp_customer_secret_pass@db:5432/cartpilot
+      - DATABASE_PUBLIC_URL=postgresql://cp_public:cp_public_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - DATABASE_ADMIN_URL=postgresql://cp_migrator:cp_migrator_secret_pass@db:5432/cartpilot
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
       - COPILOT_DATABASE_URL=postgresql://cartpilot_copilot:cartpilot_copilot_secret_pass@db:5432/cartpilot
     depends_on:
       db:
@@ -62,12 +67,14 @@ services:
     env_file:
       - .env
     environment:
-      - DATABASE_URL=postgresql://postgres:postgres@db:5432/cartpilot
+      - DATABASE_URL=postgresql://cartpilot_app:cartpilot_app_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import sys; from backend.core.db import transaction; conn=transaction(bypass_rls=True).__enter__(); cur=conn.cursor(); cur.execute(\"SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM worker_heartbeats WHERE name='main'\"); r=cur.fetchone(); sys.exit(0 if r and r['age'] is not None and float(r['age']) < 90 else 1)"]
+      test: ["CMD", "python", "-c", "import sys; from backend.core.db import system_transaction; conn=system_transaction().__enter__(); cur=conn.cursor(); cur.execute(\"SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM worker_heartbeats WHERE name='main'\"); r=cur.fetchone(); sys.exit(0 if r and r['age'] is not None and float(r['age']) < 90 else 1)"]
       interval: 20s
       timeout: 5s
       retries: 3

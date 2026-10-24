@@ -798,5 +798,36 @@ export const platformApi = {
       body: JSON.stringify(data),
     });
   },
+
+  // SKU Management (Spec 15 §B)
+  async getProductSku(storeId: string, productId: string) {
+    return apiRequest(`/api/stores/${storeId}/products/${productId}/sku`);
+  },
+  async updateProductSku(storeId: string, productId: string, data: { sku: string; reason?: string }) {
+    return apiRequest(`/api/stores/${storeId}/products/${productId}/sku`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+  },
+  async moveProductFamily(storeId: string, data: { product_id: string; target_family_id: string }) {
+    return apiRequest(`/api/stores/${storeId}/sku/move-family`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async getSkuCategories(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/sku-categories`);
+  },
+  async upsertSkuCategory(storeId: string, data: { category_code: string; label: string }) {
+    return apiRequest(`/api/stores/${storeId}/sku-categories`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async regenerateMissingSkus(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/sku/regenerate-missing`, {
+      method: "POST",
+    });
+  },
 };
 

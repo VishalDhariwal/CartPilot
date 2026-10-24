@@ -70,7 +70,21 @@ interface OrderCardProps {
   storeName?: string;
   onTransition: (orderId: string, nextStatus: string, payload?: any) => Promise<void>;
   onCancel: (orderId: string, reason: string) => Promise<void>;
+  /** Just arrived on the live board: highlighted for a few seconds */
+  isNew?: boolean;
 }
+
+/** One small tag per stage, instead of tabs */
+export const STAGE: Record<string, { label: string; tag: string; bar: string }> = {
+  CONFIRMED: { label: "New", tag: "bg-rose-600 text-white", bar: "border-t-rose-500" },
+  RESERVED: { label: "New · pay at store", tag: "bg-rose-600 text-white", bar: "border-t-rose-500" },
+  PICKING: { label: "Packing", tag: "bg-amber-100 text-amber-900", bar: "border-t-amber-400" },
+  READY_FOR_PICKUP: { label: "Ready", tag: "bg-emerald-100 text-emerald-800", bar: "border-t-emerald-500" },
+  OUT_FOR_DELIVERY: { label: "On the way", tag: "bg-sky-100 text-sky-800", bar: "border-t-sky-500" },
+  COMPLETED: { label: "Done", tag: "bg-slate-100 text-slate-600", bar: "border-t-slate-200" },
+  CANCELLED: { label: "Cancelled", tag: "bg-slate-100 text-slate-500", bar: "border-t-slate-200" },
+  EXPIRED: { label: "Payment timed out", tag: "bg-slate-100 text-slate-500", bar: "border-t-slate-200" },
+};
 
 function timeAgo(dateString: string): { label: string; minutes: number } {
   const diffMs = Date.now() - new Date(dateString).getTime();
@@ -100,6 +114,7 @@ export function OrderCard({
   storeName = "our shop",
   onTransition,
   onCancel,
+  isNew = false,
 }: OrderCardProps) {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
@@ -312,7 +327,11 @@ export function OrderCard({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm hover:shadow transition-shadow flex flex-col justify-between gap-4">
+    <div
+      className={`bg-white rounded-2xl border border-slate-200 border-t-4 ${STAGE[order.status]?.bar || "border-t-slate-200"} p-4 shadow-sm hover:shadow transition-all duration-500 flex flex-col justify-between gap-4 ${
+        isNew ? "ring-2 ring-rose-400 ring-offset-2 animate-[pulse_1.2s_ease-in-out_3]" : ""
+      }`}
+    >
       {/* 1. Header */}
       <div>
         <div className="flex items-center justify-between gap-2">
@@ -337,6 +356,11 @@ export function OrderCard({
                 </>
               )}
             </span>
+            {STAGE[order.status] && (
+              <span className={`text-[11px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${STAGE[order.status].tag}`}>
+                {STAGE[order.status].label}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">

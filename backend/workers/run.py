@@ -33,11 +33,11 @@ def process_scheduled_ops_scans(last_store_scan_time: Dict[str, float]) -> None:
     Compliant actions are auto-executed per autonomy guardrails.
     """
     try:
-        from backend.core.db import transaction
+        from backend.core.db import system_transaction
         from backend.ops_agent.service import get_or_create_policy, scan_and_generate_actions
 
         now = time.time()
-        with transaction(bypass_rls=True) as conn:
+        with system_transaction() as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT id, tenant_id FROM stores WHERE status = 'live';")
                 stores = cur.fetchall()
@@ -72,10 +72,10 @@ def process_markdown_reversions() -> None:
     Periodically checks and reverts active markdowns that have passed ends_at (C6).
     """
     try:
-        from backend.core.db import transaction
+        from backend.core.db import system_transaction
         from backend.ops_agent.service import revert_expired_markdowns
 
-        with transaction(bypass_rls=True) as conn:
+        with system_transaction() as conn:
             reverted = revert_expired_markdowns(conn)
             if reverted:
                 logger.info(f"Reverted {len(reverted)} expired markdowns")
@@ -170,8 +170,8 @@ def run_worker_loop():
         # 7. Worker Heartbeat upsert (every <= 10s)
         if now - last_heartbeat_time >= HEARTBEAT_INTERVAL:
             try:
-                from backend.core.db import transaction
-                with transaction(bypass_rls=True) as conn:
+                from backend.core.db import system_transaction
+                with system_transaction() as conn:
                     with conn.cursor() as cur:
                         details = {
                             "last_outbox_batch": last_outbox_batch_size,

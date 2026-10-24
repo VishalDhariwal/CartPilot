@@ -140,7 +140,8 @@ def execute_copilot_query(
                 cur.execute(f"SET LOCAL TIME ZONE '{DEFAULT_TIMEZONE}';")
 
             # 4. Execute wrapped query with LIMIT 201
-            wrapped_sql = f"SELECT * FROM (\n{sql}\n) AS q LIMIT 201;"
+            clean_sql = sql.strip().rstrip(";").strip()
+            wrapped_sql = f"SELECT * FROM (\n{clean_sql}\n) AS q LIMIT 201;"
             cur.execute(wrapped_sql)
 
             raw_rows = cur.fetchall()

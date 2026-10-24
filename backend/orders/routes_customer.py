@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, status
 from pydantic import BaseModel, Field
 
 from backend.core.auth import CustomerContext, current_customer
-from backend.core.db import transaction
+from backend.core.db import customer_transaction, system_transaction, transaction
 from backend.core.errors import ConflictError, NotFoundError, PlatformError
 from backend.core.ids import new_id
 from backend.inventory.service import InsufficientStockError
@@ -68,8 +68,18 @@ def place_order(
     slot_start = _parse_slot(req.slot_start, "slot_start")
     slot_end = _parse_slot(req.slot_end, "slot_end")
 
+    with system_transaction() as sys_conn:
+        with sys_conn.cursor() as cur:
+            cur.execute("SELECT id, tenant_id FROM stores WHERE slug = %s;", (req.store_slug,))
+            store_row = cur.fetchone()
+    if not store_row:
+        raise NotFoundError("Store not found or inactive")
+
+    tenant_id = store_row["tenant_id"]
+    store_id = store_row["id"]
+
     try:
-        with transaction(bypass_rls=True) as conn:
+        with transaction(tenant_id=tenant_id, store_id=store_id) as conn:
             result = create_customer_order(
                 conn,
                 customer_id=customer_id,
@@ -103,7 +113,7 @@ def list_my_orders(
     """
     Lists orders placed by current customer.
     """
-    with transaction(bypass_rls=True) as conn:
+    with customer_transaction(customer.customer_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -141,7 +151,7 @@ def confirm_test_payment(
     if not customer:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Login required")
 
-    with transaction(bypass_rls=True) as conn:
+    with system_transaction() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT customer_id, razorpay_order_id FROM orders WHERE id = %s;", (order_id,))
             row = cur.fetchone()
@@ -164,7 +174,8 @@ def get_order_by_id(
     Order details with timeline of status events, items, and verification pickup code.
     """
     customer_id = customer.customer_id if customer else None
-    with transaction(bypass_rls=True) as conn:
+    ctx_mgr = customer_transaction(customer_id) if customer_id else system_transaction()
+    with ctx_mgr as conn:
         order = get_order_details(conn, order_id=order_id, customer_id=customer_id)
     return order
 
@@ -178,16 +189,16 @@ def cancel_order(
     Allows customer to cancel order before store begins picking.
     Releases active inventory reservations immediately.
     """
-    with transaction(bypass_rls=True) as conn:
-        # Check ownership
+    with customer_transaction(customer.customer_id) as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT customer_id, status FROM orders WHERE id = %s;", (order_id,))
+            cur.execute("SELECT tenant_id, store_id, customer_id, status FROM orders WHERE id = %s;", (order_id,))
             o = cur.fetchone()
             if not o:
                 raise NotFoundError(f"Order '{order_id}' not found")
             if o["customer_id"] != customer.customer_id:
                 raise HTTPException(status_code=403, detail="Not authorized to cancel this order")
 
+    with transaction(tenant_id=o["tenant_id"], store_id=o["store_id"]) as conn:
         updated = transition_order(
             conn,
             order_id=order_id,
@@ -231,7 +242,7 @@ def rate_order(
     clean_tags = [t for t in req.tags if t in ALLOWED_RATING_TAGS]
     now = datetime.now(timezone.utc)
 
-    with transaction(bypass_rls=True) as conn:
+    with customer_transaction(customer.customer_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -287,7 +298,9 @@ def rate_order(
                     ),
                 )
 
-            # Update store aggregate rating
+    # Update store aggregate rating via system_transaction
+    with system_transaction() as sys_conn:
+        with sys_conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT ROUND(AVG(stars)::numeric, 1) AS avg_s, COUNT(*) AS count_s
@@ -319,7 +332,7 @@ def report_order_issue(
     Customer reports an issue on an order (Spec 13 §4).
     """
     now = datetime.now(timezone.utc)
-    with transaction(bypass_rls=True) as conn:
+    with customer_transaction(customer.customer_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -385,7 +398,7 @@ def list_order_issues(
     """
     Returns problem reports filed on this order (Spec 13 §4).
     """
-    with transaction(bypass_rls=True) as conn:
+    with customer_transaction(customer.customer_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -416,7 +429,7 @@ def get_order_bill_html(
     """
     from fastapi import Response
 
-    with transaction(bypass_rls=True) as conn:
+    with customer_transaction(customer.customer_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """

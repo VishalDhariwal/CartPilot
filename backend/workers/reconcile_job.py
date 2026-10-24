@@ -1,5 +1,5 @@
 import logging
-from backend.core.db import transaction
+from backend.core.db import system_transaction, transaction
 from backend.inventory.reconcile import run_store_reconciliation
 
 logger = logging.getLogger("cartpilot.worker.reconcile")
@@ -10,7 +10,7 @@ def run_scheduled_reconciliation() -> int:
     Executes nightly inventory reconciliation across all registered stores.
     Verifies I1, I2, and I8 invariants.
     """
-    with transaction(bypass_rls=True) as conn:
+    with system_transaction() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT id, tenant_id, name FROM stores;")
             stores = cur.fetchall()

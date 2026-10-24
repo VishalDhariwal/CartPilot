@@ -51,11 +51,11 @@ def _format_qty(qty: int, unit: str) -> str:
 @router.get("/stock/overview")
 def get_stock_overview(
     store_id: str = Path(...),
-    filter: Optional[str] = Query("all", pattern=r"^(all|in_stock|low|out|not_selling|expiring|online_off)$"),
+    filter: Optional[str] = Query("all", pattern=r"^(all|in_stock|low|out|not_selling|expiring|online_off|archived)$"),
     q: Optional[str] = Query(None),
     sort: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(50, ge=1, le=500),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
     """
@@ -88,6 +88,7 @@ def get_stock_overview(
                     c.restricted,
                     c.default_online_buffer,
                     c.few_left_threshold,
+                    sp.store_sku AS sku,
                     sp.price_paise,
                     sp.online_price_paise,
                     sp.mrp_paise,
@@ -113,16 +114,12 @@ def get_stock_overview(
                 JOIN products p ON p.id = sp.product_id
                 JOIN categories c ON c.id = p.category_id
                 LEFT JOIN stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
-                WHERE sp.store_id = %s AND sp.active = %s
+                WHERE sp.store_id = %s
                 ORDER BY p.name ASC;
                 """,
-                (store_id, False if filter == "archived" else True),
+                (store_id,),
             )
             raw_products = [dict(r) for r in cur.fetchall()]
-
-            cur.execute("SELECT count(*) AS count FROM store_products WHERE store_id = %s AND active = false;", (store_id,))
-            cnt_row = cur.fetchone()
-            tile_archived = (cnt_row["count"] if cnt_row else 0) or 0
 
     tile_in_stock = 0
     tile_low = 0
@@ -130,10 +127,18 @@ def get_stock_overview(
     tile_not_selling = 0
     tile_expiring = 0
     tile_online_off = 0
+    tile_archived = 0
 
     annotated = []
     for r in raw_products:
         pid = r["product_id"]
+        is_active = bool(r.get("active"))
+
+        if not is_active:
+            tile_archived += 1
+            annotated.append(r)
+            continue
+
         avail = compute_availability(
             store=store_ctx.store,
             store_product=r,
@@ -194,17 +199,25 @@ def get_stock_overview(
             name_m = term in (item["name"] or "").lower()
             brand_m = term in (item["brand"] or "").lower()
             ean_m = term in (item["ean"] or "").lower()
-            if not (name_m or brand_m or ean_m):
+            sku_m = term in (item.get("sku") or "").lower()
+            if not (name_m or brand_m or ean_m or sku_m):
                 continue
 
         f = filter.lower() if filter else "all"
-        if f == "low" and item["availability_state"] != "few_left":
+        if f == "archived":
+            if item.get("active"):
+                continue
+        else:
+            if not item.get("active"):
+                continue
+
+        if f == "low" and item.get("availability_state") != "few_left":
             continue
-        elif f == "out" and item["availability_state"] != "out_of_stock":
+        elif f == "out" and item.get("availability_state") != "out_of_stock":
             continue
-        elif f == "in_stock" and item["on_hand"] <= 0:
+        elif f == "in_stock" and (item.get("on_hand") or 0) <= 0:
             continue
-        elif f == "not_selling" and not item["is_not_selling"]:
+        elif f == "not_selling" and not item.get("is_not_selling"):
             continue
         elif f == "online_off" and item.get("listed"):
             continue

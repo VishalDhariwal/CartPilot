@@ -187,6 +187,7 @@ You NEVER answer from memory or fabricate numbers. If the question cannot be ans
 6. Money: All money columns end in `_rupees` and are in INR. Round monetary outputs to 2 decimals (`round(..., 2)`).
 7. Aliases: Always give readable aliases to columns (e.g. `AS total_sales`, `AS item_name`, `AS sold_qty`).
 8. Limits: For "top", "most", or "least" questions, ORDER BY and LIMIT 10 unless the user explicitly requested a specific number. Return at most 200 rows.
+9. SKU codes: Look like FLO-001-5KG; match with = after upper-casing, or LIKE 'FLO-001-%' for a whole family.
 
 === 3. KPI DEFINITIONS (MUST MATCH APP FORMULAS) ===
 - Total Sales (Revenue / Kitna becha):

@@ -281,13 +281,28 @@ def pos_product_lookup(
 
     conditions = ["sp.store_id = %s", "sp.active = true"]
     params: List[Any] = [store_id]
+    order_clause = "p.name ASC"
     if ean:
         conditions.append("p.ean = %s")
         params.append(ean.strip())
     else:
-        conditions.append("(p.name ILIKE %s OR p.ean ILIKE %s OR p.brand ILIKE %s OR sp.store_sku ILIKE %s)")
-        term = f"%{q.strip()}%"
-        params.extend([term, term, term, term])
+        raw_q = q.strip()
+        conditions.append("""(
+            p.name ILIKE %s OR p.ean ILIKE %s OR p.brand ILIKE %s OR sp.store_sku ILIKE %s
+            OR EXISTS (
+                SELECT 1 FROM sku_aliases sa
+                WHERE sa.tenant_id = sp.tenant_id AND sa.product_id = sp.product_id AND sa.alias ILIKE %s
+            )
+        )""")
+        term = f"%{raw_q}%"
+        params.extend([term, term, term, term, term])
+        order_clause = """CASE 
+            WHEN UPPER(sp.store_sku) = UPPER(%s) THEN 0 
+            WHEN UPPER(p.ean) = UPPER(%s) THEN 1
+            WHEN p.name ILIKE %s THEN 2
+            ELSE 3 
+        END, p.name ASC"""
+        params.extend([raw_q, raw_q, f"{raw_q}%"])
 
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
@@ -295,11 +310,12 @@ def pos_product_lookup(
                 f"""
                 SELECT p.id AS product_id, p.name, p.brand, p.ean, p.unit, p.pack_size,
                        sp.price_paise, sp.mrp_paise, sp.price_unit_qty, sp.quick_weights, sp.pack_options,
-                       sp.store_sku, COALESCE(sl.on_hand, 0) AS on_hand
+                       sp.store_sku, sp.store_sku AS sku, COALESCE(sl.on_hand, 0) AS on_hand
                 FROM store_products sp
                 JOIN products p ON p.id = sp.product_id
                 LEFT JOIN stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
                 WHERE {" AND ".join(conditions)}
+                ORDER BY {order_clause}
                 LIMIT 20;
                 """,
                 tuple(params),
@@ -327,6 +343,8 @@ def get_pos_config(
         "upi_vpa": vpa if UPI_VPA_RE.match(vpa) else None,
         "upi_payee_name": settings.get("upi_payee_name") or store.get("name"),
         "max_staff_discount_paise": int(settings.get("max_staff_discount_paise", 500)),
+        "print_sku_on_receipt": bool(settings.get("print_sku_on_receipt", False)),
+        "settings": settings,
         "role": store_ctx.role,
     }
 

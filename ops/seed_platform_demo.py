@@ -119,7 +119,8 @@ def seed_demo_data():
 
     fulfillment_json = json.dumps(["pickup", "delivery", "reserve"])
 
-    with transaction(bypass_rls=True) as conn:
+    from backend.core.db import system_transaction
+    with system_transaction() as conn:
         with conn.cursor() as cur:
             # 1. Seed Tenant
             cur.execute(

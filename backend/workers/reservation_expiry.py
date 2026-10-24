@@ -1,7 +1,7 @@
 import logging
 from typing import Optional
 
-from backend.core.db import transaction
+from backend.core.db import system_transaction
 from backend.inventory.service import release_reservations
 
 logger = logging.getLogger("cartpilot.worker.reservation_expiry")
@@ -14,7 +14,7 @@ def process_expired_reservations(batch_size: int = 200) -> int:
     """
     expired_count = 0
 
-    with transaction(bypass_rls=True) as conn:
+    with system_transaction() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -32,7 +32,7 @@ def process_expired_reservations(batch_size: int = 200) -> int:
 
     for order_id in orders:
         try:
-            with transaction(bypass_rls=True) as conn:
+            with system_transaction() as conn:
                 # Check if order exists
                 with conn.cursor() as cur:
                     cur.execute("SELECT id, status FROM orders WHERE id = %s;", (order_id,))

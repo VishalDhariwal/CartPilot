@@ -43,8 +43,8 @@ def get_catalog_str(
 
     # Store Platform Query Path
     try:
-        from backend.core.db import transaction
-        with transaction(bypass_rls=True) as conn:
+        from backend.core.db import public_transaction
+        with public_transaction() as conn:
             with conn.cursor() as cur:
                 target_store_id = store_id
                 if not target_store_id:

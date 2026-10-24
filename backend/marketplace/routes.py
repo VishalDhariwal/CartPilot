@@ -1,7 +1,7 @@
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Query, Path, Request
 
-from backend.core.db import transaction
+from backend.core.db import public_transaction
 from backend.core.errors import NotFoundError
 from backend.marketplace.search import (
     list_nearby_stores,
@@ -28,7 +28,7 @@ def get_nearby_stores(
     Public listing of live stores sorted by distance.
     Returns open/closed status, rating, and supported fulfillment modes.
     """
-    with transaction(bypass_rls=True) as conn:
+    with public_transaction() as conn:
         stores = list_nearby_stores(conn, lat=lat, lng=lng, radius_km=radius_km, q=q)
     return {"stores": stores, "count": len(stores)}
 
@@ -40,7 +40,7 @@ def get_store_profile(
     """
     Store public profile, location, operating hours, rating, and active categories with visible item counts.
     """
-    with transaction(bypass_rls=True) as conn:
+    with public_transaction() as conn:
         profile = get_store_profile_by_slug(conn, slug)
     return profile
 
@@ -55,7 +55,7 @@ def get_store_public_ratings(
     Public ratings summary and recent reviews for a store (Spec 13 §3.2).
     Never exposes phone numbers or full customer names.
     """
-    with transaction(bypass_rls=True) as conn:
+    with public_transaction() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT id, rating_avg, rating_count FROM stores WHERE slug = %s AND status = 'live';", (slug,))
             store = cur.fetchone()
@@ -114,7 +114,7 @@ def get_marketplace_categories(
     Top-level category tree with visible, in-stock item counts.
     Hides empty categories.
     """
-    with transaction(bypass_rls=True) as conn:
+    with public_transaction() as conn:
         categories = list_marketplace_categories(conn, lat=lat, lng=lng, radius_km=radius_km)
     return {"categories": categories, "count": len(categories)}
 
@@ -129,7 +129,7 @@ def get_search_suggestions(
     """
     Fast (<150ms) autocomplete suggestions across products, categories, brands, and stores.
     """
-    with transaction(bypass_rls=True) as conn:
+    with public_transaction() as conn:
         suggestions = suggest_autocomplete(conn, q=q, lat=lat, lng=lng, limit=limit)
     return {"suggestions": suggestions}
 
@@ -155,7 +155,7 @@ def search_catalog(
     Never leaks on_hand, cost_paise, or available_qty (Invariant I6).
     Supports sorting, price range, brand filters, pagination, and pre-filter facets.
     """
-    with transaction(bypass_rls=True) as conn:
+    with public_transaction() as conn:
         results = search_marketplace(
             conn,
             q=q,
@@ -184,7 +184,7 @@ def get_product(
     """
     Product details and all store offers sorted by availability and distance.
     """
-    with transaction(bypass_rls=True) as conn:
+    with public_transaction() as conn:
         res = get_product_details(conn, product_id, lat=lat, lng=lng)
     return res
 
@@ -197,7 +197,7 @@ def get_substitutes(
     """
     Suggested in-stock substitute products in the same store and category.
     """
-    with transaction(bypass_rls=True) as conn:
+    with public_transaction() as conn:
         subs = get_store_substitutes(conn, product_id, store_slug=store)
     return {"substitutes": subs, "count": len(subs)}
 

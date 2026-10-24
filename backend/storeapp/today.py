@@ -594,33 +594,7 @@ def get_store_today(
                     "meta": {"issue_id": oi["id"], "order_id": oi["order_id"]},
                 })
 
-            # Low ratings (1-2★) in last 3 days (Spec 13 §3.3)
-            cur.execute(
-                """
-                SELECT r.order_id, r.stars, r.tags, r.comment, o.id as order_full_id, c.name as customer_name
-                FROM order_ratings r
-                JOIN orders o ON o.id = r.order_id
-                JOIN customers c ON c.id = r.customer_id
-                WHERE r.store_id = %s
-                  AND r.stars <= 2
-                  AND r.created_at >= (now() - interval '3 days')
-                ORDER BY r.created_at DESC
-                LIMIT 3;
-                """,
-                (store_id,),
-            )
-            for lr in cur.fetchall():
-                short_code = lr["order_full_id"][-4:].upper()
-                tag_str = f": {lr['tags'][0].replace('_', ' ')}" if lr["tags"] else ""
-                cust = lr["customer_name"] or "Customer"
-                needs_you.append({
-                    "kind": "rating_low",
-                    "severity": "amber",
-                    "text": f"{cust} rated {lr['stars']}★{tag_str} on #{short_code}",
-                    "link": "/store-admin/orders?tab=ratings",
-                    "button_text": "View & Reply",
-                    "meta": {"order_id": lr["order_id"]},
-                })
+            # Ratings belong to the shopper side; the store app no longer surfaces them here.
 
             # Ratings this week (last 7 days)
             cur.execute(

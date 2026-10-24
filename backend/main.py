@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from backend.db import init_db, get_db
+from backend.db import init_db, get_db, is_postgres
 from backend.api import routes_checkout, routes_webhook, routes_resolution, routes_recovery, routes_console, routes_growth, routes_ingest
 from backend.core.errors import PlatformError, platform_error_handler
 from backend.auth.routes import router as platform_auth_router
@@ -146,56 +146,39 @@ async def block_legacy_api(request, call_next):
 # Setup database and recommendation engines on startup
 @app.on_event("startup")
 def startup_event():
-    # Row-Level Security only protects data if the app's DB role is not a superuser / BYPASSRLS.
+    # Tenant Isolation Security Guard (Spec 15 §A7): fail fast if any isolation rule is violated
     try:
-        from backend.core.db import rls_role_status
-        status = rls_role_status()
-        if not status["effective"]:
-            msg = (
-                f"⚠️  DATABASE ROLE '{status['role']}' BYPASSES ROW-LEVEL SECURITY "
-                f"(superuser={status['superuser']}, bypassrls={status['bypassrls']}). "
-                "Per-store data isolation is NOT enforced by the database. "
-                "Set DATABASE_URL to the 'cartpilot_app' role (see .env.example)."
-            )
-            print(msg)
-            if os.environ.get("APP_ENV", "").lower() == "production":
-                raise RuntimeError(msg)
-    except RuntimeError:
-        raise
+        from backend.core.security_guard import run_security_guard_checks
+        sec_failures = run_security_guard_checks()
+        if sec_failures:
+            msg = f"🛑 FATAL: CartPilot Tenant Isolation Security Guard failed: {sec_failures}"
+            print(msg, file=sys.stderr)
+            sys.exit(1)
+        print("🛡️  Tenant isolation security guard: ALL CHECKS PASSED")
     except Exception as e:
-        print(f"⚠️  Could not verify RLS role status: {e}")
+        print(f"🛑 FATAL: Could not run security guard checks: {e}", file=sys.stderr)
+        sys.exit(1)
 
-    print("🚀 Initializing Database...")
-    init_db()
+    if is_postgres():
+        from backend.core.db import system_transaction
+        try:
+            with system_transaction() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT count(*) AS c FROM products;")
+                    p_cnt = cur.fetchone()["c"]
+                    cur.execute("SELECT count(*) AS c FROM stores;")
+                    s_cnt = cur.fetchone()["c"]
+                    print(f"📦 CartPilot Database connected with {p_cnt} catalog items across {s_cnt} active stores.")
+        except Exception as e:
+            print(f"⚠️  Database status check skipped: {e}")
 
-    # Check catalog status in PostgreSQL
-    try:
-        conn = get_db()
-        cursor = conn.cursor()
-        cursor.execute("SELECT COUNT(*) FROM catalog")
-        valid_items_count = cursor.fetchone()[0]
-        conn.close()
-
-        if valid_items_count == 0:
-            print("ℹ️ PostgreSQL Catalog is currently empty. Ready for API Key or CSV data ingestion.")
-        else:
-            print(f"📦 PostgreSQL Database connected with {valid_items_count} catalog items.")
-            # Compute empirical rules for any pairs with >= 8 real orders
-            from backend.recommendations.lift_engine import compute_lift_pairs
-            compute_lift_pairs(min_co_occurrence=8)
-
-            # Check if category_compatibility graph exists; if empty, generate
-            conn = get_db()
-            cursor = conn.cursor()
-            cursor.execute("SELECT COUNT(*) FROM category_compatibility")
-            cc_count = cursor.fetchone()[0]
-            conn.close()
-            if cc_count == 0:
-                from backend.recommendations.scalable_engine import generate_category_compatibility
-                generate_category_compatibility()
-
-    except Exception as e:
-        print(f"⚠️ Error during startup check: {e}")
+    # Legacy demo schema & database initialization (only if explicitly enabled or on local SQLite)
+    if LEGACY_API_ENABLED or not is_postgres():
+        print("🚀 Initializing Legacy Demo Database...")
+        try:
+            init_db()
+        except Exception as e:
+            print(f"⚠️  Legacy init_db skipped: {e}")
 
     # Note: Recommendations embeddings training has been moved out of API startup into the worker loop
     # per Spec 13 §5.2 so the API starts in < 5 seconds.
@@ -267,18 +250,19 @@ def readyz():
     except Exception:
         failures.append("db_unreachable")
 
-    # 2. RLS safety
+    # 2. Tenant isolation security self-test (Spec 15 §A7)
     try:
-        status = rls_role_status()
-        if not status.get("effective", False):
-            failures.append("rls_bypass_detected")
-    except Exception:
-        failures.append("rls_check_failed")
+        from backend.core.security_guard import run_security_guard_checks
+        sec_failures = run_security_guard_checks()
+        if sec_failures:
+            failures.extend(sec_failures)
+    except Exception as e:
+        failures.append(f"security_guard_check_failed: {str(e)[:50]}")
 
     # 3. Worker heartbeat (<90s) & 4. Outbox backlog (<5000)
     try:
-        from backend.core.db import transaction
-        with transaction(bypass_rls=True) as conn:
+        from backend.core.db import system_transaction
+        with system_transaction() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age_sec FROM worker_heartbeats WHERE name = 'main';"

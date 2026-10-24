@@ -2,7 +2,7 @@ import logging
 import traceback
 from typing import Optional
 
-from backend.core.db import transaction
+from backend.core.db import system_transaction
 from backend.marketplace.listing_index import refresh_listing, refresh_store_listings
 
 logger = logging.getLogger("cartpilot.worker.outbox")
@@ -16,7 +16,7 @@ def process_outbox_batch(batch_size: int = 100) -> int:
     """
     processed_count = 0
 
-    with transaction(bypass_rls=True) as conn:
+    with system_transaction() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -97,16 +97,7 @@ def process_outbox_batch(batch_size: int = 100) -> int:
                             from backend.storeapp.push import send_store_push_notification
                             send_store_push_notification(store_id, title, body, "/store-admin/orders?tab=issues")
 
-                    elif event_type == "rating.created":
-                        store_id = payload.get("store_id")
-                        stars = payload.get("stars", 5)
-                        if store_id and stars <= 2:
-                            cust = payload.get("customer_name", "Customer")
-                            comment = payload.get("comment", "")
-                            title = f"Low rating received: {stars}★"
-                            body = f"{cust}: {comment[:60] if comment else 'Needs attention'}"
-                            from backend.storeapp.push import send_store_push_notification
-                            send_store_push_notification(store_id, title, body, "/store-admin/orders?tab=ratings")
+                    # rating.created: ratings are a shopper-side feature; no store push.
 
                     # Mark event as processed
                     cur.execute(

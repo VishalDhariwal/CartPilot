@@ -2,7 +2,7 @@ import argparse
 import sys
 from typing import Any, Dict, Optional
 
-from backend.core.db import transaction
+from backend.core.db import system_transaction
 from backend.inventory.availability import compute_availability, normalize_pack_options
 from psycopg2.extras import Json
 
@@ -182,7 +182,7 @@ def rebuild_index(store_id: Optional[str] = None) -> int:
     """Rebuilds the entire listing_search read model."""
     print("🔄 [INDEX] Starting listing_search rebuild...")
     total = 0
-    with transaction(bypass_rls=True) as conn:
+    with system_transaction() as conn:
         with conn.cursor() as cur:
             if store_id:
                 cur.execute("SELECT DISTINCT store_id, product_id FROM store_products WHERE store_id = %s;", (store_id,))

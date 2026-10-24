@@ -372,8 +372,8 @@ def find_cross_sell(cart_items: list, top_k: int = 3, store_id: Optional[str] = 
     # Store-scoped path
     if store_id:
         try:
-            from backend.core.db import transaction
-            with transaction(bypass_rls=True) as conn:
+            from backend.core.db import system_transaction
+            with system_transaction() as conn:
                 with conn.cursor() as cur:
                     cart_ids = [it.get("product_id") or it.get("sku") for it in cart_items if it.get("product_id") or it.get("sku")]
                     if not cart_ids:

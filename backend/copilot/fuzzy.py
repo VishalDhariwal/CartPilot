@@ -30,33 +30,9 @@ NAME_SOURCES: Dict[str, Tuple[str, str]] = {
     "person": ("copilot.staff_activity", "person"),
 }
 
-# Spelling variants -> one canonical token (both the typed text and the real names are normalised)
-SYNONYMS: Dict[str, str] = {
-    # pulses
-    "daal": "dal", "dhal": "dal", "dall": "dal", "dail": "dal",
-    "tor": "toor", "tur": "toor", "tuar": "toor", "toovar": "toor", "arhar": "toor", "arahar": "toor",
-    "moong": "moong", "mung": "moong", "mug": "moong", "chana": "chana", "channa": "chana", "chane": "chana",
-    "masoor": "masoor", "masur": "masoor", "urad": "urad", "udad": "urad", "rajma": "rajma", "rajmah": "rajma",
-    # staples
-    "aata": "atta", "ata": "atta", "atta": "atta", "maida": "maida", "besan": "besan", "sooji": "suji",
-    "suji": "suji", "rava": "suji", "rawa": "suji",
-    "chawal": "rice", "chaawal": "rice", "chaval": "rice", "rice": "rice",
-    "cheeni": "sugar", "chini": "sugar", "shakkar": "sugar", "sugar": "sugar",
-    "namak": "salt", "salt": "salt",
-    "tel": "oil", "tail": "oil", "oil": "oil", "sarso": "mustard", "sarson": "mustard", "mustard": "mustard",
-    "doodh": "milk", "dudh": "milk", "milk": "milk", "dahi": "curd", "curd": "curd",
-    "ghee": "ghee", "ghi": "ghee", "makhan": "butter", "butter": "butter", "paneer": "paneer", "panir": "paneer",
-    "haldi": "turmeric", "turmeric": "turmeric", "mirch": "chilli", "mirchi": "chilli", "chilli": "chilli",
-    "chili": "chilli", "jeera": "cumin", "jira": "cumin", "cumin": "cumin", "dhaniya": "coriander",
-    "dhania": "coriander", "coriander": "coriander", "chai": "tea", "chaay": "tea", "tea": "tea",
-    "sabun": "soap", "soap": "soap", "biskut": "biscuit", "biscuit": "biscuit", "biscuits": "biscuit",
-    "anda": "egg", "ande": "egg", "egg": "egg", "eggs": "egg",
-    # common words
-    "desi": "desi", "deshi": "desi", "loose": "loose", "khula": "loose", "khulla": "loose",
-}
+# Re-export shared synonyms and stopwords (Spec 15 §B4)
+from backend.core.synonyms import STOPWORDS, SYNONYMS
 
-# words that carry no meaning for matching
-STOPWORDS = {"the", "a", "an", "of", "ka", "ki", "ke", "wala", "wali", "wale", "bhai", "ji", "packet", "pack"}
 
 _NAMES_CACHE: Dict[Tuple[str, str], Tuple[float, List[str]]] = {}
 _NAMES_TTL = 300.0  # seconds

@@ -15,7 +15,7 @@ from backend.core.auth import (
     require_store_access,
 )
 from backend.core.activity import log_activity
-from backend.core.db import transaction
+from backend.core.db import system_transaction, transaction
 from backend.core.errors import ConflictError, ForbiddenError, NotFoundError, PlatformError
 from backend.core.ids import new_id
 from backend.core.outbox import emit
@@ -690,7 +690,7 @@ def list_tenants_for_approval(
     admin: StaffContext = Depends(require_platform_admin),
 ):
     """Lists pending tenants awaiting platform verification (platform admin only)."""
-    with transaction(bypass_rls=True) as conn:
+    with system_transaction() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM tenants WHERE status = %s ORDER BY created_at DESC;", (status,))
             tenants = [dict(r) for r in cur.fetchall()]
@@ -703,7 +703,7 @@ def approve_tenant(
     admin: StaffContext = Depends(require_platform_admin),
 ):
     """Approves a business tenant, transitioning status from pending to active."""
-    with transaction(bypass_rls=True) as conn:
+    with system_transaction() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 "UPDATE tenants SET status = 'active', updated_at = now() WHERE id = %s RETURNING *;",
@@ -712,4 +712,12 @@ def approve_tenant(
             tenant = cur.fetchone()
             if not tenant:
                 raise NotFoundError("Tenant not found", code="TENANT_NOT_FOUND")
+
+            cur.execute(
+                """
+                INSERT INTO sec.admin_audit (actor_id, action, tenant_id, details)
+                VALUES (%s, 'approve_tenant', %s, %s::jsonb);
+                """,
+                (admin.user_id, tenant_id, json.dumps({"tenant_name": tenant.get("name")})),
+            )
     return {"message": "Tenant approved", "tenant": dict(tenant)}
