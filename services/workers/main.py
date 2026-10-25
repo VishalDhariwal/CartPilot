@@ -17,6 +17,8 @@ from .dispatcher import run_dispatcher_loop
 from .market_indexer import run_market_indexer_loop
 from .notifier import run_notifier_loop
 from .core_worker import run_core_worker_loop
+from .inventory_consumer import run_inventory_consumer_loop
+from .catalog_consumer import run_catalog_consumer_loop
 
 logger = logging.getLogger("cartpilot.workers.main")
 
@@ -45,6 +47,8 @@ def run_all_workers() -> None:
         threading.Thread(target=run_market_indexer_loop, name="worker-market-indexer", daemon=True),
         threading.Thread(target=run_notifier_loop, name="worker-notifier", daemon=True),
         threading.Thread(target=run_core_worker_loop, name="worker-core", daemon=True),
+        threading.Thread(target=run_inventory_consumer_loop, name="worker-inventory-consumer", daemon=True),
+        threading.Thread(target=run_catalog_consumer_loop, name="worker-catalog-consumer", daemon=True),
         threading.Thread(target=run_master_heartbeat_loop, name="worker-master-heartbeat", daemon=True),
     ]
 
@@ -78,7 +82,7 @@ def main():
     parser = argparse.ArgumentParser(description="CartPilot Background Worker Runner")
     parser.add_argument(
         "--worker",
-        choices=["all", "dispatcher", "market", "notifier", "core"],
+        choices=["all", "dispatcher", "market", "notifier", "core", "inventory", "catalog"],
         default="all",
         help="Specify which worker to run (default: all)",
     )
@@ -94,6 +98,10 @@ def main():
         run_notifier_loop()
     elif args.worker == "core" or svc == "worker-core":
         run_core_worker_loop()
+    elif args.worker == "inventory" or svc == "worker-inventory":
+        run_inventory_consumer_loop()
+    elif args.worker == "catalog" or svc == "worker-catalog":
+        run_catalog_consumer_loop()
     else:
         run_all_workers()
 

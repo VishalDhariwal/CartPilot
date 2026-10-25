@@ -22,6 +22,9 @@ VALID_SERVICES = {
     "core": {"default_port": 8002, "kind": "web"},
     "market": {"default_port": 8003, "kind": "web"},
     "copilot": {"default_port": 8004, "kind": "web"},
+    "catalog": {"default_port": 8005, "kind": "web"},
+    "inventory": {"default_port": 8006, "kind": "web"},
+    "procurement": {"default_port": 8009, "kind": "web"},
     "legacy": {"default_port": 8000, "kind": "web"},
     "monolith": {"default_port": 8000, "kind": "web"},
     "worker": {"default_port": None, "kind": "worker"},
@@ -29,6 +32,8 @@ VALID_SERVICES = {
     "worker-core": {"default_port": None, "kind": "worker"},
     "worker-market": {"default_port": None, "kind": "worker"},
     "worker-notifier": {"default_port": None, "kind": "worker"},
+    "worker-inventory": {"default_port": None, "kind": "worker"},
+    "worker-catalog": {"default_port": None, "kind": "worker"},
 }
 
 
@@ -89,6 +94,33 @@ def main():
             if str(copilot_path) not in sys.path:
                 sys.path.insert(0, str(copilot_path))
             uvicorn.run("services.copilot.app.main:app", host="0.0.0.0", port=port, log_level="info")
+        else:
+            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+
+    elif service == "catalog":
+        catalog_path = PROJECT_ROOT / "services" / "catalog"
+        if (catalog_path / "app" / "main.py").exists():
+            if str(catalog_path) not in sys.path:
+                sys.path.insert(0, str(catalog_path))
+            uvicorn.run("services.catalog.app.main:app", host="0.0.0.0", port=port, log_level="info")
+        else:
+            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+
+    elif service == "inventory":
+        inv_path = PROJECT_ROOT / "services" / "inventory"
+        if (inv_path / "app" / "main.py").exists():
+            if str(inv_path) not in sys.path:
+                sys.path.insert(0, str(inv_path))
+            uvicorn.run("services.inventory.app.main:app", host="0.0.0.0", port=port, log_level="info")
+        else:
+            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+
+    elif service == "procurement":
+        proc_path = PROJECT_ROOT / "services" / "procurement"
+        if (proc_path / "app" / "main.py").exists():
+            if str(proc_path) not in sys.path:
+                sys.path.insert(0, str(proc_path))
+            uvicorn.run("services.procurement.app.main:app", host="0.0.0.0", port=port, log_level="info")
         else:
             uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
 

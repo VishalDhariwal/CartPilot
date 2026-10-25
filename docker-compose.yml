@@ -206,6 +206,12 @@ services:
       - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
       - REDIS_URL=redis://redis:6379/0
       - CP_IDENTITY_URL=http://identity:8001
+      - INVENTORY_CLIENT_MODE=remote
+      - INVENTORY_SERVICE_URL=http://inventory:8006
+      - CATALOG_CLIENT_MODE=remote
+      - CATALOG_SERVICE_URL=http://catalog:8005
+      - PROCUREMENT_CLIENT_MODE=remote
+      - PROCUREMENT_SERVICE_URL=http://procurement:8009
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
     networks:
       - cartpilot_net
@@ -216,8 +222,131 @@ services:
         condition: service_healthy
       identity:
         condition: service_healthy
+      catalog:
+        condition: service_healthy
+      inventory:
+        condition: service_healthy
+      procurement:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8002/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 7c. Catalog Microservice (:8005) - Spec 17 §2.1, §5, Track C2
+  # ---------------------------------------------------------------------------
+  catalog:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-catalog
+    restart: unless-stopped
+    expose:
+      - "8005"
+    ports:
+      - "8005:8005"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=catalog
+      - PORT=8005
+      - CP_SERVICE_ROLE=svc_catalog
+      - DATABASE_URL=postgresql://svc_catalog:svc_catalog_secret_pass@db:5432/cartpilot
+      - DATABASE_CATALOG_URL=postgresql://svc_catalog:svc_catalog_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - REDIS_URL=redis://redis:6379/0
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8005/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 7b. Inventory Microservice (:8006) - Spec 17 §2.1, §4.1, Track C1
+  # ---------------------------------------------------------------------------
+  inventory:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-inventory
+    restart: unless-stopped
+    expose:
+      - "8006"
+    ports:
+      - "8006:8006"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=inventory
+      - PORT=8006
+      - CP_SERVICE_ROLE=svc_inventory
+      - DATABASE_URL=postgresql://svc_inventory:svc_inventory_secret_pass@db:5432/cartpilot
+      - DATABASE_INVENTORY_URL=postgresql://svc_inventory:svc_inventory_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - REDIS_URL=redis://redis:6379/0
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8006/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 7d. Procurement Microservice (:8009) - Spec 17 §2.1, §5, Track C3
+  # ---------------------------------------------------------------------------
+  procurement:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-procurement
+    restart: unless-stopped
+    expose:
+      - "8009"
+    ports:
+      - "8009:8009"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=procurement
+      - PORT=8009
+      - CP_SERVICE_ROLE=svc_procurement
+      - DATABASE_URL=postgresql://svc_procurement:svc_procurement_secret_pass@db:5432/cartpilot
+      - DATABASE_PROCUREMENT_URL=postgresql://svc_procurement:svc_procurement_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - REDIS_URL=redis://redis:6379/0
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8009/readyz"]
       interval: 10s
       timeout: 5s
       retries: 3

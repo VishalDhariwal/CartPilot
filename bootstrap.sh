@@ -106,7 +106,7 @@ cmd_doctor() {
     fi
 
     # 4. Port availability checks
-    local ports=(8000 8001 8002 8003 8004 3000 5432 6379)
+    local ports=(8000 8001 8002 8003 8004 8005 8006 8009 3000 5432 6379)
     local occupied_ports=()
     for port in "${ports[@]}"; do
         if lsof -i :"$port" >/dev/null 2>&1; then
@@ -115,7 +115,7 @@ cmd_doctor() {
     done
 
     if [ ${#occupied_ports[@]} -eq 0 ]; then
-        print_check "PASS" "Port Availability" "All ports (8000-8004, 3000, 5432, 6379) are free"
+        print_check "PASS" "Port Availability" "All ports (8000-8009, 3000, 5432, 6379) are free"
     else
         # Inspect if occupied by CartPilot containers or local postgres
         local note="Occupied ports: ${occupied_ports[*]}"
@@ -282,9 +282,9 @@ cmd_up() {
 
         echo -e "  4. Booting microservices and Traefik Gateway..."
         if [ "$with_legacy" = true ]; then
-            $DOCKER_COMPOSE -f "$compose_target" --profile with-legacy up -d identity copilot market core legacy gateway worker
+            $DOCKER_COMPOSE -f "$compose_target" --profile with-legacy up -d identity copilot market core inventory catalog procurement legacy gateway worker
         else
-            $DOCKER_COMPOSE -f "$compose_target" up -d identity copilot market core gateway worker
+            $DOCKER_COMPOSE -f "$compose_target" up -d identity copilot market core inventory catalog procurement gateway worker
         fi
     fi
 
@@ -445,6 +445,30 @@ cmd_status() {
         echo -e "${BOLD}Copilot Service (:8004):${RESET}       ${YELLOW}${copilot_code}${RESET}"
     fi
 
+    local cat_code
+    cat_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8005/readyz 2>/dev/null || echo "STANDALONE/DOCKER")
+    if [ "$cat_code" = "200" ]; then
+        echo -e "${BOLD}Catalog Service (:8005):${RESET}       ${GREEN}200 OK${RESET}"
+    else
+        echo -e "${BOLD}Catalog Service (:8005):${RESET}       ${YELLOW}${cat_code}${RESET}"
+    fi
+
+    local inv_code
+    inv_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8006/readyz 2>/dev/null || echo "STANDALONE/DOCKER")
+    if [ "$inv_code" = "200" ]; then
+        echo -e "${BOLD}Inventory Service (:8006):${RESET}     ${GREEN}200 OK${RESET}"
+    else
+        echo -e "${BOLD}Inventory Service (:8006):${RESET}     ${YELLOW}${inv_code}${RESET}"
+    fi
+
+    local proc_code
+    proc_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8009/readyz 2>/dev/null || echo "STANDALONE/DOCKER")
+    if [ "$proc_code" = "200" ]; then
+        echo -e "${BOLD}Procurement Service (:8009):${RESET}   ${GREEN}200 OK${RESET}"
+    else
+        echo -e "${BOLD}Procurement Service (:8009):${RESET}   ${YELLOW}${proc_code}${RESET}"
+    fi
+
     # 4. Outbox Lag, Worker Heartbeats & DLQ (Spec 16 §5 & §10)
     if [ -x "$PYTHON_CMD" ]; then
         "$PYTHON_CMD" -c '
@@ -458,7 +482,7 @@ if db_url:
         with conn.cursor() as cur:
             # Outbox lag across all schemas
             lags = {}
-            for s in ["identity", "core", "market"]:
+            for s in ["identity", "core", "market", "catalog", "inventory", "procurement"]:
                 try:
                     cur.execute(f"SELECT count(*) FROM {s}.outbox WHERE processed_at IS NULL;")
                     lags[s] = cur.fetchone()[0]
@@ -466,9 +490,12 @@ if db_url:
                     lags[s] = 0
             total_lag = sum(lags.values())
             c_lag = lags.get("core", 0)
+            cat_lag = lags.get("catalog", 0)
+            inv_lag = lags.get("inventory", 0)
+            proc_lag = lags.get("procurement", 0)
             i_lag = lags.get("identity", 0)
             m_lag = lags.get("market", 0)
-            print(f"\033[1mOutbox Lag:\033[0m              {total_lag} pending (core: {c_lag}, identity: {i_lag}, market: {m_lag})")
+            print(f"\033[1mOutbox Lag:\033[0m              {total_lag} pending (core: {c_lag}, catalog: {cat_lag}, inventory: {inv_lag}, procurement: {proc_lag}, identity: {i_lag}, market: {m_lag})")
 
             # Worker heartbeats
             cur.execute("SELECT name, EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM platform.worker_heartbeats ORDER BY name;")

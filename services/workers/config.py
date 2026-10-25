@@ -10,6 +10,9 @@ class WorkerSettings(BaseSettings):
     redis_url: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     database_url: str = os.getenv("DATABASE_URL", "postgresql://svc_monolith:svc_monolith_secret_pass@localhost:5432/cartpilot")
     database_core_url: str = os.getenv("DATABASE_CORE_URL", os.getenv("DATABASE_URL", "postgresql://svc_worker_core:svc_worker_core_secret_pass@localhost:5432/cartpilot"))
+    database_inventory_url: str = os.getenv("DATABASE_INVENTORY_URL", os.getenv("DATABASE_URL", "postgresql://svc_inventory:svc_inventory_secret_pass@localhost:5432/cartpilot"))
+    database_catalog_url: str = os.getenv("DATABASE_CATALOG_URL", os.getenv("DATABASE_URL", "postgresql://svc_catalog:svc_catalog_secret_pass@localhost:5432/cartpilot"))
+    database_procurement_url: str = os.getenv("DATABASE_PROCUREMENT_URL", os.getenv("DATABASE_URL", "postgresql://svc_procurement:svc_procurement_secret_pass@localhost:5432/cartpilot"))
     database_market_url: str = os.getenv("DATABASE_MARKET_URL", os.getenv("DATABASE_URL", "postgresql://svc_worker_market:svc_worker_market_secret_pass@localhost:5432/cartpilot"))
 
     # Streams & Topics
@@ -20,6 +23,8 @@ class WorkerSettings(BaseSettings):
     # Consumer Groups
     market_indexer_group: str = "cp_market_indexer_group"
     notifier_group: str = "cp_notifier_group"
+    inventory_consumer_group: str = "cp_inventory_consumer_group"
+    catalog_consumer_group: str = "cp_catalog_consumer_group"
 
     # DLQ Threshold
     max_retries_before_dlq: int = 5

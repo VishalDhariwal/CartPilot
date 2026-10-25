@@ -64,7 +64,8 @@ class ConflictError(PlatformError):
 
 class InsufficientStockError(PlatformError):
     def __init__(self, message: str = "Insufficient stock available", unavailable: Optional[list] = None):
-        details = {"unavailable": unavailable or []}
+        self.unavailable = unavailable or []
+        details = {"unavailable": self.unavailable}
         super().__init__(code="INSUFFICIENT_STOCK", message=message, status_code=409, details=details)
 
 

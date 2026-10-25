@@ -146,7 +146,7 @@ def readyz():
         conn = pool.getconn()
         try:
             with conn.cursor() as cur:
-                cur.execute("SELECT count(*) as product_count FROM core.products;")
+                cur.execute("SELECT count(*) as product_count FROM catalog.v_items;")
                 p_row = cur.fetchone()
                 product_count = p_row["product_count"] if isinstance(p_row, dict) else p_row[0]
 
@@ -173,22 +173,23 @@ def readyz():
 # ---------------------------------------------------------------------------
 # Mount Store Core Routers (Spec 16 §2.1, Track 5)
 # ---------------------------------------------------------------------------
-app.include_router(platform_catalog_router)
-app.include_router(platform_inventory_router)
+# Catalog routes migrated to services.catalog.app (:8005, Track C2)
+# Inventory routes migrated to services.inventory.app (:8006, Track C1)
+# Procurement & Buying routes migrated to services.procurement.app (:8009, Track C3)
 app.include_router(platform_pos_router)
 app.include_router(platform_store_orders_router)
 app.include_router(platform_customer_orders_router)
-app.include_router(platform_procurement_router)
+# app.include_router(platform_procurement_router)
 app.include_router(platform_ops_agent_router)
 app.include_router(storeapp_today_router)
 app.include_router(storeapp_money_router)
-app.include_router(storeapp_stock_router)
-app.include_router(storeapp_buying_router)
+# Catalog bulk price migrated to services.catalog.app (:8005, Track C2)
+# app.include_router(storeapp_buying_router)
 app.include_router(storeapp_approvals_router)
 app.include_router(storeapp_staff_router)
 app.include_router(storeapp_issues_ratings_router)
 app.include_router(storeapp_push_router)
 app.include_router(storeapp_export_router)
-app.include_router(storeapp_ledger_router)
+# Stock ledger routes migrated to services.inventory.app (:8006, Track C1)
 app.include_router(routes_webhook.router, prefix="/webhook", tags=["Webhook"])
 app.include_router(routes_webhook.router, prefix="/api/payments/webhook", tags=["Webhook"])

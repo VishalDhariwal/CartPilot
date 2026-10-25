@@ -77,6 +77,12 @@ def get_pool_for_role(role: str, cluster: str = "main") -> psycopg2.pool.Threade
                 dsn = settings.database_url
             elif role == "svc_core":
                 dsn = os.getenv("DATABASE_CORE_URL") or settings.database_url
+            elif role == "svc_inventory":
+                dsn = os.getenv("DATABASE_INVENTORY_URL") or settings.database_url
+            elif role == "svc_catalog":
+                dsn = os.getenv("DATABASE_CATALOG_URL") or settings.database_url
+            elif role == "svc_procurement":
+                dsn = os.getenv("DATABASE_PROCUREMENT_URL") or settings.database_url
             elif role == "cp_customer":
                 dsn = settings.database_customer_url
             elif role == "cp_public":
@@ -102,18 +108,29 @@ def get_pool_for_role(role: str, cluster: str = "main") -> psycopg2.pool.Threade
     return pool
 
 
+def _get_default_service_role() -> str:
+    svc = os.getenv("CP_SERVICE")
+    if svc == "core":
+        return "svc_core"
+    elif svc == "inventory":
+        return "svc_inventory"
+    elif svc == "catalog":
+        return "svc_catalog"
+    elif svc == "procurement":
+        return "svc_procurement"
+    return "svc_monolith"
+
+
 def get_pool(database_url: Optional[str] = None) -> psycopg2.pool.ThreadedConnectionPool:
     """Legacy get_pool for backwards compatibility."""
-    default_role = "svc_core" if os.getenv("CP_SERVICE") == "core" else "svc_monolith"
-    role = os.getenv("CP_SERVICE_ROLE", default_role)
+    role = os.getenv("CP_SERVICE_ROLE", _get_default_service_role())
     return get_pool_for_role(role, "main")
 
 
 def get_tenant_pool(tenant_id: Optional[str] = None) -> psycopg2.pool.ThreadedConnectionPool:
-    """Returns the pool for svc_core or svc_monolith routed to the tenant's cluster."""
+    """Returns the pool for svc_core, svc_inventory or svc_monolith routed to the tenant's cluster."""
     cluster = get_tenant_cluster(tenant_id) if tenant_id else "main"
-    default_role = "svc_core" if os.getenv("CP_SERVICE") == "core" else "svc_monolith"
-    role = os.getenv("CP_SERVICE_ROLE", default_role)
+    role = os.getenv("CP_SERVICE_ROLE", _get_default_service_role())
     return get_pool_for_role(role, cluster)
 
 

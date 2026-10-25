@@ -5,6 +5,7 @@ Emits 'activity.logged' outbox events and preserves local store_activity row wri
 
 import json
 import logging
+import os
 from typing import Any, Dict, Optional
 
 from cartpilot_common.ids import new_id
@@ -47,12 +48,14 @@ def emit(
             try:
                 if not name and user_id:
                     try:
+                        cur.execute("SAVEPOINT staff_lookup_sp;")
                         cur.execute("SELECT name FROM identity.v_staff_names WHERE id = %s;", (user_id,))
                         u_row = cur.fetchone()
                         if u_row:
                             name = u_row["name"] if isinstance(u_row, dict) else u_row[0]
+                        cur.execute("RELEASE SAVEPOINT staff_lookup_sp;")
                     except Exception:
-                        pass
+                        cur.execute("ROLLBACK TO SAVEPOINT staff_lookup_sp;")
 
                 actor_name = name or ("Owner" if role == "owner" else "Staff")
                 act_id = new_id("act")
@@ -60,6 +63,7 @@ def emit(
 
                 # 1. Direct write to store_activity (maintained for Store Ops / C0)
                 try:
+                    cur.execute("SAVEPOINT store_act_sp;")
                     cur.execute(
                         """
                         INSERT INTO store_activity (
@@ -83,10 +87,16 @@ def emit(
                             details_json,
                         ),
                     )
+                    cur.execute("RELEASE SAVEPOINT store_act_sp;")
                 except Exception as table_err:
+                    cur.execute("ROLLBACK TO SAVEPOINT store_act_sp;")
                     logger.debug("store_activity insert skipped or failed: %s", table_err)
 
                 # 2. Outbox event emission: activity.logged (Spec 17 §4.6)
+                target_schema = schema or os.getenv("CP_SERVICE", "core")
+                if target_schema not in ("core", "catalog", "inventory", "market", "identity"):
+                    target_schema = "core"
+
                 payload = {
                     "activity_id": act_id,
                     "tenant_id": tenant_id,
@@ -107,7 +117,7 @@ def emit(
                     aggregate_id=act_id,
                     event_type="activity.logged",
                     payload=payload,
-                    schema=schema or "core",
+                    schema=target_schema,
                     tenant_id=tenant_id,
                     store_id=store_id,
                 )

@@ -17,7 +17,7 @@ logger = logging.getLogger("cartpilot.clients.catalog")
 
 class CatalogClient:
     def __init__(self):
-        self.mode = os.getenv("CATALOG_CLIENT_MODE", "local").lower().strip()
+        self.mode = os.getenv("CATALOG_CLIENT_MODE", "remote").lower().strip()
         self.base_url = os.getenv("CATALOG_SERVICE_URL", "http://catalog:8005").rstrip("/")
 
     def get_prices(
@@ -27,19 +27,18 @@ class CatalogClient:
         store_id: str,
         product_ids: List[str],
     ) -> Dict[str, Dict[str, Any]]:
-        """Fetch real-time store pricing and product metadata."""
+        """Fetch real-time store pricing and product metadata from published contract view."""
         if not product_ids:
             return {}
 
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT sp.product_id, sp.price_paise, sp.online_price_paise, sp.mrp_paise,
-                       sp.cost_paise, sp.cost_unit_qty, sp.tax_rate, sp.listed, sp.active,
-                       sp.pack_options, p.name, p.brand, p.unit, p.ean, p.sku
-                FROM store_products sp
-                JOIN products p ON p.id = sp.product_id
-                WHERE sp.store_id = %s AND sp.product_id = ANY(%s);
+                SELECT product_id, store_id, tenant_id, price_paise, online_price_paise, mrp_paise,
+                       cost_paise, cost_unit_qty, tax_rate_bps, price_unit_qty, listed, active,
+                       pack_options, quick_weights, name, brand, unit, ean, sku
+                FROM catalog.v_store_prices
+                WHERE store_id = %s AND product_id = ANY(%s);
                 """,
                 (store_id, product_ids),
             )
@@ -56,9 +55,11 @@ class CatalogClient:
         action_id: str,
         product_id: str,
         new_price_paise: int,
-        reason: Optional[str] = None,
+        tenant_id: str = "ten_default",
+        detector_type: str = "ops_markdown",
+        revert: bool = False,
     ) -> None:
-        """Apply a price change (idempotent by action_id)."""
+        """Apply or revert a price change (idempotent by action_id)."""
         if self.mode == "local":
             with conn.cursor() as cur:
                 cur.execute(
@@ -74,9 +75,12 @@ class CatalogClient:
             from cartpilot_common.context import get_current_request_id
             payload = {
                 "action_id": action_id,
+                "tenant_id": tenant_id,
+                "store_id": store_id,
                 "product_id": product_id,
                 "new_price_paise": new_price_paise,
-                "reason": reason,
+                "detector_type": detector_type,
+                "revert": revert,
             }
             headers = {"X-Request-Id": get_current_request_id() or "req_client"}
             res = httpx.post(f"{self.base_url}/internal/price-changes", json=payload, headers=headers, timeout=2.0)

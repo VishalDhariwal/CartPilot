@@ -111,6 +111,7 @@ class InventoryClient:
             from cartpilot_common.context import get_current_request_id
             payload = {
                 "order_id": order_id,
+                "store_id": store_id,
                 "items": [{"product_id": (it["product_id"] if isinstance(it, dict) else it[0]), "qty": (it["qty"] if isinstance(it, dict) else it[1])} for it in items],
                 "hold_until": (datetime.now() + (ttl or timedelta(minutes=ttl_minutes or 15))).isoformat(),
             }

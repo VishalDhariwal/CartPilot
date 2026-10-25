@@ -115,6 +115,51 @@ http:
         - "max-body-size"
       priority: 70
 
+    # 7b. Inventory Microservice - Stock, Movements, Ledger, Counts (Spec 17 §5, Track C1)
+    # Covers: /api/stores/{id}/(inventory|stock/overview|stock/fix|stock/movements|stock/batches|stock/ledger|counts)
+    inventory-stock-router:
+      rule: "PathRegexp(`^/api/stores/[^/]+/(inventory|stock/overview|stock/fix|stock/movements|stock/batches|stock/ledger|counts)(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "inventory-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "ratelimit-store"
+        - "max-body-size"
+      priority: 85
+
+    # 7c. Catalog Microservice - Products, CSV Import, SKUs, Bulk Price (Spec 17 §5, Track C2)
+    # Covers: /api/stores/{id}/(products|import|stock/bulk-price|catalog/products/bulk-price|sku-categories|sku|product-families|settings/sku)
+    catalog-router:
+      rule: "PathRegexp(`^/api/stores/[^/]+/(products|import|stock/bulk-price|catalog/products/bulk-price|sku-categories|sku|product-families|settings/sku)(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "catalog-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "ratelimit-store"
+        - "max-body-size"
+      priority: 85
+
+    # 7d. Procurement Microservice - Buying, POs, Receipts, Suppliers, Dues, Payments (Spec 17 §5, Track C3)
+    # Covers: /api/stores/{id}/(procurement|buying|money/supplier-dues|money/supplier-payments)
+    procurement-router:
+      rule: "PathRegexp(`^/api/stores/[^/]+/(procurement|buying|money/supplier-dues|money/supplier-payments)(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "procurement-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "ratelimit-store"
+        - "max-body-size"
+      priority: 85
+
     # 8. Store Core Microservice - Store Operations (Spec 16 §2.2 & Track 5)
     # Covers: /api/stores/{store_id}/* (catalog, inventory, pos, store orders, procurement, money, ops)
     core-stores-router:
@@ -222,6 +267,24 @@ http:
       loadBalancer:
         servers:
           - url: "http://core:8002"
+
+    # Dedicated Inventory Microservice (:8006)
+    inventory-svc:
+      loadBalancer:
+        servers:
+          - url: "http://inventory:8006"
+
+    # Dedicated Catalog Microservice (:8005)
+    catalog-svc:
+      loadBalancer:
+        servers:
+          - url: "http://catalog:8005"
+
+    # Dedicated Procurement Microservice (:8009)
+    procurement-svc:
+      loadBalancer:
+        servers:
+          - url: "http://procurement:8009"
 
     # Legacy Demo API Service (:8000)
     legacy-svc:

@@ -14,6 +14,9 @@ from typing import List, Set, Tuple
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
+_common_pkg = _PROJECT_ROOT / "packages" / "cartpilot_common"
+if _common_pkg.exists() and str(_common_pkg) not in sys.path:
+    sys.path.insert(0, str(_common_pkg))
 
 try:
     import yaml
@@ -133,7 +136,25 @@ def main():
     except Exception as e:
         print(f"⚠️ Warning: Could not import core app: {e}", file=sys.stderr)
 
-    # Exclude internal Swagger docs paths from gateway check
+    try:
+        from services.inventory.app.main import app as inv_app
+        all_routes.update(extract_app_routes(inv_app))
+    except Exception as e:
+        print(f"⚠️ Warning: Could not import inventory app: {e}", file=sys.stderr)
+
+    try:
+        from services.catalog.app.main import app as cat_app
+        all_routes.update(extract_app_routes(cat_app))
+    except Exception as e:
+        print(f"⚠️ Warning: Could not import catalog app: {e}", file=sys.stderr)
+
+    try:
+        from services.procurement.app.main import app as proc_app
+        all_routes.update(extract_app_routes(proc_app))
+    except Exception as e:
+        print(f"⚠️ Warning: Could not import procurement app: {e}", file=sys.stderr)
+
+    # Exclude internal Swagger docs paths and service-to-service internal APIs from public gateway check
     excluded = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
     fastapi_routes = {p for p in all_routes if p not in excluded}
 

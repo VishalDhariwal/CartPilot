@@ -926,14 +926,14 @@ def get_supplier_dues(
                         0
                     )::bigint AS total_received_paise,
                     COALESCE(
-                        (SELECT SUM(sp.amount_paise) FROM supplier_payments sp WHERE sp.store_id = %s AND sp.supplier_id = s.id AND sp.deleted_at IS NULL),
+                        (SELECT SUM(sp.amount_paise) FROM procurement.supplier_payments sp WHERE sp.store_id = %s AND sp.supplier_id = s.id AND sp.deleted_at IS NULL),
                         0
                     )::bigint AS total_paid_paise,
                     MIN(gr.received_at) FILTER (WHERE gi.id IS NOT NULL) AS oldest_grn_date
-                FROM suppliers s
-                LEFT JOIN purchase_orders po ON po.supplier_id = s.id AND po.store_id = %s
-                LEFT JOIN goods_receipts gr ON gr.po_id = po.id AND gr.store_id = %s
-                LEFT JOIN grn_items gi ON gi.grn_id = gr.id
+                FROM procurement.suppliers s
+                LEFT JOIN procurement.purchase_orders po ON po.supplier_id = s.id AND po.store_id = %s
+                LEFT JOIN procurement.goods_receipts gr ON gr.po_id = po.id AND gr.store_id = %s
+                LEFT JOIN procurement.grn_items gi ON gi.grn_id = gr.id
                 WHERE s.active = true
                 GROUP BY s.id, s.name, s.phone, s.payment_terms_days, s.address;
                 """,
@@ -1000,7 +1000,7 @@ def record_supplier_payment(
     pay_id = new_id("spay")
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT name FROM suppliers WHERE id = %s AND store_id = %s;", (req.supplier_id, store_id))
+            cur.execute("SELECT name FROM procurement.suppliers WHERE id = %s AND store_id = %s;", (req.supplier_id, store_id))
             sup = cur.fetchone()
             if not sup:
                 raise NotFoundError("Supplier not found")
@@ -1008,7 +1008,7 @@ def record_supplier_payment(
 
             cur.execute(
                 """
-                INSERT INTO supplier_payments (
+                INSERT INTO procurement.supplier_payments (
                     id, tenant_id, store_id, supplier_id, amount_paise, paid_from, paid_on, reference, note, created_by, created_at
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
@@ -1053,8 +1053,8 @@ def list_supplier_payments(
             cur.execute(
                 f"""
                 SELECT sp.*, s.name AS supplier_name
-                FROM supplier_payments sp
-                JOIN suppliers s ON s.id = sp.supplier_id
+                FROM procurement.supplier_payments sp
+                JOIN procurement.suppliers s ON s.id = sp.supplier_id
                 WHERE {' AND '.join(conditions)}
                 ORDER BY sp.paid_on DESC, sp.created_at DESC;
                 """,

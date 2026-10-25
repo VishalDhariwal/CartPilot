@@ -8,9 +8,9 @@ from backend.core.errors import ConflictError, NotFoundError, PlatformError
 from backend.core.ids import new_id
 from backend.core.outbox import emit
 from services.core.app.clients.inventory_client import inventory_client
+from services.core.app.clients.procurement_client import procurement_client
 from backend.marketplace.listing_index import refresh_listing
 from backend.ops_agent.detectors import detect_store_anomalies
-from backend.procurement.service import create_purchase_order
 
 logger = logging.getLogger("cartpilot.ops_agent")
 
@@ -384,8 +384,9 @@ def approve_action(
                     "Unit cost is not known for this product. Set the cost price on the product "
                     "or the supplier before creating a purchase order."
                 )
-            po = create_purchase_order(
+            po = procurement_client.create_draft_po(
                 conn,
+                action_id=action_id,
                 tenant_id=tenant_id,
                 store_id=store_id,
                 supplier_id=payload["supplier_id"],

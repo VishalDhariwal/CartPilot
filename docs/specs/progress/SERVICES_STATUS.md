@@ -13,7 +13,10 @@ PostgreSQL 16 is live with all required service schemas created and tables parti
 | Schema | Table Count | Notes / Key Tables |
 |---|---|---|
 | `identity` | 11 | `tenants`, `stores`, `memberships`, `users`, `customers`, `customer_addresses`, `otp_codes`, `outbox` |
-| `core` | 45 | Catalog, SKUs, Inventory, Orders, Counter/POS, Procurement, Money, Ops, `outbox` |
+| `inventory` | 9 | `stock_levels`, `stock_movements`, `stock_holds`, `batches`, `repacks`, `stock_counts`, `count_items`, `sellable_rules`, `outbox` |
+| `catalog` | 13 | `categories`, `products`, `store_products`, `price_history`, `price_changes`, `import_jobs`, `import_rows`, `sku_categories`, `product_families`, `sku_counters`, `tenant_skus`, `sku_aliases`, `outbox` |
+| `procurement` | 9 | `suppliers`, `supplier_products`, `purchase_orders`, `po_items`, `goods_receipts`, `grn_items`, `supplier_payments`, `supplier_returns`, `outbox` |
+| `core` | 17 | Orders, Counter/POS, Money, Approvals, Ops, `outbox` |
 | `market` | 5 | `listing_search`, `store_directory`, `order_ratings`, `ratable_orders`, `outbox` |
 | `copilot` | 18 | `copilot_conversations`, `copilot_messages`, 16 live analytics views |
 | `platform` | 2 | `worker_heartbeats`, `event_consumers` |
@@ -78,13 +81,16 @@ All 7 per-service roles + `cp_migrator` and `cartpilot_copilot` exist with `NOSU
 
 ---
 
-## 5. Residual Coupling & View Contracts
-- `services/identity` reads cross-schema views:
-  - `core.v_store_listed_count`: Checks product count before store go-live.
-  - `core.v_customer_regulars`: Returns customer top 10 purchased items.
-  - `core.v_customer_open_orders_count`: Guards customer profile deletion if open orders exist.
-- Monolith reads cross-schema view:
-  - `identity.v_staff_names`: For staff names in stock history, money returns, POS ledger, activity audit.
-- Traefik forwardAuth:
-  - Protects private routes via `http://identity:8001/internal/authz` and strips incoming `X-CP-Ctx` before passing signed token.
+## 6. Spec 17: Store Core Decomposition Tracks Status
+
+| Track | Service | Port | Schema | Status | Description |
+|---|---|---|---|---|---|
+| **Track C0** | `core` (Seams) | `:8002` | `core` | **COMPLETED** | Physical folder reorganization (`services/core/app/*`), uniform activity logging, branch-by-abstraction in-process clients, outbox producers, CORS centralization. |
+| **Track C1** | `inventory` | `:8006` | `inventory` | **COMPLETED** | Sovereign stock writer (`record_movement`), 8 stock tables migrated, SHA-256 hash chaining, synchronous reservation protocol (`/internal/reservations`), 30s background hold sweeper, event-driven stock ingestion (`worker-inventory-consumer`), contract views `v_stock_levels`/`v_movements`, gateway router (`inventory-stock-router`, priority 85). |
+| **Track C2** | `catalog` | `:8005` | `catalog` | **COMPLETED** | Standalone Catalog microservice: 12 catalog tables moved to `catalog` schema under role `svc_catalog`, canonical SKUs, price history, automated markdown/revert internal API (`/internal/price-changes`), bulk price change, CSV import & commit, event-driven opening stock (`catalog.item_added`), contract views `v_store_prices`/`v_items`/`v_price_history`, gateway router (`catalog-router`, priority 85). |
+| **Track C3** | `procurement` | `:8009` | `procurement` | **COMPLETED** | Standalone Procurement microservice: 8 procurement tables moved to `procurement` schema under role `svc_procurement`, supplier catalog, PO lifecycle, GRN goods receipt, supplier returns, dues & payments, decoupled stock writes via `procurement.goods_received` & `procurement.supplier_return_recorded`, internal draft PO API (`/internal/purchase-orders`), contract views `v_receipts`/`v_supplier_dues`, gateway router (`procurement-router`, priority 85). |
+| **Track C4** | `orders` | `:8008` | `orders` | **PENDING** | Consumer orders lifecycle, state machine, delivery assignments, packing queues, reservation protocol ownership. |
+| **Track C5** | `pos` | `:8007` | `pos` | **PENDING** | Point of Sale microservice: sales, payments, cash drawers, pending discounts, offline sync, counter approvals. |
+| **Track C6** | `storeops` | `:8002` | `storeops` | **PENDING** | Store back-office operations: money reconciliations, staff approvals, audit activity, daily dashboards. |
+
 
