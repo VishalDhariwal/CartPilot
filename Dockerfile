@@ -47,21 +47,27 @@ RUN pip install --no-cache-dir --upgrade pip && \
     apt-get purge -y binutils && apt-get autoremove -y && \
     rm -rf /var/lib/apt/lists/* /tmp/* /root/.cache
 
-# Copy Backend Code, operations & migration scripts, seed catalog data, and documentation
+# Copy packages, services, backend, ops, seed data, and entrypoint
+COPY packages/ ./packages/
+COPY services/ ./services/
 COPY backend/ ./backend/
 COPY ops/ ./ops/
 COPY seed_catalog.json .
 COPY docs/ ./docs/
+COPY entrypoint.py .
+
+# Install cartpilot_common in editable mode
+RUN pip install --no-cache-dir -e ./packages/cartpilot_common
 
 # Copy built frontend assets from Stage 1 into /app/cartpilot-merchant/dist
 COPY --from=frontend-builder /app/cartpilot-merchant/dist ./cartpilot-merchant/dist
 
-# Expose backend/frontend unified port
-EXPOSE 8000
+# Expose ports: 8000 (monolith), 8001 (identity), 8002 (core), 8003 (market), 8004 (copilot)
+EXPOSE 8000 8001 8002 8003 8004
 
-# Health check (verifies database connection and catalog engine readiness)
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD curl -f http://localhost:8000/api/catalog/ingest/status || exit 1
+# Health check calls /healthz on $PORT (Spec 16 §6)
+HEALTHCHECK --interval=20s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -f http://localhost:${PORT:-8000}/healthz || exit 1
 
-# Start the unified CartPilot server
-CMD ["python3", "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Start the service or worker named by CP_SERVICE (Spec 16 §6)
+ENTRYPOINT ["python3", "entrypoint.py"]

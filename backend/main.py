@@ -43,7 +43,11 @@ from backend.storeapp.push import router as storeapp_push_router
 from backend.customers.addresses import router as customer_addresses_router, customer_me_router
 from backend.storeapp.export import router as storeapp_export_router
 from backend.storeapp.ledger import router as storeapp_ledger_router
+from backend.auth.routes_internal import router as internal_auth_router
 from backend.core.ratelimit import RateLimitMiddleware
+
+# Deployable service identifier (Spec 16 §11 Phase 3): identity | core | market | copilot | legacy | monolith
+CP_SERVICE = os.getenv("CP_SERVICE", "monolith").lower().strip()
 
 # Sentry Error Tracking (Spec 13 §5.2)
 sentry_dsn = os.environ.get("SENTRY_DSN")
@@ -76,33 +80,71 @@ app.add_middleware(RateLimitMiddleware)
 
 import time
 import logging
+from backend.core.tenancy_ctx import (
+    get_current_request_id, set_current_request_id,
+    get_current_tenant_id, set_current_tenant_id,
+    get_current_store_id, set_current_store_id,
+    get_current_user_id, set_current_user_id,
+    clear_request_context
+)
+
 access_logger = logging.getLogger("cartpilot.access")
 
 @app.middleware("http")
 async def structured_access_logging(request, call_next):
+    # Clean request context before processing
+    clear_request_context()
+
+    # Extract or generate X-Request-Id (Spec 16 §11)
+    req_id = request.headers.get("x-request-id") or str(uuid.uuid4())
+    set_current_request_id(req_id)
+    request.state.request_id = req_id
+
+    # Pre-extract store_id if present in URL or header
+    path = request.url.path
+    parts = path.strip("/").split("/")
+    if len(parts) >= 3 and parts[0] == "api" and parts[1] == "stores":
+        set_current_store_id(parts[2])
+    elif request.headers.get("x-active-store-id"):
+        set_current_store_id(request.headers.get("x-active-store-id"))
+
     start = time.perf_counter()
     response = await call_next(request)
     duration_ms = (time.perf_counter() - start) * 1000.0
 
-    store_id = None
-    path = request.url.path
-    parts = path.strip("/").split("/")
-    if len(parts) >= 3 and parts[0] == "api" and parts[1] == "stores":
-        store_id = parts[2]
+    # Echo back X-Request-Id header on response (Spec 16 §11)
+    response.headers["X-Request-Id"] = req_id
 
-    log_data = {
-        "method": request.method,
-        "path": path,
-        "status": response.status_code,
-        "duration_ms": round(duration_ms, 2),
-    }
-    if store_id:
-        log_data["store_id"] = store_id
+    tenant_id = get_current_tenant_id() or getattr(request.state, "tenant_id", None)
+    store_id = get_current_store_id() or getattr(request.state, "store_id", None)
+    user_id = get_current_user_id() or getattr(request.state, "user_id", None)
 
-    if duration_ms > 1000.0:
-        access_logger.warning(f"SLOW_REQUEST: {log_data}")
+    level = "INFO"
+    if response.status_code >= 500:
+        level = "ERROR"
+    elif response.status_code >= 400 or duration_ms > 1000.0:
+        level = "WARNING"
+
+    # Emit single-line JSON log (Zero PII - Spec 16 §11)
+    from cartpilot_common.logging import format_access_log
+    json_log = format_access_log(
+        service=CP_SERVICE,
+        request_id=req_id,
+        route=path,
+        method=request.method,
+        status=response.status_code,
+        ms=duration_ms,
+        tenant_id=tenant_id,
+        store_id=store_id,
+        user_id=user_id,
+    )
+    if level == "ERROR":
+        access_logger.error(json_log)
+    elif level == "WARNING":
+        access_logger.warning(json_log)
     else:
-        access_logger.info(f"{log_data}")
+        access_logger.info(json_log)
+
     return response
 
 app.add_exception_handler(PlatformError, platform_error_handler)
@@ -184,41 +226,90 @@ def startup_event():
     # per Spec 13 §5.2 so the API starts in < 5 seconds.
 
 
-# Include routers
-if LEGACY_API_ENABLED:
+# ---------------------------------------------------------------------------
+# Router Mounting per Deployable Service (Spec 16 §2.1, §2.2, §11 Phase 3)
+# ---------------------------------------------------------------------------
+if CP_SERVICE == "identity":
+    # Port 8001: Staff Auth, Customer Auth, Tenancy & Store Profiles, Internal Authz
+    app.include_router(platform_auth_router)
+    app.include_router(platform_tenancy_router)
+    app.include_router(customer_addresses_router)
+    app.include_router(customer_me_router)
+    app.include_router(internal_auth_router)
+
+elif CP_SERVICE == "core":
+    # Port 8002: Store Core (Catalog, Stock, POS, Orders, Procurement, Money, Admin)
+    app.include_router(platform_catalog_router)
+    app.include_router(platform_inventory_router)
+    app.include_router(platform_pos_router)
+    app.include_router(platform_store_orders_router)
+    app.include_router(platform_customer_orders_router)
+    app.include_router(platform_procurement_router)
+    app.include_router(platform_ops_agent_router)
+    app.include_router(storeapp_today_router)
+    app.include_router(storeapp_money_router)
+    app.include_router(storeapp_stock_router)
+    app.include_router(storeapp_buying_router)
+    app.include_router(storeapp_approvals_router)
+    app.include_router(storeapp_staff_router)
+    app.include_router(storeapp_issues_ratings_router)
+    app.include_router(storeapp_push_router)
+    app.include_router(storeapp_export_router)
+    app.include_router(storeapp_ledger_router)
+    app.include_router(routes_webhook.router, prefix="/webhook", tags=["Webhook"])
+
+elif CP_SERVICE == "market":
+    # Port 8003: Public Marketplace & Search
+    app.include_router(platform_marketplace_router)
+
+elif CP_SERVICE == "copilot":
+    # Port 8004: Store Copilot (Ask CartPilot text-to-SQL)
+    app.include_router(copilot_ask_router)
+
+elif CP_SERVICE == "legacy":
+    # Legacy single-merchant demo routes
     app.include_router(routes_checkout.router, prefix="/checkout", tags=["Checkout"])
     app.include_router(routes_checkout.router, prefix="/api/checkout", tags=["Checkout"])
     app.include_router(routes_resolution.router, prefix="/resolution", tags=["Resolution"])
-app.include_router(routes_webhook.router, prefix="/webhook", tags=["Webhook"])
-# Legacy routers unmounted per Calculation Audit C21:
-# - routes_recovery (/recovery/*)
-# - routes_console (/api/console/*)
-# - routes_growth (/api/growth/*)
-if LEGACY_API_ENABLED:
     app.include_router(routes_ingest.router, tags=["Data Ingestion"])
-app.include_router(platform_auth_router)
-app.include_router(platform_tenancy_router)
-app.include_router(platform_inventory_router)
-app.include_router(platform_catalog_router)
-app.include_router(platform_pos_router)
-app.include_router(platform_marketplace_router)
-app.include_router(platform_customer_orders_router)
-app.include_router(platform_store_orders_router)
-app.include_router(platform_procurement_router)
-app.include_router(platform_ops_agent_router)
-app.include_router(storeapp_today_router)
-app.include_router(storeapp_money_router)
-app.include_router(storeapp_stock_router)
-app.include_router(storeapp_buying_router)
-app.include_router(storeapp_approvals_router)
-app.include_router(storeapp_staff_router)
-app.include_router(copilot_ask_router)
-app.include_router(storeapp_issues_ratings_router)
-app.include_router(storeapp_push_router)
-app.include_router(customer_addresses_router)
-app.include_router(customer_me_router)
-app.include_router(storeapp_export_router)
-app.include_router(storeapp_ledger_router)
+
+else:
+    # "monolith" mode: mount routers remaining on monolith
+    if LEGACY_API_ENABLED:
+        app.include_router(routes_checkout.router, prefix="/checkout", tags=["Checkout"])
+        app.include_router(routes_checkout.router, prefix="/api/checkout", tags=["Checkout"])
+        app.include_router(routes_resolution.router, prefix="/resolution", tags=["Resolution"])
+        app.include_router(routes_ingest.router, tags=["Data Ingestion"])
+    app.include_router(routes_webhook.router, prefix="/webhook", tags=["Webhook"])
+
+    # Track 1: Identity routes moved to services/identity (port 8001).
+    # Unmounted by default from monolith; can be restored via ENABLE_MONOLITH_IDENTITY_FALLBACK=1.
+    if os.getenv("ENABLE_MONOLITH_IDENTITY_FALLBACK", "0") == "1":
+        app.include_router(platform_auth_router)
+        app.include_router(platform_tenancy_router)
+        app.include_router(customer_addresses_router)
+        app.include_router(customer_me_router)
+        app.include_router(internal_auth_router)
+
+    app.include_router(platform_inventory_router)
+    app.include_router(platform_catalog_router)
+    app.include_router(platform_pos_router)
+    app.include_router(platform_marketplace_router)
+    app.include_router(platform_customer_orders_router)
+    app.include_router(platform_store_orders_router)
+    app.include_router(platform_procurement_router)
+    app.include_router(platform_ops_agent_router)
+    app.include_router(storeapp_today_router)
+    app.include_router(storeapp_money_router)
+    app.include_router(storeapp_stock_router)
+    app.include_router(storeapp_buying_router)
+    app.include_router(storeapp_approvals_router)
+    app.include_router(storeapp_staff_router)
+    app.include_router(copilot_ask_router)
+    app.include_router(storeapp_issues_ratings_router)
+    app.include_router(storeapp_push_router)
+    app.include_router(storeapp_export_router)
+    app.include_router(storeapp_ledger_router)
 
 
 @app.get("/healthz", tags=["Health"])
@@ -292,12 +383,13 @@ def readyz():
         return JSONResponse(status_code=503, content={"ok": False, "failures": failures})
     return {"ok": True}
 
-# Mount Remote Model Context Protocol (MCP) Servers
-from backend.mcp_server import buyer_mcp, merchant_mcp
-if LEGACY_API_ENABLED:
-    # Legacy merchant MCP uses a single static key, not per-store RBAC.
-    app.mount("/mcp/merchant", merchant_mcp.http_app(transport="streamable-http"))
-app.mount("/mcp", buyer_mcp.http_app(transport="streamable-http"))
+# Mount Remote Model Context Protocol (MCP) Servers (Marketplace Domain - Spec 16 §2.1 & §4.3)
+if CP_SERVICE in ("market", "monolith"):
+    from backend.mcp_server import buyer_mcp, merchant_mcp
+    if LEGACY_API_ENABLED:
+        # Legacy merchant MCP uses a single static key, not per-store RBAC.
+        app.mount("/mcp/merchant", merchant_mcp.http_app(transport="streamable-http"))
+    app.mount("/mcp", buyer_mcp.http_app(transport="streamable-http"))
 
 
 @app.get("/.well-known/ucp", tags=["Universal Commerce Protocol"])

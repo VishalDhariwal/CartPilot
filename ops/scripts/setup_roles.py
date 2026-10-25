@@ -28,6 +28,14 @@ DEFAULT_PASSWORDS = {
     "cp_customer": "cp_customer_secret_pass",
     "cp_public": "cp_public_secret_pass",
     "cp_system": "cp_system_secret_pass",
+    "cartpilot_copilot": "cartpilot_copilot_secret_pass",
+    "svc_identity": "svc_identity_secret_pass",
+    "svc_core": "svc_core_secret_pass",
+    "svc_market": "svc_market_secret_pass",
+    "svc_copilot": "svc_copilot_secret_pass",
+    "svc_worker_core": "svc_worker_core_secret_pass",
+    "svc_worker_market": "svc_worker_market_secret_pass",
+    "svc_monolith": "svc_monolith_secret_pass",
 }
 
 DEFAULT_HMAC_KEY = "c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01"

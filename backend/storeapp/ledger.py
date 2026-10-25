@@ -150,11 +150,11 @@ def _load(ctx: StoreContext, from_d: date, to_d: date, kind: str, q: Optional[st
         FROM m
         JOIN products p ON p.id = m.product_id
         LEFT JOIN store_products sp ON sp.store_id = m.store_id AND sp.product_id = m.product_id
-        LEFT JOIN users u ON u.id = m.actor_id
+        LEFT JOIN identity.v_staff_names u ON u.id = m.actor_id
         LEFT JOIN orders o ON m.ref_type = 'order' AND o.id = m.ref_id
         LEFT JOIN customers c ON c.id = o.customer_id
         LEFT JOIN pos_sales ps ON m.ref_type = 'pos_sale' AND ps.id = m.ref_id
-        LEFT JOIN users cu ON cu.id = ps.cashier_user_id
+        LEFT JOIN identity.v_staff_names cu ON cu.id = ps.cashier_user_id
         LEFT JOIN pos_returns pr ON m.ref_type = 'pos_return' AND pr.id = m.ref_id
         LEFT JOIN goods_receipts gr ON m.ref_type = 'grn' AND gr.id = m.ref_id
         LEFT JOIN purchase_orders po ON po.id = gr.po_id

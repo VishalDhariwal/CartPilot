@@ -1,0 +1,43 @@
+{
+  "": "http://json-schema.org/draft-07/schema#",
+  "title": "store.status_changed",
+  "type": "object",
+  "required": [
+    "event_id",
+    "event_type",
+    "event_version",
+    "occurred_at",
+    "tenant_id",
+    "store_id",
+    "key",
+    "status"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string"
+    },
+    "event_type": {
+      "type": "string",
+      "const": "store.status_changed"
+    },
+    "event_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "occurred_at": {
+      "type": "string"
+    },
+    "tenant_id": {
+      "type": "string"
+    },
+    "store_id": {
+      "type": "string"
+    },
+    "key": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    }
+  }
+}

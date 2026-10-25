@@ -93,7 +93,7 @@ def get_staff_today_metrics(
                 """
                 SELECT u.id, u.name, u.email, m.role
                 FROM memberships m
-                JOIN users u ON u.id = m.user_id
+                JOIN identity.v_staff_names u ON u.id = m.user_id
                 WHERE m.store_id = %s OR (m.store_id IS NULL AND m.tenant_id = %s)
                 ORDER BY u.name ASC;
                 """,
@@ -160,7 +160,7 @@ def get_staff_today_metrics(
                 SELECT r1.created_by, u.name AS user_name, COUNT(*) AS hourly_voids
                 FROM pos_returns r1
                 JOIN pos_returns r2 ON r1.created_by = r2.created_by AND r1.store_id = r2.store_id
-                JOIN users u ON u.id = r1.created_by
+                JOIN identity.v_staff_names u ON u.id = r1.created_by
                 WHERE r1.store_id = %s AND r1.kind = 'void'
                   AND (r1.created_at AT TIME ZONE %s)::date = %s
                   AND r2.created_at BETWEEN r1.created_at - interval '60 minutes' AND r1.created_at

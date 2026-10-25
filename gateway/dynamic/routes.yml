@@ -1,0 +1,101 @@
+# =============================================================================
+# CartPilot Gateway Dynamic Routes (Spec 16 §2.2 & §11 Track 1)
+# Track 1: Identity Service (:8001) wired for Auth, Tenancy, Customers & Lifecycle.
+# Everything else falls back to the Monolith upstream (:8000).
+# =============================================================================
+
+http:
+  routers:
+    # 0. Block internal service-to-service endpoints from public gateway (Spec 16 §3.2)
+    internal-block-router:
+      rule: "PathPrefix(`/internal`)"
+      entryPoints:
+        - "web"
+      service: "identity-svc"
+      middlewares:
+        - "block-internal"
+      priority: 1000
+
+    # 1. Identity Service - Staff & Shopper Auth Routes
+    # Covers: /api/auth/login, signup, otp, change-password, logout-all, me
+    identity-auth-router:
+      rule: "PathPrefix(`/api/auth`)"
+      entryPoints:
+        - "web"
+      service: "identity-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "ratelimit-auth"
+        - "max-body-size"
+      priority: 100
+
+    # 2. Identity Service - Customer Profiles & Addresses
+    # Covers: /api/customers/me, /api/customers/{id}/addresses*
+    identity-customers-router:
+      rule: "PathPrefix(`/api/customers`)"
+      entryPoints:
+        - "web"
+      service: "identity-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "max-body-size"
+      priority: 100
+
+    # 3. Identity Service - Platform Administration
+    # Covers: /api/platform/tenants*
+    identity-platform-router:
+      rule: "PathPrefix(`/api/platform`)"
+      entryPoints:
+        - "web"
+      service: "identity-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "max-body-size"
+      priority: 100
+
+    # 4. Identity Service - Store Creation & Store Lifecycle Management (Spec 16 §2.2)
+    # Covers: POST /api/stores, GET/PATCH /api/stores/{id}, /members*, /go-live, /pause, /resume
+    identity-stores-mgmt-router:
+      rule: "(Method(`POST`) && Path(`/api/stores`)) || PathRegexp(`^/api/stores/[^/]+$`) || PathRegexp(`^/api/stores/[^/]+/(members|go-live|pause|resume)(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "identity-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "ratelimit-store"
+        - "max-body-size"
+      priority: 95
+
+    # 5. Monolith Catch-all Router (Spec 16 §11 Ground Rule 7)
+    # Serves all remaining store features: catalog, inventory, pos, orders, procurement, money, copilot, marketplace, frontend
+    monolith-catchall-router:
+      rule: "PathPrefix(`/`)"
+      entryPoints:
+        - "web"
+      service: "monolith-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "ratelimit-public"
+        - "max-body-size"
+      priority: 1
+
+  services:
+    # Dedicated Identity Microservice (:8001)
+    identity-svc:
+      loadBalancer:
+        servers:
+          - url: "http://identity:8001"
+
+    # Monolith upstream service (:8000)
+    monolith-svc:
+      loadBalancer:
+        servers:
+          - url: "http://cartpilot:8000"

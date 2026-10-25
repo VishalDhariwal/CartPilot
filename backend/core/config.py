@@ -11,7 +11,7 @@ class Settings:
     def __init__(self):
         # Database URLs (Role-Based Multi-Pool Architecture)
         self.database_url: str = os.getenv(
-            "DATABASE_URL", "postgresql://cartpilot_app:cartpilot_app_secret_pass@localhost:5432/cartpilot"
+            "DATABASE_URL", "postgresql://svc_monolith:svc_monolith_secret_pass@localhost:5432/cartpilot"
         )
         self.database_customer_url: str = os.getenv(
             "DATABASE_CUSTOMER_URL", "postgresql://cp_customer:cp_customer_secret_pass@localhost:5432/cartpilot"

@@ -499,7 +499,7 @@ def get_stock_movements(
                     sm.actor_type, sm.actor_id, sm.created_at, sm.occurred_at,
                     u.name AS actor_name
                 FROM stock_movements sm
-                LEFT JOIN users u ON u.id = sm.actor_id
+                LEFT JOIN identity.v_staff_names u ON u.id = sm.actor_id
                 WHERE sm.store_id = %s AND sm.product_id = %s
                 ORDER BY sm.created_at DESC
                 LIMIT %s;

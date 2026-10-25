@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from backend.core.config import get_settings
 from backend.core.db import customer_transaction, system_transaction, transaction
 from backend.core.errors import ForbiddenError, NotFoundError, UnauthorizedError
+from backend.core.tenancy_ctx import set_current_tenant_id, set_current_store_id, set_current_user_id
 
 logger = logging.getLogger("cartpilot.auth")
 security_bearer = HTTPBearer(auto_error=False)
@@ -191,8 +192,10 @@ def current_staff(token: str = Depends(get_token_from_credentials)) -> StaffCont
             )
             memberships = [dict(r) for r in cur.fetchall()]
 
+    user_id_val = user_row["id"]
+    set_current_user_id(user_id_val)
     return StaffContext(
-        user_id=user_row["id"],
+        user_id=user_id_val,
         email=user_row["email"],
         phone=user_row["phone"],
         name=user_row["name"],
@@ -228,8 +231,10 @@ def current_customer(token: str = Depends(get_token_from_credentials)) -> Custom
             if not cust_row:
                 raise UnauthorizedError("Customer profile not found", code="CUSTOMER_NOT_FOUND")
 
+    customer_id_val = cust_row["id"]
+    set_current_user_id(customer_id_val)
     return CustomerContext(
-        customer_id=cust_row["id"],
+        customer_id=customer_id_val,
         phone=cust_row["phone"],
         name=cust_row["name"],
         email=cust_row["email"],
@@ -256,6 +261,7 @@ def require_store_access(roles: Optional[Set[str]] = None):
     def dependency(
         store_id: str = Path(...),
         staff: StaffContext = Depends(current_staff),
+        x_cp_ctx: Optional[str] = Header(None),
     ) -> StoreContext:
         if staff.must_change_password:
             raise HTTPException(
@@ -268,7 +274,7 @@ def require_store_access(roles: Optional[Set[str]] = None):
                 cur.execute(
                     """
                     SELECT id, tenant_id, slug, name, status, settings
-                    FROM stores WHERE id = %s;
+                    FROM identity.v_store_profile WHERE id = %s;
                     """,
                     (store_id,),
                 )
@@ -279,25 +285,34 @@ def require_store_access(roles: Optional[Set[str]] = None):
 
         tenant_id = store["tenant_id"]
 
-        # Check staff memberships
-        # An applicable membership matches tenant_id, and store_id is either NULL (all stores) or matches store_id
-        matched_roles = [
-            m["role"]
-            for m in staff.memberships
-            if m["tenant_id"] == tenant_id and (m["store_id"] is None or m["store_id"] == store_id)
-        ]
+        # 1. If verified X-CP-Ctx is present from Gateway forwardAuth (Spec 16 §3.1), read role directly
+        effective_role = None
+        if x_cp_ctx and "role=" in x_cp_ctx:
+            for part in x_cp_ctx.split("|"):
+                if part.startswith("role="):
+                    val = part.split("=", 1)[1]
+                    if val and val != "-":
+                        effective_role = val
+                        break
 
-        if not matched_roles and not staff.is_platform_admin:
-            # Must return 404 to avoid leaking existence (Invariant I6)
-            raise NotFoundError("Store not found", code="STORE_NOT_FOUND")
+        # 2. Fallback to membership lookup for monolith / dev mode
+        if not effective_role:
+            matched_roles = [
+                m["role"]
+                for m in staff.memberships
+                if m["tenant_id"] == tenant_id and (m["store_id"] is None or m["store_id"] == store_id)
+            ]
 
-        # Determine effective role
-        role_priority = {"owner": 3, "manager": 2, "staff": 1}
-        effective_role = "staff"
-        if staff.is_platform_admin:
-            effective_role = "owner"
-        elif matched_roles:
-            effective_role = max(matched_roles, key=lambda r: role_priority.get(r, 0))
+            if not matched_roles and not staff.is_platform_admin:
+                # Must return 404 to avoid leaking existence (Invariant I6)
+                raise NotFoundError("Store not found", code="STORE_NOT_FOUND")
+
+            role_priority = {"owner": 3, "manager": 2, "staff": 1}
+            effective_role = "staff"
+            if staff.is_platform_admin:
+                effective_role = "owner"
+            elif matched_roles:
+                effective_role = max(matched_roles, key=lambda r: role_priority.get(r, 0))
 
         if effective_role not in allowed_roles:
             raise ForbiddenError(
@@ -305,9 +320,15 @@ def require_store_access(roles: Optional[Set[str]] = None):
                 code="INSUFFICIENT_ROLE",
             )
 
+        tenant_id_val = str(store["tenant_id"])
+        store_id_val = str(store["id"])
+        set_current_tenant_id(tenant_id_val)
+        set_current_store_id(store_id_val)
+        set_current_user_id(staff.user_id)
+
         return StoreContext(
-            store_id=store["id"],
-            tenant_id=tenant_id,
+            store_id=store_id_val,
+            tenant_id=tenant_id_val,
             store=dict(store),
             user_id=staff.user_id,
             role=effective_role,

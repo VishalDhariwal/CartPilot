@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""
+CartPilot Unified Service Entrypoint (Spec 16 §6)
+Starts the matching FastAPI application or background worker based on CP_SERVICE.
+One single Docker image (cartpilot:<git-sha>) runs every service container.
+"""
+
+import os
+import sys
+from pathlib import Path
+
+# Add project root and packages to sys.path
+PROJECT_ROOT = Path(__file__).resolve().parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+packages_path = PROJECT_ROOT / "packages" / "cartpilot_common"
+if packages_path.exists() and str(packages_path) not in sys.path:
+    sys.path.insert(0, str(packages_path))
+
+VALID_SERVICES = {
+    "identity": {"default_port": 8001, "kind": "web"},
+    "core": {"default_port": 8002, "kind": "web"},
+    "market": {"default_port": 8003, "kind": "web"},
+    "copilot": {"default_port": 8004, "kind": "web"},
+    "legacy": {"default_port": 8000, "kind": "web"},
+    "monolith": {"default_port": 8000, "kind": "web"},
+    "worker": {"default_port": None, "kind": "worker"},
+    "worker-dispatcher": {"default_port": None, "kind": "worker"},
+    "worker-core": {"default_port": None, "kind": "worker"},
+    "worker-market": {"default_port": None, "kind": "worker"},
+    "worker-notifier": {"default_port": None, "kind": "worker"},
+}
+
+
+def main():
+    service = os.getenv("CP_SERVICE", "monolith").lower().strip()
+    if service not in VALID_SERVICES:
+        print(f"❌ Error: Unknown CP_SERVICE '{service}'", file=sys.stderr)
+        print(f"Valid CP_SERVICE values are: {', '.join(sorted(VALID_SERVICES.keys()))}", file=sys.stderr)
+        sys.exit(1)
+
+    info = VALID_SERVICES[service]
+    kind = info["kind"]
+    port = int(os.getenv("PORT", info["default_port"] or 8000))
+
+    print(f"🚀 CartPilot Booting [{service}] (Kind: {kind}, Port: {port if kind == 'web' else 'N/A'})...")
+
+    if kind == "worker":
+        # Run background worker loop
+        import runpy
+        worker_file = PROJECT_ROOT / "services" / "workers" / f"{service.replace('-', '_')}.py"
+        if worker_file.exists():
+            runpy.run_path(str(worker_file), run_name="__main__")
+        else:
+            # Fallback to backend.workers.run
+            runpy.run_module("backend.workers.run", run_name="__main__")
+        return
+
+    # Web services
+    import uvicorn
+
+    if service == "identity":
+        identity_path = PROJECT_ROOT / "services" / "identity"
+        if str(identity_path) not in sys.path:
+            sys.path.insert(0, str(identity_path))
+        uvicorn.run("services.identity.app.main:app", host="0.0.0.0", port=port, log_level="info")
+
+    elif service == "core":
+        core_path = PROJECT_ROOT / "services" / "core"
+        if (core_path / "app" / "main.py").exists():
+            if str(core_path) not in sys.path:
+                sys.path.insert(0, str(core_path))
+            uvicorn.run("services.core.app.main:app", host="0.0.0.0", port=port, log_level="info")
+        else:
+            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+
+    elif service == "market":
+        market_path = PROJECT_ROOT / "services" / "market"
+        if (market_path / "app" / "main.py").exists():
+            if str(market_path) not in sys.path:
+                sys.path.insert(0, str(market_path))
+            uvicorn.run("services.market.app.main:app", host="0.0.0.0", port=port, log_level="info")
+        else:
+            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+
+    elif service == "copilot":
+        copilot_path = PROJECT_ROOT / "services" / "copilot"
+        if (copilot_path / "app" / "main.py").exists():
+            if str(copilot_path) not in sys.path:
+                sys.path.insert(0, str(copilot_path))
+            uvicorn.run("services.copilot.app.main:app", host="0.0.0.0", port=port, log_level="info")
+        else:
+            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+
+    else:
+        # monolith / legacy
+        uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+
+
+if __name__ == "__main__":
+    main()

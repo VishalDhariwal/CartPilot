@@ -86,7 +86,7 @@ ORDER BY cancelled_bills DESC;"""
                     """
                     SELECT u.name, COUNT(*) AS count
                     FROM pos_returns r
-                    JOIN users u ON u.id = r.created_by
+                    JOIN identity.v_staff_names u ON u.id = r.created_by
                     WHERE r.store_id = %s AND r.kind = 'void'
                       AND (r.created_at AT TIME ZONE %s)::date BETWEEN %s AND %s
                     GROUP BY u.name;

@@ -1119,7 +1119,7 @@ def list_returns(
                     ) AS items
                 FROM pos_returns r
                 JOIN pos_sales ps ON ps.id = r.pos_sale_id
-                LEFT JOIN users u ON u.id = r.created_by
+                LEFT JOIN identity.v_staff_names u ON u.id = r.created_by
                 WHERE {' AND '.join(conditions)}
                 ORDER BY r.created_at DESC;
                 """,

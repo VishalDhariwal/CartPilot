@@ -32,37 +32,7 @@ _tenant_cluster_cache: Dict[str, Tuple[str, float]] = {}
 TENANT_CLUSTER_CACHE_TTL = 60.0  # seconds
 
 
-def sign_context(
-    tenant_id: Optional[str] = None,
-    store_id: Optional[str] = None,
-    user_id: Optional[str] = None,
-    role: Optional[str] = None,
-    customer_id: Optional[str] = None,
-    exp_seconds: int = 300,
-    key_version: int = 1,
-) -> str:
-    """
-    Builds a tamper-proof HMAC-SHA256 signed context string for app.ctx.
-    Format:
-      v1|tenant=<t>|store=<s>|user=<u>|role=<r>|exp=<e>|sig=<hex>
-    or customer context:
-      v1|cust=<c>|exp=<e>|sig=<hex>
-    """
-    settings = get_settings()
-    exp_ts = int(time.time()) + exp_seconds
-
-    if customer_id:
-        payload = f"v{key_version}|cust={customer_id}|exp={exp_ts}"
-    else:
-        t = tenant_id or "-"
-        s = store_id or "-"
-        u = user_id or "-"
-        r = role or "-"
-        payload = f"v{key_version}|tenant={t}|store={s}|user={u}|role={r}|exp={exp_ts}"
-
-    secret_key = settings.context_hmac_key.encode("utf-8")
-    sig = hmac.new(secret_key, payload.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{payload}|sig={sig}"
+from cartpilot_common.db import sign_context
 
 
 def get_tenant_cluster(tenant_id: str) -> str:
@@ -103,7 +73,7 @@ def get_pool_for_role(role: str, cluster: str = "main") -> psycopg2.pool.Threade
     if pool is None or pool.closed:
         settings = get_settings()
         if cluster == "main":
-            if role == "cartpilot_app":
+            if role in ("svc_monolith", "cartpilot_app"):
                 dsn = settings.database_url
             elif role == "cp_customer":
                 dsn = settings.database_customer_url
@@ -133,14 +103,14 @@ def get_pool_for_role(role: str, cluster: str = "main") -> psycopg2.pool.Threade
 def get_pool(database_url: Optional[str] = None) -> psycopg2.pool.ThreadedConnectionPool:
     """Legacy get_pool for backwards compatibility."""
     if database_url:
-        return get_pool_for_role("cartpilot_app", "main")
-    return get_pool_for_role("cartpilot_app", "main")
+        return get_pool_for_role("svc_monolith", "main")
+    return get_pool_for_role("svc_monolith", "main")
 
 
 def get_tenant_pool(tenant_id: Optional[str] = None) -> psycopg2.pool.ThreadedConnectionPool:
-    """Returns the pool for cartpilot_app routed to the tenant's cluster."""
+    """Returns the pool for svc_monolith routed to the tenant's cluster."""
     cluster = get_tenant_cluster(tenant_id) if tenant_id else "main"
-    return get_pool_for_role("cartpilot_app", cluster)
+    return get_pool_for_role("svc_monolith", cluster)
 
 
 def close_pool() -> None:

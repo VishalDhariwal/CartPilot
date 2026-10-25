@@ -37,7 +37,7 @@ def log_activity(
             cur.execute("SAVEPOINT log_activity_sp;")
             try:
                 if not name and user_id:
-                    cur.execute("SELECT name FROM users WHERE id = %s;", (user_id,))
+                    cur.execute("SELECT name FROM identity.v_staff_names WHERE id = %s;", (user_id,))
                     u_row = cur.fetchone()
                     if u_row:
                         name = u_row["name"] if isinstance(u_row, dict) else u_row[0]
