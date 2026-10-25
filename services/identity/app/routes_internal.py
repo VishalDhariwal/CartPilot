@@ -11,10 +11,8 @@ from typing import Dict, Optional, Tuple
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from cartpilot_common.db import sign_context
-from cartpilot_common.errors import NotFoundError, UnauthorizedError
-from app.auth import decode_access_token, get_db_connection
-from app.config import get_settings
+from .auth import decode_access_token, get_db_connection
+from .config import get_settings
 
 router = APIRouter(prefix="/internal", tags=["Internal"])
 
@@ -228,3 +226,40 @@ def mint_system_context(
         exp_seconds=req.exp_seconds,
     )
     return {"ctx": ctx_str}
+
+
+class StoreConsentRequest(BaseModel):
+    enabled: bool
+
+
+@router.put("/stores/{store_id}/ai-consent")
+def set_store_ai_consent(
+    store_id: str,
+    req: StoreConsentRequest,
+    x_cp_service_token: Optional[str] = Header(None),
+):
+    """
+    Internal endpoint to toggle store ask_ai_enabled setting (Spec 14 & Spec 16 §2.4).
+    """
+    settings = get_settings()
+    if not x_cp_service_token or x_cp_service_token != settings.service_token:
+        raise HTTPException(status_code=403, detail="Invalid service token")
+
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE identity.stores
+                SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{ask_ai_enabled}', to_jsonb(%s::boolean), true),
+                    updated_at = now()
+                WHERE id = %s
+                RETURNING id;
+                """,
+                (req.enabled, store_id),
+            )
+            if not cur.fetchone():
+                raise NotFoundError("Store not found")
+        conn.commit()
+
+    return {"ok": True, "ask_ai_enabled": req.enabled}
+

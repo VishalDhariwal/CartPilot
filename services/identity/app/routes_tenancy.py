@@ -9,7 +9,7 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 from cartpilot_common.errors import ConflictError, ForbiddenError, NotFoundError, PlatformError
 from cartpilot_common.ids import new_id
 from cartpilot_common.outbox import emit
-from app.auth import (
+from .auth import (
     StaffContext,
     current_staff,
     get_db_connection,

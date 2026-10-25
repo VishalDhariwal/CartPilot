@@ -73,8 +73,50 @@ http:
         - "max-body-size"
       priority: 95
 
-    # 5. Monolith Catch-all Router (Spec 16 §11 Ground Rule 7)
-    # Serves all remaining store features: catalog, inventory, pos, orders, procurement, money, copilot, marketplace, frontend
+    # 5. Copilot Microservice - Ask CartPilot Text-to-SQL Analytics (Spec 16 §2.4, Track 2)
+    # Covers: /api/stores/{store_id}/ask*
+    copilot-ask-router:
+      rule: "PathRegexp(`^/api/stores/[^/]+/ask(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "copilot-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "max-body-size"
+      priority: 95
+
+    # 6. Marketplace Service - Ratings & Reviews for orders (Spec 16 §2.2 & Track 3)
+    # Covers: /api/orders/{id}/rate, /api/orders/{id}/rating
+    market-ratings-router:
+      rule: "PathRegexp(`^/api/orders/[^/]+/rat(e|ing)$`)"
+      entryPoints:
+        - "web"
+      service: "market-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "max-body-size"
+      priority: 85
+
+    # 7. Marketplace Service - Public Search, Catalogs, Stores, Assistant, MCP, Discovery
+    # Covers: /api/market*, /mcp*, /.well-known/ucp, /llms.txt
+    market-public-router:
+      rule: "PathPrefix(`/api/market`) || PathPrefix(`/mcp`) || Path(`/.well-known/ucp`) || Path(`/llms.txt`)"
+      entryPoints:
+        - "web"
+      service: "market-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "ratelimit-public"
+        - "max-body-size"
+      priority: 70
+
+    # 8. Monolith Catch-all Router (Spec 16 §11 Ground Rule 7)
+    # Serves all remaining store features: catalog, inventory, pos, orders, procurement, money, frontend
     monolith-catchall-router:
       rule: "PathPrefix(`/`)"
       entryPoints:
@@ -93,6 +135,18 @@ http:
       loadBalancer:
         servers:
           - url: "http://identity:8001"
+
+    # Dedicated Copilot Microservice (:8004)
+    copilot-svc:
+      loadBalancer:
+        servers:
+          - url: "http://copilot:8004"
+
+    # Dedicated Marketplace Microservice (:8003)
+    market-svc:
+      loadBalancer:
+        servers:
+          - url: "http://market:8003"
 
     # Monolith upstream service (:8000)
     monolith-svc:

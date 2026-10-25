@@ -252,8 +252,10 @@ def customer_transaction(customer_id: str) -> Generator[psycopg2.extensions.conn
 
 @contextmanager
 def public_transaction() -> Generator[psycopg2.extensions.connection, None, None]:
-    """Public read-only transaction using cp_public or svc_market."""
-    pool = get_pool_for_role("cp_public", "main")
+    """Public read-only transaction using cp_public or active service role."""
+    active_role = os.getenv("CP_SERVICE_ROLE")
+    role_to_use = "svc_market" if active_role == "svc_market" else "cp_public"
+    pool = get_pool_for_role(role_to_use, "main")
     conn = pool.getconn()
     try:
         conn.autocommit = False

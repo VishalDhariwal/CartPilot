@@ -68,11 +68,10 @@ All 7 per-service roles + `cp_migrator` and `cartpilot_copilot` exist with `NOSU
 ## 4. Service Migration Tracks Status
 
 | Track | Service | Port | Status | Routes / Components Moved | Tables Owned | Notes |
-|---|---|---|---|---|---|---|
 | Track 0 | `cartpilot_common` | N/A | **COMPLETED** | `packages/cartpilot_common` (v0.1.0) installed; errors, pricing, ids, units, outbox, context, db, logging, tracing, event schemas | N/A | Adopted by monolith & all services |
 | Track 1 | `identity` | `:8001` | **MIGRATED** | `services/identity/` (FastAPI): `/api/auth/*`, `/api/customers/*`, `/api/platform/*`, `POST/GET/PUT /api/stores`, `GET /internal/authz`, `POST /internal/system-ctx` | `identity.users`, `identity.tenants`, `identity.stores`, `identity.memberships`, `identity.customers`, `identity.customer_addresses`, `identity.otp_codes`, `identity.outbox` | Monolith unmounted identity routers; Traefik forwardAuth active; all 11 verification tests pass |
-| Track 2 | `copilot` | `:8004` | PENDING | `backend/copilot/` -> `services/copilot/` | `copilot_conversations`, `copilot_messages`, 16 read-only views | Ready to begin upon owner OK |
-| Track 3 | `market` | `:8003` | PENDING | `backend/marketplace/` -> `services/market/` | `market.listing_search`, `market.store_directory`, `market.order_ratings`, `market.ratable_orders`, `market.outbox` | - |
+| Track 2 | `copilot` | `:8004` | **MIGRATED** | `services/copilot/` (FastAPI): `/api/stores/{store_id}/ask*` (ask, status, consent, conversations, schema) | `copilot.copilot_conversations`, `copilot.copilot_messages`, 16 read-only analytics views | Monolith unmounted copilot router; Traefik copilot-ask-router active; all 10 verification tests pass |
+| Track 3 | `market` | `:8003` | **MIGRATED** | `services/market/` (FastAPI): `/api/market/*`, `/mcp*`, `/api/orders/{id}/rat(e\|ing)`, `/.well-known/ucp`, `/llms.txt` | `market.listing_search`, `market.store_directory`, `market.order_ratings`, `market.ratable_orders`, `market.outbox` | Zero Core Reads enforced; Monolith unmounted marketplace router; Traefik market routers active; all 10 verification tests pass |
 | Track 4 | `worker` | N/A | PENDING | `backend/worker.py` -> `services/worker/` | `platform.worker_heartbeats`, `platform.event_consumers` | - |
 | Track 5 | `core` | `:8002` | PENDING | Catalog, inventory, POS, orders, money, ledger, procurement, ops | `core.*` (45 tables) | Final monolith dissolution |
 

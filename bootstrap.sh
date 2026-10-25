@@ -281,7 +281,7 @@ cmd_up() {
         cmd_migrate
 
         echo -e "  4. Booting application services and Traefik Gateway..."
-        $DOCKER_COMPOSE -f "$compose_target" up -d identity cartpilot gateway worker
+        $DOCKER_COMPOSE -f "$compose_target" up -d identity copilot market cartpilot gateway worker
     fi
 
     # Readiness check (90s timeout)
@@ -344,8 +344,8 @@ cmd_down() {
     echo -e "  2. Stopping Workers..."
     $DOCKER_COMPOSE stop -t 10 worker 2>/dev/null || true
 
-    echo -e "  3. Stopping Application Services (Identity + Monolith)..."
-    $DOCKER_COMPOSE stop -t 10 identity cartpilot 2>/dev/null || true
+    echo -e "  3. Stopping Application Services (Identity + Copilot + Market + Monolith)..."
+    $DOCKER_COMPOSE stop -t 10 identity copilot market cartpilot 2>/dev/null || true
 
     echo -e "  4. Stopping Data Stores..."
     $DOCKER_COMPOSE stop redis db 2>/dev/null || true
@@ -412,6 +412,22 @@ cmd_status() {
         echo -e "${BOLD}Identity Service (:8001):${RESET}      ${GREEN}200 OK${RESET}"
     else
         echo -e "${BOLD}Identity Service (:8001):${RESET}      ${YELLOW}${id_code}${RESET}"
+    fi
+
+    local market_code
+    market_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8003/readyz 2>/dev/null || echo "STANDALONE/DOCKER")
+    if [ "$market_code" = "200" ]; then
+        echo -e "${BOLD}Marketplace Service (:8003):${RESET}   ${GREEN}200 OK${RESET}"
+    else
+        echo -e "${BOLD}Marketplace Service (:8003):${RESET}   ${YELLOW}${market_code}${RESET}"
+    fi
+
+    local copilot_code
+    copilot_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8004/readyz 2>/dev/null || echo "STANDALONE/DOCKER")
+    if [ "$copilot_code" = "200" ]; then
+        echo -e "${BOLD}Copilot Service (:8004):${RESET}       ${GREEN}200 OK${RESET}"
+    else
+        echo -e "${BOLD}Copilot Service (:8004):${RESET}       ${YELLOW}${copilot_code}${RESET}"
     fi
 
     # 4. Outbox Lag & Worker Heartbeat

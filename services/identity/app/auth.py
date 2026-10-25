@@ -10,7 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from cartpilot_common.errors import ForbiddenError, NotFoundError, UnauthorizedError
 from cartpilot_common.context import set_current_user_id, set_current_tenant_id, set_current_store_id
-from app.config import get_settings
+from .config import get_settings
 
 security_scheme = HTTPBearer(auto_error=False)
 

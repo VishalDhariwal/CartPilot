@@ -8,8 +8,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 from cartpilot_common.errors import ConflictError, ForbiddenError, NotFoundError, PlatformError, UnauthorizedError
 from cartpilot_common.ids import new_id
-from cartpilot_common.outbox import emit
-from app.auth import (
+from .auth import (
     CustomerContext,
     StaffContext,
     create_access_token,
@@ -20,7 +19,7 @@ from app.auth import (
     hash_password,
     verify_password,
 )
-from app.config import get_settings
+from .config import get_settings
 
 router = APIRouter(prefix="/api/auth", tags=["Platform Authentication"])
 

@@ -23,6 +23,10 @@ services:
         condition: service_healthy
       identity:
         condition: service_healthy
+      copilot:
+        condition: service_healthy
+      market:
+        condition: service_healthy
 
   # ---------------------------------------------------------------------------
   # 2. Redis 7 Cache & Distributed Lock Service (:6379)
@@ -104,7 +108,82 @@ services:
       start_period: 10s
 
   # ---------------------------------------------------------------------------
-  # 5. CartPilot Application Service (FastAPI + React Merchant Console)
+  # 5. Copilot Microservice (:8004) - Spec 16 §2.4, §6, §11 Track 2
+  # ---------------------------------------------------------------------------
+  copilot:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-copilot
+    restart: unless-stopped
+    expose:
+      - "8004"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=copilot
+      - PORT=8004
+      - DATABASE_URL=postgresql://svc_copilot:svc_copilot_secret_pass@db:5432/cartpilot
+      - COPILOT_DATABASE_URL=postgresql://cartpilot_copilot:cartpilot_copilot_secret_pass@db:5432/cartpilot
+      - CP_IDENTITY_URL=http://identity:8001
+      - CP_SERVICE_TOKEN=cartpilot_internal_service_secret_2026
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8004/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 6. Marketplace Microservice (:8003) - Spec 16 §2.2, §6, §11 Track 3
+  # ---------------------------------------------------------------------------
+  market:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-market
+    restart: unless-stopped
+    expose:
+      - "8003"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=market
+      - PORT=8003
+      - CP_SERVICE_ROLE=svc_market
+      - DATABASE_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
+      - DATABASE_PUBLIC_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
+      - DATABASE_CUSTOMER_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
+      - CP_IDENTITY_URL=http://identity:8001
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 7. CartPilot Application Service (FastAPI + React Merchant Console)
   # ---------------------------------------------------------------------------
   cartpilot:
     image: cartpilot:${CP_IMAGE_TAG:-dev}

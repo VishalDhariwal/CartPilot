@@ -3,9 +3,7 @@ from typing import Optional, List
 from fastapi import APIRouter, Depends, Path
 from pydantic import BaseModel, Field
 
-from cartpilot_common.errors import NotFoundError, PlatformError
-from cartpilot_common.ids import new_id
-from app.auth import CustomerContext, current_customer, get_db_connection
+from .auth import CustomerContext, current_customer, get_db_connection
 
 router = APIRouter(prefix="/api/customers/me/addresses", tags=["Customer Addresses"])
 customer_me_router = APIRouter(prefix="/api/customers/me", tags=["Customer Profile"])

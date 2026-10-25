@@ -31,12 +31,12 @@ from cartpilot_common.context import (
 )
 from cartpilot_common.tracing import init_tracing
 
-from app.config import get_settings
-from app.auth import get_db_connection
-from app.routes_auth import router as auth_router
-from app.routes_tenancy import router as tenancy_router
-from app.routes_customers import router as customers_router, customer_me_router
-from app.routes_internal import router as internal_router
+from .config import get_settings
+from .auth import get_db_connection
+from .routes_auth import router as auth_router
+from .routes_tenancy import router as tenancy_router
+from .routes_customers import router as customers_router, customer_me_router
+from .routes_internal import router as internal_router
 
 settings = get_settings()
 init_tracing("identity")

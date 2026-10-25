@@ -294,7 +294,12 @@ else:
     app.include_router(platform_inventory_router)
     app.include_router(platform_catalog_router)
     app.include_router(platform_pos_router)
-    app.include_router(platform_marketplace_router)
+
+    # Track 3: Marketplace routes moved to services/market (port 8003).
+    # Unmounted by default from monolith; can be restored via ENABLE_MONOLITH_MARKET_FALLBACK=1.
+    if os.getenv("ENABLE_MONOLITH_MARKET_FALLBACK", "0") == "1":
+        app.include_router(platform_marketplace_router)
+
     app.include_router(platform_customer_orders_router)
     app.include_router(platform_store_orders_router)
     app.include_router(platform_procurement_router)
@@ -305,7 +310,12 @@ else:
     app.include_router(storeapp_buying_router)
     app.include_router(storeapp_approvals_router)
     app.include_router(storeapp_staff_router)
-    app.include_router(copilot_ask_router)
+
+    # Track 2: Copilot routes moved to services/copilot (port 8004).
+    # Unmounted by default from monolith; can be restored via ENABLE_MONOLITH_COPILOT_FALLBACK=1.
+    if os.getenv("ENABLE_MONOLITH_COPILOT_FALLBACK", "0") == "1":
+        app.include_router(copilot_ask_router)
+
     app.include_router(storeapp_issues_ratings_router)
     app.include_router(storeapp_push_router)
     app.include_router(storeapp_export_router)
@@ -384,7 +394,9 @@ def readyz():
     return {"ok": True}
 
 # Mount Remote Model Context Protocol (MCP) Servers (Marketplace Domain - Spec 16 §2.1 & §4.3)
-if CP_SERVICE in ("market", "monolith"):
+# In microservices mode, MCP and UCP are served by services/market (:8003).
+# On monolith, guarded by ENABLE_MONOLITH_MARKET_FALLBACK=1.
+if CP_SERVICE == "market" or (CP_SERVICE == "monolith" and os.getenv("ENABLE_MONOLITH_MARKET_FALLBACK", "0") == "1"):
     from backend.mcp_server import buyer_mcp, merchant_mcp
     if LEGACY_API_ENABLED:
         # Legacy merchant MCP uses a single static key, not per-store RBAC.
