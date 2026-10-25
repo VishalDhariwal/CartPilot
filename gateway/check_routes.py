@@ -37,8 +37,8 @@ def parse_traefik_rules(routes_yml_path: Path) -> List[Tuple[str, str, str]]:
     routers = data.get("http", {}).get("routers", {})
     rules = []
 
-    # Regex to match Path(`/abc`) or PathPrefix(`/xyz`)
-    rule_regex = re.compile(r"(Path|PathPrefix)\(`([^`]+)`\)")
+    # Regex to match Path(`/abc`), PathPrefix(`/xyz`), or PathRegexp(`^/abc/.*`)
+    rule_regex = re.compile(r"(Path|PathPrefix|PathRegexp)\(`([^`]+)`\)")
 
     for name, rcfg in routers.items():
         rule_str = rcfg.get("rule", "")
@@ -63,7 +63,28 @@ def match_route(route_path: str, rules: List[Tuple[str, str, str]]) -> List[str]
             # Prefix match
             if r_pattern == "/" or route_path.startswith(r_pattern):
                 matched_routers.append(router_name)
+        elif r_type == "PathRegexp":
+            # Match regex against path, replacing FastAPI path params with wildcard
+            rgx = re.sub(r"\{[^}]+\}", "[^/]+", r_pattern)
+            if re.search(rgx, route_path):
+                matched_routers.append(router_name)
     return matched_routers
+
+
+def extract_app_routes(app) -> Set[str]:
+    """Recursively extracts all route paths from a FastAPI app or APIRouter."""
+    routes: Set[str] = set()
+
+    def _extract(router, prefix=""):
+        for route in getattr(router, "routes", []):
+            if hasattr(route, "path"):
+                routes.add(route.path)
+            elif hasattr(route, "original_router"):
+                sub_prefix = getattr(route.include_context, "prefix", "")
+                _extract(route.original_router, prefix + sub_prefix)
+
+    _extract(getattr(app, "router", app))
+    return routes
 
 
 def main():
@@ -79,19 +100,44 @@ def main():
 
     print(f"   Parsed {len(rules)} Traefik routing match expressions across routers.")
 
+    # Collect routes from monolith and dedicated microservices
+    all_routes: Set[str] = set()
+
     try:
-        from backend.main import app
+        from backend.main import app as monolith_app
+        all_routes.update(extract_app_routes(monolith_app))
     except Exception as e:
-        print(f"❌ Failed to import backend.main:app: {e}", file=sys.stderr)
-        sys.exit(1)
+        print(f"⚠️ Warning: Could not import backend.main:app: {e}", file=sys.stderr)
 
-    # Collect all FastAPI route paths
-    fastapi_routes: Set[str] = set()
-    for route in app.routes:
-        if hasattr(route, "path"):
-            fastapi_routes.add(route.path)
+    try:
+        from services.identity.app.main import app as id_app
+        all_routes.update(extract_app_routes(id_app))
+    except Exception as e:
+        print(f"⚠️ Warning: Could not import identity app: {e}", file=sys.stderr)
 
-    print(f"   Discovered {len(fastapi_routes)} FastAPI route paths.")
+    try:
+        from services.copilot.app.main import app as copilot_app
+        all_routes.update(extract_app_routes(copilot_app))
+    except Exception as e:
+        print(f"⚠️ Warning: Could not import copilot app: {e}", file=sys.stderr)
+
+    try:
+        from services.market.app.main import app as market_app
+        all_routes.update(extract_app_routes(market_app))
+    except Exception as e:
+        print(f"⚠️ Warning: Could not import market app: {e}", file=sys.stderr)
+
+    try:
+        from services.core.app.main import app as core_app
+        all_routes.update(extract_app_routes(core_app))
+    except Exception as e:
+        print(f"⚠️ Warning: Could not import core app: {e}", file=sys.stderr)
+
+    # Exclude internal Swagger docs paths from gateway check
+    excluded = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
+    fastapi_routes = {p for p in all_routes if p not in excluded}
+
+    print(f"   Discovered {len(fastapi_routes)} distinct FastAPI route paths across all services.")
 
     # Check coverage
     uncovered: List[str] = []

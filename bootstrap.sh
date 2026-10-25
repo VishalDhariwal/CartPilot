@@ -280,8 +280,12 @@ cmd_up() {
         echo -e "  3. Running pending migrations..."
         cmd_migrate
 
-        echo -e "  4. Booting application services and Traefik Gateway..."
-        $DOCKER_COMPOSE -f "$compose_target" up -d identity copilot market cartpilot gateway worker
+        echo -e "  4. Booting microservices and Traefik Gateway..."
+        if [ "$with_legacy" = true ]; then
+            $DOCKER_COMPOSE -f "$compose_target" --profile with-legacy up -d identity copilot market core legacy gateway worker
+        else
+            $DOCKER_COMPOSE -f "$compose_target" up -d identity copilot market core gateway worker
+        fi
     fi
 
     # Readiness check (90s timeout)
@@ -310,8 +314,11 @@ cmd_up() {
         echo -e "${CYAN}========================================================================${RESET}"
     else
         echo -e "${RED}${BOLD}❌ Readiness check failed after 90s.${RESET}"
-        echo -e "${YELLOW}Dumping last 30 log lines for diagnosis:${RESET}"
-        $DOCKER_COMPOSE -f "$compose_target" logs --tail=30 cartpilot
+        if [ "$monolith_mode" = true ]; then
+            $DOCKER_COMPOSE -f "$compose_target" logs --tail=30 cartpilot
+        else
+            $DOCKER_COMPOSE -f "$compose_target" logs --tail=30 gateway core
+        fi
         return 1
     fi
 }
@@ -414,6 +421,14 @@ cmd_status() {
         echo -e "${BOLD}Identity Service (:8001):${RESET}      ${YELLOW}${id_code}${RESET}"
     fi
 
+    local core_code
+    core_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8002/readyz 2>/dev/null || echo "STANDALONE/DOCKER")
+    if [ "$core_code" = "200" ]; then
+        echo -e "${BOLD}Store Core Service (:8002):${RESET}     ${GREEN}200 OK${RESET}"
+    else
+        echo -e "${BOLD}Store Core Service (:8002):${RESET}     ${YELLOW}${core_code}${RESET}"
+    fi
+
     local market_code
     market_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8003/readyz 2>/dev/null || echo "STANDALONE/DOCKER")
     if [ "$market_code" = "200" ]; then
@@ -430,7 +445,7 @@ cmd_status() {
         echo -e "${BOLD}Copilot Service (:8004):${RESET}       ${YELLOW}${copilot_code}${RESET}"
     fi
 
-    # 4. Outbox Lag & Worker Heartbeat
+    # 4. Outbox Lag, Worker Heartbeats & DLQ (Spec 16 §5 & §10)
     if [ -x "$PYTHON_CMD" ]; then
         "$PYTHON_CMD" -c '
 import os, psycopg2
@@ -441,16 +456,45 @@ if db_url:
     try:
         conn = psycopg2.connect(db_url, connect_timeout=3)
         with conn.cursor() as cur:
-            cur.execute("SELECT count(*) FROM outbox WHERE processed_at IS NULL;")
-            lag = cur.fetchone()[0]
-            cur.execute("SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM worker_heartbeats WHERE name=\x27main\x27;")
-            row = cur.fetchone()
-            hb = f"{round(row[0], 1)}s ago" if row and row[0] is not None else "No heartbeat"
-            print(f"\033[1mOutbox Lag:\033[0m              {lag} pending events")
-            print(f"\033[1mWorker Heartbeat:\033[0m        {hb}")
+            # Outbox lag across all schemas
+            lags = {}
+            for s in ["identity", "core", "market"]:
+                try:
+                    cur.execute(f"SELECT count(*) FROM {s}.outbox WHERE processed_at IS NULL;")
+                    lags[s] = cur.fetchone()[0]
+                except Exception:
+                    lags[s] = 0
+            total_lag = sum(lags.values())
+            c_lag = lags.get("core", 0)
+            i_lag = lags.get("identity", 0)
+            m_lag = lags.get("market", 0)
+            print(f"\033[1mOutbox Lag:\033[0m              {total_lag} pending (core: {c_lag}, identity: {i_lag}, market: {m_lag})")
+
+            # Worker heartbeats
+            cur.execute("SELECT name, EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM platform.worker_heartbeats ORDER BY name;")
+            rows = cur.fetchall()
+            if rows:
+                print("\033[1mWorker Heartbeats:\033[0m")
+                for name, age in rows:
+                    status_col = "\033[32m" if age is not None and age < 60 else "\033[33m"
+                    age_str = f"{round(age, 1)}s ago" if age is not None else "No beat"
+                    print(f"  • {name:<18} {status_col}{age_str}\033[0m")
+            else:
+                print("\033[1mWorker Heartbeats:\033[0m        \033[33mNo active heartbeats recorded\033[0m")
         conn.close()
     except Exception as e:
         print(f"\033[1mDatabase Stats:\033[0m          Could not query database ({e})")
+
+# Redis DLQ inspection
+redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+try:
+    import redis
+    r = redis.from_url(redis_url, socket_connect_timeout=1)
+    dlq_count = r.xlen("cp.dlq")
+    dlq_col = "\033[32m" if dlq_count == 0 else "\033[31m\033[1m"
+    print(f"\033[1mDead Letter Queue (DLQ):\033[0m  {dlq_col}{dlq_count} messages in cp.dlq\033[0m")
+except Exception:
+    pass
 ' 2>/dev/null || true
     fi
     echo -e "============================================================"

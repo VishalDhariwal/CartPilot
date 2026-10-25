@@ -19,13 +19,13 @@ services:
     networks:
       - cartpilot_net
     depends_on:
-      cartpilot:
-        condition: service_healthy
       identity:
         condition: service_healthy
       copilot:
         condition: service_healthy
       market:
+        condition: service_healthy
+      core:
         condition: service_healthy
 
   # ---------------------------------------------------------------------------
@@ -183,21 +183,66 @@ services:
       start_period: 10s
 
   # ---------------------------------------------------------------------------
-  # 7. CartPilot Application Service (FastAPI + React Merchant Console)
+  # 7. Store Core Microservice (:8002) - Spec 16 §2.1, §6, §11 Track 5
   # ---------------------------------------------------------------------------
-  cartpilot:
+  core:
     image: cartpilot:${CP_IMAGE_TAG:-dev}
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: cartpilot-app
+    container_name: cartpilot-core
     restart: unless-stopped
+    expose:
+      - "8002"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=core
+      - PORT=8002
+      - CP_SERVICE_ROLE=svc_core
+      - DATABASE_URL=postgresql://svc_core:svc_core_secret_pass@db:5432/cartpilot
+      - DATABASE_CORE_URL=postgresql://svc_core:svc_core_secret_pass@db:5432/cartpilot
+      - DATABASE_CUSTOMER_URL=postgresql://cp_customer:cp_customer_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - REDIS_URL=redis://redis:6379/0
+      - CP_IDENTITY_URL=http://identity:8001
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 8. Legacy Demo API Service (:8000) - Spec 16 §2.1 & Track 6
+  # Active only when booted with --with-legacy
+  # ---------------------------------------------------------------------------
+  legacy:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-legacy
+    restart: unless-stopped
+    profiles:
+      - with-legacy
     expose:
       - "8000"
     env_file:
       - .env
     environment:
-      - CP_SERVICE=monolith
+      - CP_SERVICE=legacy
+      - ENABLE_LEGACY_API=true
       - PORT=8000
       - REDIS_URL=redis://redis:6379/0
       - DATABASE_URL=postgresql://svc_monolith:svc_monolith_secret_pass@db:5432/cartpilot
@@ -215,7 +260,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/readyz"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/healthz"]
       interval: 20s
       timeout: 5s
       retries: 3

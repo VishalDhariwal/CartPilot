@@ -75,6 +75,8 @@ def get_pool_for_role(role: str, cluster: str = "main") -> psycopg2.pool.Threade
         if cluster == "main":
             if role in ("svc_monolith", "cartpilot_app"):
                 dsn = settings.database_url
+            elif role == "svc_core":
+                dsn = os.getenv("DATABASE_CORE_URL") or settings.database_url
             elif role == "cp_customer":
                 dsn = settings.database_customer_url
             elif role == "cp_public":
@@ -102,15 +104,17 @@ def get_pool_for_role(role: str, cluster: str = "main") -> psycopg2.pool.Threade
 
 def get_pool(database_url: Optional[str] = None) -> psycopg2.pool.ThreadedConnectionPool:
     """Legacy get_pool for backwards compatibility."""
-    if database_url:
-        return get_pool_for_role("svc_monolith", "main")
-    return get_pool_for_role("svc_monolith", "main")
+    default_role = "svc_core" if os.getenv("CP_SERVICE") == "core" else "svc_monolith"
+    role = os.getenv("CP_SERVICE_ROLE", default_role)
+    return get_pool_for_role(role, "main")
 
 
 def get_tenant_pool(tenant_id: Optional[str] = None) -> psycopg2.pool.ThreadedConnectionPool:
-    """Returns the pool for svc_monolith routed to the tenant's cluster."""
+    """Returns the pool for svc_core or svc_monolith routed to the tenant's cluster."""
     cluster = get_tenant_cluster(tenant_id) if tenant_id else "main"
-    return get_pool_for_role("svc_monolith", cluster)
+    default_role = "svc_core" if os.getenv("CP_SERVICE") == "core" else "svc_monolith"
+    role = os.getenv("CP_SERVICE_ROLE", default_role)
+    return get_pool_for_role(role, cluster)
 
 
 def close_pool() -> None:

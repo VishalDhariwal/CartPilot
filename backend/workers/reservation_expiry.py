@@ -18,7 +18,7 @@ def process_expired_reservations(batch_size: int = 200) -> int:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT DISTINCT order_id
+                SELECT id, order_id
                 FROM reservations
                 WHERE status = 'active' AND expires_at < now()
                 LIMIT %s
@@ -26,7 +26,7 @@ def process_expired_reservations(batch_size: int = 200) -> int:
                 """,
                 (batch_size,),
             )
-            orders = [r["order_id"] for r in cur.fetchall()]
+            orders = list(dict.fromkeys(r["order_id"] for r in cur.fetchall()))
 
     from backend.orders.state_machine import transition_order, ACTOR_SYSTEM, STATUS_EXPIRED
 

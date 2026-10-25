@@ -35,6 +35,11 @@ services:
     env_file:
       - .env
     environment:
+      - CP_SERVICE=monolith
+      - ENABLE_MONOLITH_IDENTITY_FALLBACK=1
+      - ENABLE_MONOLITH_COPILOT_FALLBACK=1
+      - ENABLE_MONOLITH_MARKET_FALLBACK=1
+      - ENABLE_MONOLITH_CORE_FALLBACK=1
       - PORT=8000
       - DATABASE_URL=postgresql://cartpilot_app:cartpilot_app_secret_pass@db:5432/cartpilot
       - DATABASE_CUSTOMER_URL=postgresql://cp_customer:cp_customer_secret_pass@db:5432/cartpilot

@@ -280,8 +280,6 @@ else:
         app.include_router(routes_checkout.router, prefix="/api/checkout", tags=["Checkout"])
         app.include_router(routes_resolution.router, prefix="/resolution", tags=["Resolution"])
         app.include_router(routes_ingest.router, tags=["Data Ingestion"])
-    app.include_router(routes_webhook.router, prefix="/webhook", tags=["Webhook"])
-
     # Track 1: Identity routes moved to services/identity (port 8001).
     # Unmounted by default from monolith; can be restored via ENABLE_MONOLITH_IDENTITY_FALLBACK=1.
     if os.getenv("ENABLE_MONOLITH_IDENTITY_FALLBACK", "0") == "1":
@@ -291,35 +289,37 @@ else:
         app.include_router(customer_me_router)
         app.include_router(internal_auth_router)
 
-    app.include_router(platform_inventory_router)
-    app.include_router(platform_catalog_router)
-    app.include_router(platform_pos_router)
+    # Track 2: Copilot routes moved to services/copilot (port 8004).
+    # Unmounted by default from monolith; can be restored via ENABLE_MONOLITH_COPILOT_FALLBACK=1.
+    if os.getenv("ENABLE_MONOLITH_COPILOT_FALLBACK", "0") == "1":
+        app.include_router(copilot_ask_router)
 
     # Track 3: Marketplace routes moved to services/market (port 8003).
     # Unmounted by default from monolith; can be restored via ENABLE_MONOLITH_MARKET_FALLBACK=1.
     if os.getenv("ENABLE_MONOLITH_MARKET_FALLBACK", "0") == "1":
         app.include_router(platform_marketplace_router)
 
-    app.include_router(platform_customer_orders_router)
-    app.include_router(platform_store_orders_router)
-    app.include_router(platform_procurement_router)
-    app.include_router(platform_ops_agent_router)
-    app.include_router(storeapp_today_router)
-    app.include_router(storeapp_money_router)
-    app.include_router(storeapp_stock_router)
-    app.include_router(storeapp_buying_router)
-    app.include_router(storeapp_approvals_router)
-    app.include_router(storeapp_staff_router)
-
-    # Track 2: Copilot routes moved to services/copilot (port 8004).
-    # Unmounted by default from monolith; can be restored via ENABLE_MONOLITH_COPILOT_FALLBACK=1.
-    if os.getenv("ENABLE_MONOLITH_COPILOT_FALLBACK", "0") == "1":
-        app.include_router(copilot_ask_router)
-
-    app.include_router(storeapp_issues_ratings_router)
-    app.include_router(storeapp_push_router)
-    app.include_router(storeapp_export_router)
-    app.include_router(storeapp_ledger_router)
+    # Track 5: Store Core routes moved to services/core (port 8002).
+    # Unmounted by default from monolith; can be restored via ENABLE_MONOLITH_CORE_FALLBACK=1.
+    if os.getenv("ENABLE_MONOLITH_CORE_FALLBACK", "0") == "1":
+        app.include_router(routes_webhook.router, prefix="/webhook", tags=["Webhook"])
+        app.include_router(platform_inventory_router)
+        app.include_router(platform_catalog_router)
+        app.include_router(platform_pos_router)
+        app.include_router(platform_customer_orders_router)
+        app.include_router(platform_store_orders_router)
+        app.include_router(platform_procurement_router)
+        app.include_router(platform_ops_agent_router)
+        app.include_router(storeapp_today_router)
+        app.include_router(storeapp_money_router)
+        app.include_router(storeapp_stock_router)
+        app.include_router(storeapp_buying_router)
+        app.include_router(storeapp_approvals_router)
+        app.include_router(storeapp_staff_router)
+        app.include_router(storeapp_issues_ratings_router)
+        app.include_router(storeapp_push_router)
+        app.include_router(storeapp_export_router)
+        app.include_router(storeapp_ledger_router)
 
 
 @app.get("/healthz", tags=["Health"])
@@ -1154,6 +1154,8 @@ if frontend_dist and os.path.exists(frontend_dist):
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
         file_path = os.path.join(frontend_dist, full_path)
         if os.path.isfile(file_path):
             return FileResponse(file_path)
