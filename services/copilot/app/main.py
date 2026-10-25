@@ -11,7 +11,6 @@ import sys
 import time
 import uuid
 from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 # Ensure service root and project root are in sys.path
@@ -53,14 +52,6 @@ app = FastAPI(
     description="Ask CartPilot Natural-Language & Text-to-SQL Analytics API",
     version="0.1.0",
     lifespan=lifespan,
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
 )
 
 app.add_exception_handler(PlatformError, platform_error_handler)

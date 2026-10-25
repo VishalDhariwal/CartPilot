@@ -26,26 +26,25 @@ os.environ["CP_SERVICE"] = "core"
 os.environ["CP_SERVICE_ROLE"] = "svc_core"
 
 from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from backend.catalog.routes import router as platform_catalog_router
-from backend.inventory.routes import router as platform_inventory_router
-from backend.pos.routes import router as platform_pos_router
-from backend.orders.routes_store import router as platform_store_orders_router
-from backend.orders.routes_customer import router as platform_customer_orders_router
-from backend.procurement.routes import router as platform_procurement_router
-from backend.ops_agent.routes import router as platform_ops_agent_router
-from backend.storeapp.today import router as storeapp_today_router
-from backend.storeapp.money import router as storeapp_money_router
-from backend.storeapp.stock import router as storeapp_stock_router
-from backend.storeapp.buying import router as storeapp_buying_router
-from backend.storeapp.approvals import router as storeapp_approvals_router
-from backend.storeapp.staff import router as storeapp_staff_router
-from backend.storeapp.issues_ratings import router as storeapp_issues_ratings_router
-from backend.storeapp.push import router as storeapp_push_router
-from backend.storeapp.export import router as storeapp_export_router
-from backend.storeapp.ledger import router as storeapp_ledger_router
+from services.core.app.catalog.routes import router as platform_catalog_router
+from services.core.app.inventory.routes import router as platform_inventory_router
+from services.core.app.pos.routes import router as platform_pos_router
+from services.core.app.orders.routes_store import router as platform_store_orders_router
+from services.core.app.orders.routes_customer import router as platform_customer_orders_router
+from services.core.app.procurement.routes import router as platform_procurement_router
+from services.core.app.ops.routes import router as platform_ops_agent_router
+from services.core.app.storeapp.today import router as storeapp_today_router
+from services.core.app.storeapp.money import router as storeapp_money_router
+from services.core.app.storeapp.stock import router as storeapp_stock_router
+from services.core.app.storeapp.buying import router as storeapp_buying_router
+from services.core.app.storeapp.approvals import router as storeapp_approvals_router
+from services.core.app.storeapp.staff import router as storeapp_staff_router
+from services.core.app.storeapp.issues_ratings import router as storeapp_issues_ratings_router
+from services.core.app.storeapp.push import router as storeapp_push_router
+from services.core.app.storeapp.export import router as storeapp_export_router
+from services.core.app.storeapp.ledger import router as storeapp_ledger_router
 from backend.api import routes_webhook
 
 from backend.core.errors import PlatformError, platform_error_handler
@@ -70,13 +69,6 @@ app = FastAPI(
 )
 
 # Middleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 app.add_middleware(RateLimitMiddleware)
 
 

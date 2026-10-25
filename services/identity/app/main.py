@@ -4,7 +4,6 @@ import time
 import uuid
 from pathlib import Path
 from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 # Ensure project root and service root are in sys.path
@@ -46,14 +45,6 @@ app = FastAPI(
     title="CartPilot Identity Service",
     description="Identity, Authentication, Tenancy & Store lifecycle service (Spec 16 §2.1)",
     version="0.1.0",
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
 )
 
 app.add_exception_handler(PlatformError, platform_error_handler)
