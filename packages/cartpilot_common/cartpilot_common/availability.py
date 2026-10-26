@@ -14,6 +14,10 @@ class AvailabilityResult:
     visible: bool
     effective_buffer: int
 
+    @property
+    def sellable_online(self) -> bool:
+        return self.visible and self.available_qty > 0
+
 
 def _get_val(obj: Any, key: str, default: Any = None) -> Any:
     if obj is None:
@@ -93,11 +97,13 @@ def effective_buffer(
 
 
 def compute_availability(
-    store: Union[Dict[str, Any], Any],
-    store_product: Union[Dict[str, Any], Any],
-    category: Optional[Union[Dict[str, Any], Any]],
-    stock_level: Union[Dict[str, Any], Any],
+    store: Optional[Union[Dict[str, Any], Any]] = None,
+    store_product: Optional[Union[Dict[str, Any], Any]] = None,
+    category: Optional[Union[Dict[str, Any], Any]] = None,
+    stock_level: Optional[Union[Dict[str, Any], Any]] = None,
     product: Optional[Union[Dict[str, Any], Any]] = None,
+    store_settings: Optional[Dict[str, Any]] = None,
+    category_defaults: Optional[Dict[str, Any]] = None,
 ) -> AvailabilityResult:
     """
     The authoritative single source of truth for calculating item availability and visibility.
@@ -107,7 +113,14 @@ def compute_availability(
     - public store listings and search
     - store admin inventory table
     """
-    settings = _get_val(store, "settings", {}) or {}
+    if store is None and store_settings is not None:
+        settings = store_settings
+    else:
+        settings = _get_val(store, "settings", {}) or {}
+    if category is None and category_defaults is not None:
+        category = category_defaults
+    if store_product is None and product is not None:
+        store_product = product
     unit = _get_val(product, "unit", "piece") or "piece"
     is_loose = unit in LOOSE_UNITS
     pack_opts = normalize_pack_options(_get_val(store_product, "pack_options"))

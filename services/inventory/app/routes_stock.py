@@ -133,14 +133,15 @@ def get_stock_overview(
         r["nearest_expiry"] = expiries.get(pid)
 
         avail = compute_availability(
-            store_settings=store_ctx.store.get("settings") or {},
-            category_defaults=r,
-            product=r,
+            store=store_ctx.store,
+            store_product=r,
+            category=r,
             stock_level={"on_hand": r["on_hand"], "reserved": r["reserved"]},
+            product=r,
         )
         r["available_qty"] = avail.available_qty
         r["availability_state"] = avail.state
-        r["is_sellable_online"] = avail.sellable_online
+        r["is_sellable_online"] = bool(getattr(avail, "sellable_online", False) or (avail.visible and avail.available_qty > 0))
 
         if not r.get("active"):
             tile_archived += 1

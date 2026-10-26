@@ -50,7 +50,7 @@ def list_approvals(
             cur.execute(
                 f"""
                 SELECT id, kind, requested_by, requested_by_name, amount_paise, payload, status, created_at, expires_at
-                FROM approval_requests
+                FROM pos.approval_requests
                 WHERE {' AND '.join(where_req)}
                 ORDER BY created_at DESC;
                 """,
@@ -117,7 +117,7 @@ def list_approvals(
                 cur.execute(
                     """
                     SELECT id, total_paise, review_reason, created_at, sold_at
-                    FROM pos_sales
+                    FROM pos.pos_sales
                     WHERE store_id = %s AND needs_review = true
                     ORDER BY created_at DESC
                     LIMIT 10;
@@ -162,7 +162,7 @@ def create_approval_request(
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO approval_requests (
+                INSERT INTO pos.approval_requests (
                     id, tenant_id, store_id, kind, requested_by, requested_by_name,
                     amount_paise, payload, status, expires_at, created_at
                 )
@@ -186,7 +186,7 @@ def get_approval_request(
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT * FROM approval_requests WHERE id = %s AND store_id = %s;",
+                "SELECT * FROM pos.approval_requests WHERE id = %s AND store_id = %s;",
                 (approval_id, store_id),
             )
             row = cur.fetchone()
@@ -211,7 +211,7 @@ def decide_approval_request(
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT * FROM approval_requests WHERE id = %s AND store_id = %s FOR UPDATE;",
+                "SELECT * FROM pos.approval_requests WHERE id = %s AND store_id = %s FOR UPDATE;",
                 (approval_id, store_id),
             )
             row = cur.fetchone()
@@ -224,7 +224,7 @@ def decide_approval_request(
 
             cur.execute(
                 """
-                UPDATE approval_requests
+                UPDATE pos.approval_requests
                 SET status = %s, decided_by = %s, decided_at = now(), decision_note = %s
                 WHERE id = %s RETURNING *;
                 """,

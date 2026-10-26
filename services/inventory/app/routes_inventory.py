@@ -108,10 +108,11 @@ def get_store_stock(
     items = []
     for r in rows:
         avail = compute_availability(
-            store_settings=store_settings,
-            category_defaults=r,
-            product=r,
+            store=store_ctx.store,
+            store_product=r,
+            category=r,
             stock_level={"on_hand": r["on_hand"], "reserved": r["reserved"]},
+            product=r,
         )
 
         if low_only and avail.state not in ("few_left", "out_of_stock"):

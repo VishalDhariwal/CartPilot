@@ -299,12 +299,12 @@ LIMIT 10;"""
                     "suggestions": ["Compare with last week", "Sales by hour today", "Which items haven't sold in 30 days?"],
                 }
 
-            # Intent 4: overall sales in period ("sales today", "kitna becha", "kal ki sale")
-            if any(w in q for w in ("sales", "sale", "kamai", "bikri", "total sale", "kitna becha")):
-                sql_preview = f"""SELECT count(*) AS total_bills,
-       round(coalesce(sum(net_total_rupees), 0), 2) AS total_sales_rupees
-FROM copilot.counter_bills
-WHERE sale_date BETWEEN '{start_d}' AND '{end_d}';"""
+            # Intent 4: overall sales in period ("sales today", "kitna becha", "counter sale", "online sale")
+            sales_keywords = (
+                "sales", "sale", "kamai", "bikri", "total sale", "total sales",
+                "kitna becha", "sell", "revenue", "turnover", "online order", "online orders",
+            )
+            if any(w in q for w in sales_keywords):
                 if not can_see_money:
                     return {
                         "answer": {"text": "Sales and revenue details are restricted for your role.", "language": lang},
@@ -322,40 +322,155 @@ WHERE sale_date BETWEEN '{start_d}' AND '{end_d}';"""
 
                 cur.execute(
                     """
-                    SELECT COUNT(*) as bills, ROUND(COALESCE(SUM(bill_total_rupees), 0) * 100)::bigint as total
-                    FROM copilot.counter_bills
-                    WHERE status <> 'cancelled'
-                      AND sale_date BETWEEN %s AND %s;
+                    SELECT
+                        COALESCE(SUM(total_sales_rupees), 0) AS total_sales,
+                        COALESCE(SUM(counter_sales_rupees), 0) AS counter_sales,
+                        COALESCE(SUM(online_sales_rupees), 0) AS online_sales,
+                        COALESCE(SUM(counter_returns_rupees), 0) AS returns,
+                        COALESCE(SUM(bills_count), 0)::integer AS bills_count,
+                        COALESCE(SUM(online_orders_completed), 0)::integer AS online_orders_completed
+                    FROM copilot.daily_sales
+                    WHERE sale_date BETWEEN %s AND %s;
                     """,
                     (start_d, end_d),
                 )
                 s_row = cur.fetchone()
                 duration_ms = int((time.monotonic() - start_time) * 1000)
-                bills = s_row["bills"] or 0
-                tot = s_row["total"] or 0
-                tot_rupees = round(tot / 100.0, 2)
 
-                if lang == "hi-latn":
-                    ans_text = f"{period_label.capitalize()} ki counter sale: ₹{tot_rupees:,.2f} ({bills} bills)."
+                tot_rupees = round(float(s_row["total_sales"] or 0), 2)
+                counter_rupees = round(float(s_row["counter_sales"] or 0), 2)
+                online_rupees = round(float(s_row["online_sales"] or 0), 2)
+                returns_rupees = round(float(s_row["returns"] or 0), 2)
+                bills = int(s_row["bills_count"] or 0)
+                online_orders = int(s_row["online_orders_completed"] or 0)
+
+                # Check if specifically counter-only or online-only
+                is_counter_only = (
+                    any(w in q for w in ("counter", "pos", "offline", "dukaan pe", "counter pe"))
+                    and not any(w in q for w in ("total", "both", "dono", "sab", "overall", "online"))
+                )
+                is_online_only = (
+                    any(w in q for w in ("online", "storefront", "website", "web order", "web orders", "app order", "app orders"))
+                    and not any(w in q for w in ("total", "both", "dono", "sab", "overall", "counter", "pos"))
+                )
+
+                if is_counter_only:
+                    big_value = f"₹{counter_rupees:,.2f}"
+                    if lang == "hi-latn":
+                        ans_text = f"{period_label.capitalize()} ki counter sale: ₹{counter_rupees:,.2f} ({bills} bills)."
+                    else:
+                        ans_text = f"Counter sales {period_label}: ₹{counter_rupees:,.2f} across {bills} bill{'s' if bills != 1 else ''}."
+
+                    sql_preview = f"""SELECT sum(bills_count) AS total_bills,
+       round(coalesce(sum(counter_sales_rupees), 0), 2) AS counter_sales_rupees
+FROM copilot.daily_sales
+WHERE sale_date BETWEEN '{start_d}' AND '{end_d}';"""
+
+                    return {
+                        "answer": {
+                            "text": ans_text,
+                            "big_value": big_value,
+                            "language": lang,
+                        },
+                        "how": {
+                            "plan": f"Aggregating completed counter bills from {start_d} to {end_d}.",
+                            "views_used": ["Daily Sales", "Counter Bills"],
+                            "row_count": 1,
+                            "truncated": False,
+                            "duration_ms": duration_ms,
+                            "source": "rules",
+                            "sql": sql_preview,
+                        },
+                        "suggestions": ["Online sales today", "Total sales today", "Sales by hour today", "Top 10 items this week"],
+                    }
+
+                elif is_online_only:
+                    big_value = f"₹{online_rupees:,.2f}"
+                    if lang == "hi-latn":
+                        ans_text = f"{period_label.capitalize()} ki online sale: ₹{online_rupees:,.2f} ({online_orders} completed orders)."
+                    else:
+                        ans_text = f"Online sales {period_label}: ₹{online_rupees:,.2f} across {online_orders} completed order{'s' if online_orders != 1 else ''}."
+
+                    sql_preview = f"""SELECT sum(online_orders_completed) AS total_orders,
+       round(coalesce(sum(online_sales_rupees), 0), 2) AS online_sales_rupees
+FROM copilot.daily_sales
+WHERE sale_date BETWEEN '{start_d}' AND '{end_d}';"""
+
+                    return {
+                        "answer": {
+                            "text": ans_text,
+                            "big_value": big_value,
+                            "language": lang,
+                        },
+                        "how": {
+                            "plan": f"Aggregating completed online storefront orders from {start_d} to {end_d}.",
+                            "views_used": ["Daily Sales", "Online Orders"],
+                            "row_count": 1,
+                            "truncated": False,
+                            "duration_ms": duration_ms,
+                            "source": "rules",
+                            "sql": sql_preview,
+                        },
+                        "suggestions": ["Counter sales today", "Total sales today", "Sales by hour today", "Top 10 items this week"],
+                    }
+
                 else:
-                    ans_text = f"Counter sales {period_label}: ₹{tot_rupees:,.2f} across {bills} bill{'s' if bills != 1 else ''}."
+                    # Total sales (both counter and online)
+                    big_value = f"₹{tot_rupees:,.2f}"
+                    if online_rupees > 0 or online_orders > 0:
+                        if lang == "hi-latn":
+                            ans_text = f"{period_label.capitalize()} ki total sale: ₹{tot_rupees:,.2f} (Counter: ₹{counter_rupees:,.2f} across {bills} bills · Online: ₹{online_rupees:,.2f} across {online_orders} order{'s' if online_orders != 1 else ''})."
+                        else:
+                            ans_text = f"Total sales {period_label}: ₹{tot_rupees:,.2f} (Counter: ₹{counter_rupees:,.2f} across {bills} bill{'s' if bills != 1 else ''} · Online: ₹{online_rupees:,.2f} across {online_orders} order{'s' if online_orders != 1 else ''})."
+                    else:
+                        if lang == "hi-latn":
+                            ans_text = f"{period_label.capitalize()} ki total sale: ₹{tot_rupees:,.2f} ({bills} bills, sabhi counter se)."
+                        else:
+                            ans_text = f"Total sales {period_label}: ₹{tot_rupees:,.2f} across {bills} bill{'s' if bills != 1 else ''} (all from counter)."
 
-                return {
-                    "answer": {
-                        "text": ans_text,
-                        "big_value": f"₹{tot_rupees:,.2f}",
-                        "language": lang,
-                    },
-                    "how": {
-                        "plan": f"Aggregating completed counter bills from {start_d} to {end_d}.",
-                        "views_used": ["Daily Sales", "Counter Bills"],
-                        "row_count": 1,
-                        "truncated": False,
-                        "duration_ms": duration_ms,
-                        "source": "rules",
-                        "sql": sql_preview,
-                    },
-                    "suggestions": ["Sales by hour today", "Top 10 items this week", "Sales by payment mode"],
-                }
+                    table_rows = [
+                        {"Channel": "Counter (POS)", "Sales": counter_rupees, "Orders / Bills": bills},
+                        {"Channel": "Online Storefront", "Sales": online_rupees, "Orders / Bills": online_orders},
+                    ]
+                    if returns_rupees > 0:
+                        table_rows.append({"Channel": "Returns / Refunds", "Sales": -returns_rupees, "Orders / Bills": 0})
+
+                    table = {
+                        "columns": [
+                            {"name": "Channel", "label": "Sales Channel", "kind": "text"},
+                            {"name": "Sales", "label": "Sales (₹)", "kind": "money", "unit": "INR"},
+                            {"name": "Orders / Bills", "label": "Bills / Orders", "kind": "number"},
+                        ],
+                        "rows": table_rows,
+                    }
+                    chart = {"type": "bar", "x": "Channel", "y": "Sales"}
+
+                    sql_preview = f"""SELECT round(sum(total_sales_rupees), 2) AS total_sales_rupees,
+       round(sum(counter_sales_rupees), 2) AS counter_sales_rupees,
+       round(sum(online_sales_rupees), 2) AS online_sales_rupees,
+       sum(bills_count) AS total_counter_bills,
+       sum(online_orders_completed) AS total_online_orders
+FROM copilot.daily_sales
+WHERE sale_date BETWEEN '{start_d}' AND '{end_d}';"""
+
+                    return {
+                        "answer": {
+                            "text": ans_text,
+                            "big_value": big_value,
+                            "language": lang,
+                        },
+                        "table": table,
+                        "chart": chart,
+                        "how": {
+                            "plan": f"Aggregating total sales (counter POS and online storefront) from {start_d} to {end_d}.",
+                            "views_used": ["Daily Sales"],
+                            "row_count": len(table_rows),
+                            "truncated": False,
+                            "duration_ms": duration_ms,
+                            "source": "rules",
+                            "sql": sql_preview,
+                        },
+                        "suggestions": ["Counter sales today", "Online orders today", "Sales by hour today", "Top 10 items this week"],
+                    }
 
     return None

@@ -101,9 +101,12 @@ def get_db_url_for_role(role: str) -> str:
     role_env_map = {
         "svc_identity": "DATABASE_IDENTITY_URL",
         "svc_core": "DATABASE_CORE_URL",
+        "svc_storeops": "DATABASE_STOREOPS_URL",
         "svc_inventory": "DATABASE_INVENTORY_URL",
         "svc_catalog": "DATABASE_CATALOG_URL",
         "svc_procurement": "DATABASE_PROCUREMENT_URL",
+        "svc_orders": "DATABASE_ORDERS_URL",
+        "svc_pos": "DATABASE_POS_URL",
         "svc_market": "DATABASE_MARKET_URL",
         "svc_copilot": "DATABASE_COPILOT_URL",
         "svc_worker_core": "DATABASE_WORKER_CORE_URL",
@@ -118,6 +121,12 @@ def get_db_url_for_role(role: str) -> str:
     env_var = role_env_map.get(role)
     if env_var and os.getenv(env_var):
         return os.getenv(env_var)
+
+    # Fallback between core and storeops if needed
+    if role == "svc_core" and os.getenv("DATABASE_STOREOPS_URL"):
+        return os.getenv("DATABASE_STOREOPS_URL")
+    if role == "svc_storeops" and os.getenv("DATABASE_CORE_URL"):
+        return os.getenv("DATABASE_CORE_URL")
 
     # If specific service login URL not set, check if we can swap credentials in base URL
     # Or fall back to base URL
@@ -148,14 +157,20 @@ def get_pool_for_role(role: str, cluster: str = "main") -> psycopg2.pool.Threade
 
 def _get_default_service_role() -> str:
     svc = os.getenv("CP_SERVICE")
-    if svc == "core":
-        return "svc_core"
+    if svc == "storeops":
+        return "svc_storeops"
+    elif svc == "core":
+        return "svc_storeops" if os.getenv("DATABASE_STOREOPS_URL") else "svc_core"
     elif svc == "inventory":
         return "svc_inventory"
     elif svc == "catalog":
         return "svc_catalog"
     elif svc == "procurement":
         return "svc_procurement"
+    elif svc == "orders":
+        return "svc_orders"
+    elif svc == "pos":
+        return "svc_pos"
     elif svc == "identity":
         return "svc_identity"
     elif svc == "market":

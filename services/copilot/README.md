@@ -6,7 +6,7 @@
 
 ## Responsibilities
 - Natural-language & Hinglish operational queries for store operators ("Ask CartPilot").
-- Rule-based fast paths for common questions (sales, low stock, cancellations, top selling).
+- Grounded text-to-SQL: the question is matched to the shop's real item / category / supplier / staff names (`grounding.py`), the model reasons then writes one SELECT, failures go back to it with the full context (up to 3 attempts), and the answer is written from the rows and checked against them (`answer.py`). No keyword rules: `intents.py` is no longer used.
 - Safe read-only SQL generation restricted exclusively to the 16 views in `copilot.*`.
 - Conversational chat history tracking in `copilot.copilot_conversations` and `copilot.copilot_messages`.
 

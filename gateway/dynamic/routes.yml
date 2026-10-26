@@ -16,6 +16,14 @@ http:
         - "block-internal"
       priority: 1000
 
+    # Gateway Health & Readiness Probes (Spec 16 §10)
+    gateway-health-router:
+      rule: "Path(`/healthz`) || Path(`/readyz`)"
+      entryPoints:
+        - "web"
+      service: "identity-svc"
+      priority: 999
+
     # 1. Identity Service - Staff & Shopper Auth Routes
     # Covers: /api/auth/login, signup, otp, change-password, logout-all, me
     identity-auth-router:
@@ -160,13 +168,42 @@ http:
         - "max-body-size"
       priority: 85
 
-    # 8. Store Core Microservice - Store Operations (Spec 16 §2.2 & Track 5)
-    # Covers: /api/stores/{store_id}/* (catalog, inventory, pos, store orders, procurement, money, ops)
-    core-stores-router:
+    # 7e. Orders Microservice - Store Orders & Issues (Spec 17 §5, Track C4)
+    # Covers: /api/stores/{id}/(orders|issues)
+    orders-stores-router:
+      rule: "PathRegexp(`^/api/stores/[^/]+/(orders|issues)(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "orders-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "ratelimit-store"
+        - "max-body-size"
+      priority: 85
+    # 7f. POS Microservice - Counter Billing, Sync, Approvals (Spec 17 §5, Track C5)
+    # Covers: /api/stores/{id}/(pos|approvals/requests)
+    pos-router:
+      rule: "PathRegexp(`^/api/stores/[^/]+/(pos|approvals/requests)(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "pos-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "ratelimit-store"
+        - "max-body-size"
+      priority: 85
+
+    # 8. Store Ops Microservice - Store Operations (Spec 17 §2.1 & Track C6)
+    # Covers: /api/stores/{store_id}/* (money, ops, staff, approvals, today, export)
+    storeops-stores-router:
       rule: "PathRegexp(`^/api/stores/[^/]+/.*`)"
       entryPoints:
         - "web"
-      service: "core-svc"
+      service: "storeops-svc"
       middlewares:
         - "strip-cp-headers"
         - "cors-headers"
@@ -175,13 +212,13 @@ http:
         - "max-body-size"
       priority: 80
 
-    # 9. Store Core Microservice - Customer Orders (Spec 16 §2.2 & Track 5)
+    # 9. Orders Microservice - Customer Orders (Spec 17 §2.1 & Track C4)
     # Covers: /api/orders* (customer order creation, order tracking)
-    core-orders-router:
+    orders-customer-router:
       rule: "PathPrefix(`/api/orders`)"
       entryPoints:
         - "web"
-      service: "core-svc"
+      service: "orders-svc"
       middlewares:
         - "strip-cp-headers"
         - "cors-headers"
@@ -189,13 +226,13 @@ http:
         - "max-body-size"
       priority: 80
 
-    # 10. Store Core Microservice - Push Subscriptions (Spec 16 §2.2 & Track 5)
+    # 10. Store Ops Microservice - Push Subscriptions (Spec 17 §2.1 & Track C6)
     # Covers: /api/push*
-    core-push-router:
+    storeops-push-router:
       rule: "PathPrefix(`/api/push`)"
       entryPoints:
         - "web"
-      service: "core-svc"
+      service: "storeops-svc"
       middlewares:
         - "strip-cp-headers"
         - "cors-headers"
@@ -203,13 +240,13 @@ http:
         - "max-body-size"
       priority: 80
 
-    # 11. Store Core Microservice - Payment Provider Webhooks (Spec 16 §2.2 & Track 5)
+    # 11. Orders Microservice - Payment Provider Webhooks (Spec 17 §2.1 & Track C4)
     # Covers: /webhook*, /api/payments/webhook*
-    core-webhook-router:
+    orders-webhook-router:
       rule: "PathPrefix(`/webhook`) || PathPrefix(`/api/payments/webhook`)"
       entryPoints:
         - "web"
-      service: "core-svc"
+      service: "orders-svc"
       middlewares:
         - "strip-cp-headers"
         - "cors-headers"
@@ -262,11 +299,17 @@ http:
         servers:
           - url: "http://market:8003"
 
-    # Dedicated Store Core Microservice (:8002)
+    # Dedicated Store Ops Microservice (:8002)
+    storeops-svc:
+      loadBalancer:
+        servers:
+          - url: "http://storeops:8002"
+
+    # Dedicated Store Core Microservice (:8002 alias)
     core-svc:
       loadBalancer:
         servers:
-          - url: "http://core:8002"
+          - url: "http://storeops:8002"
 
     # Dedicated Inventory Microservice (:8006)
     inventory-svc:
@@ -285,6 +328,18 @@ http:
       loadBalancer:
         servers:
           - url: "http://procurement:8009"
+
+    # Dedicated Orders Microservice (:8008)
+    orders-svc:
+      loadBalancer:
+        servers:
+          - url: "http://orders:8008"
+
+    # Dedicated POS Microservice (:8007)
+    pos-svc:
+      loadBalancer:
+        servers:
+          - url: "http://pos:8007"
 
     # Legacy Demo API Service (:8000)
     legacy-svc:

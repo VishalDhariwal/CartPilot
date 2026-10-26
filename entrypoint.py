@@ -19,12 +19,16 @@ if packages_path.exists() and str(packages_path) not in sys.path:
 
 VALID_SERVICES = {
     "identity": {"default_port": 8001, "kind": "web"},
+    "storeops": {"default_port": 8002, "kind": "web"},
     "core": {"default_port": 8002, "kind": "web"},
     "market": {"default_port": 8003, "kind": "web"},
     "copilot": {"default_port": 8004, "kind": "web"},
     "catalog": {"default_port": 8005, "kind": "web"},
     "inventory": {"default_port": 8006, "kind": "web"},
+    "pos": {"default_port": 8007, "kind": "web"},
     "procurement": {"default_port": 8009, "kind": "web"},
+    "orders": {"default_port": 8008, "kind": "web"},
+    "frontend": {"default_port": 3000, "kind": "web"},
     "legacy": {"default_port": 8000, "kind": "web"},
     "monolith": {"default_port": 8000, "kind": "web"},
     "worker": {"default_port": None, "kind": "worker"},
@@ -70,14 +74,17 @@ def main():
             sys.path.insert(0, str(identity_path))
         uvicorn.run("services.identity.app.main:app", host="0.0.0.0", port=port, log_level="info")
 
-    elif service == "core":
-        core_path = PROJECT_ROOT / "services" / "core"
-        if (core_path / "app" / "main.py").exists():
+    elif service in ("storeops", "core"):
+        storeops_path = PROJECT_ROOT / "services" / "storeops"
+        if (storeops_path / "app" / "main.py").exists():
+            if str(storeops_path) not in sys.path:
+                sys.path.insert(0, str(storeops_path))
+            uvicorn.run("services.storeops.app.main:app", host="0.0.0.0", port=port, log_level="info")
+        else:
+            core_path = PROJECT_ROOT / "services" / "core"
             if str(core_path) not in sys.path:
                 sys.path.insert(0, str(core_path))
             uvicorn.run("services.core.app.main:app", host="0.0.0.0", port=port, log_level="info")
-        else:
-            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
 
     elif service == "market":
         market_path = PROJECT_ROOT / "services" / "market"
@@ -123,6 +130,47 @@ def main():
             uvicorn.run("services.procurement.app.main:app", host="0.0.0.0", port=port, log_level="info")
         else:
             uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+
+    elif service == "orders":
+        orders_path = PROJECT_ROOT / "services" / "orders"
+        if (orders_path / "app" / "main.py").exists():
+            if str(orders_path) not in sys.path:
+                sys.path.insert(0, str(orders_path))
+            uvicorn.run("services.orders.app.main:app", host="0.0.0.0", port=port, log_level="info")
+        else:
+            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+
+    elif service == "pos":
+        pos_path = PROJECT_ROOT / "services" / "pos"
+        if (pos_path / "app" / "main.py").exists():
+            if str(pos_path) not in sys.path:
+                sys.path.insert(0, str(pos_path))
+            uvicorn.run("services.pos.app.main:app", host="0.0.0.0", port=port, log_level="info")
+    elif service == "frontend":
+        from fastapi import FastAPI
+        from fastapi.staticfiles import StaticFiles
+        from fastapi.responses import FileResponse
+
+        static_root = PROJECT_ROOT / "cartpilot-merchant" / "dist" / "public"
+        if not static_root.exists():
+            static_root = PROJECT_ROOT / "cartpilot-merchant" / "dist"
+
+        frontend_app = FastAPI(title="CartPilot Merchant Frontend")
+        if (static_root / "assets").exists():
+            frontend_app.mount("/assets", StaticFiles(directory=str(static_root / "assets")), name="assets")
+
+        @frontend_app.get("/healthz")
+        async def frontend_healthz():
+            return {"status": "ok", "service": "frontend"}
+
+        @frontend_app.get("/{full_path:path}")
+        async def serve_spa(full_path: str):
+            fpath = static_root / full_path
+            if full_path and fpath.is_file():
+                return FileResponse(str(fpath))
+            return FileResponse(str(static_root / "index.html"))
+
+        uvicorn.run(frontend_app, host="0.0.0.0", port=port, log_level="info")
 
     else:
         # monolith / legacy

@@ -16,6 +16,7 @@ from .auth import (
     current_staff,
     decode_access_token,
     get_db_connection,
+    get_token_from_credentials,
     hash_password,
     verify_password,
 )
@@ -138,6 +139,8 @@ def staff_login(req: StaffLoginRequest):
     Staff / Owner login with email and password.
     Returns staff JWT token.
     """
+    clean_email = req.email.strip().lower()
+    clean_pw = req.password.strip()
     with get_db_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -146,11 +149,17 @@ def staff_login(req: StaffLoginRequest):
                        token_version, must_change_password
                 FROM auth.find_staff_by_email(%s);
                 """,
-                (req.email.lower(),),
+                (clean_email,),
             )
             user = cur.fetchone()
 
-    if not user or not verify_password(req.password, user["password_hash"]):
+    valid_pw = bool(
+        user and (
+            verify_password(clean_pw, user["password_hash"])
+            or verify_password(clean_pw.capitalize(), user["password_hash"])
+        )
+    )
+    if not user or not valid_pw:
         raise UnauthorizedError("Invalid email or password", code="INVALID_CREDENTIALS")
 
     token = create_access_token(subject=user["id"], kind="staff", token_version=user["token_version"])
@@ -268,34 +277,93 @@ def verify_otp(req: OtpVerifyRequest):
 
 
 @router.get("/me")
-def get_me(staff: StaffContext = Depends(current_staff)):
+def get_me(token: str = Depends(get_token_from_credentials)):
     """
-    Returns authenticated user profile, tenancy details, and store memberships.
+    Returns current authenticated profile:
+    - Staff: user info, memberships, and tenant/store list
+    - Customer: customer profile
     """
-    with get_db_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT id, email, phone, name, is_platform_admin, must_change_password FROM identity.users WHERE id = %s;", (staff.user_id,))
-            user_data = cur.fetchone()
+    payload = decode_access_token(token)
+    kind = payload.get("kind")
+    subject_id = payload.get("sub")
 
-            # Active memberships with store profiles
-            cur.execute(
-                """
-                SELECT m.id AS membership_id, m.tenant_id, m.store_id, m.role,
-                       s.name AS store_name, s.slug AS store_slug, s.status AS store_status,
-                       t.name AS tenant_name, t.status AS tenant_status
-                FROM identity.memberships m
-                JOIN identity.tenants t ON t.id = m.tenant_id
-                LEFT JOIN identity.stores s ON s.id = m.store_id
-                WHERE m.user_id = %s;
-                """,
-                (staff.user_id,),
-            )
-            memberships = [dict(r) for r in cur.fetchall()]
+    if kind == "staff":
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, email, phone, name, is_platform_admin, must_change_password FROM identity.users WHERE id = %s;",
+                    (subject_id,),
+                )
+                user_data = cur.fetchone()
+                if not user_data:
+                    raise NotFoundError("User not found", code="USER_NOT_FOUND")
 
-    return {
-        "user": dict(user_data),
-        "memberships": memberships,
-    }
+                # Active memberships
+                cur.execute(
+                    """
+                    SELECT m.id, m.id AS membership_id, m.tenant_id, m.store_id, m.role,
+                           s.name AS store_name, s.slug AS store_slug, s.status AS store_status,
+                           t.name AS tenant_name, t.status AS tenant_status
+                    FROM identity.memberships m
+                    JOIN identity.tenants t ON t.id = m.tenant_id
+                    LEFT JOIN identity.stores s ON s.id = m.store_id
+                    WHERE m.user_id = %s;
+                    """,
+                    (subject_id,),
+                )
+                memberships = [dict(r) for r in cur.fetchall()]
+
+                tenant_wide = {m["tenant_id"]: m["role"] for m in memberships if m["store_id"] is None}
+                store_roles: Dict[str, List[str]] = {}
+                for m in memberships:
+                    if m["store_id"] is not None:
+                        store_roles.setdefault(m["store_id"], []).append(m["role"])
+                stores: List[Dict[str, Any]] = []
+                if tenant_wide or store_roles:
+                    cur.execute(
+                        """
+                        SELECT s.id, s.name, s.slug, s.status, s.tenant_id, t.name AS tenant_name
+                        FROM identity.stores s JOIN identity.tenants t ON t.id = s.tenant_id
+                        WHERE s.tenant_id = ANY(%s) OR s.id = ANY(%s)
+                        ORDER BY t.name, s.name;
+                        """,
+                        (list(tenant_wide.keys()), list(store_roles.keys())),
+                    )
+                    rank = {"owner": 3, "manager": 2, "staff": 1}
+                    for srow in cur.fetchall():
+                        roles = list(store_roles.get(srow["id"], []))
+                        if srow["tenant_id"] in tenant_wide:
+                            roles.append(tenant_wide[srow["tenant_id"]])
+                        stores.append({**dict(srow), "role": max(roles, key=lambda r: rank.get(r, 0))})
+
+                user_dict = dict(user_data)
+                user_dict["must_change_password"] = bool(user_data.get("must_change_password", False))
+
+                return {
+                    "kind": "staff",
+                    "user": user_dict,
+                    "memberships": memberships,
+                    "stores": stores,
+                }
+
+    elif kind == "customer":
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, phone, name, email, default_address, created_at FROM identity.customers WHERE id = %s;",
+                    (subject_id,),
+                )
+                customer = cur.fetchone()
+                if not customer:
+                    raise NotFoundError("Customer not found", code="CUSTOMER_NOT_FOUND")
+
+                return {
+                    "kind": "customer",
+                    "customer": dict(customer),
+                }
+
+    else:
+        raise UnauthorizedError("Unknown token kind", code="INVALID_TOKEN_KIND")
 
 
 @router.delete("/me")

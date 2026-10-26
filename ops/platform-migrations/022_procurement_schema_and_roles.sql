@@ -43,8 +43,19 @@ BEGIN
         IF EXISTS (
             SELECT 1 FROM information_schema.tables 
             WHERE table_schema = 'core' AND table_name = t
+        ) AND NOT EXISTS (
+            SELECT 1 FROM information_schema.tables 
+            WHERE table_schema = 'procurement' AND table_name = t
         ) THEN
             EXECUTE format('ALTER TABLE core.%I SET SCHEMA procurement;', t);
+        ELSIF EXISTS (
+            SELECT 1 FROM information_schema.tables 
+            WHERE table_schema = 'core' AND table_name = t
+        ) AND EXISTS (
+            SELECT 1 FROM information_schema.tables 
+            WHERE table_schema = 'procurement' AND table_name = t
+        ) THEN
+            EXECUTE format('DROP TABLE core.%I CASCADE;', t);
         END IF;
     END LOOP;
 END $$;

@@ -1140,7 +1140,7 @@ def list_returns(
 @router.get("/gst")
 def get_gst_report(
     store_id: str = Path(...),
-    month: str = Query(..., regex=r"^\d{4}-\d{2}$"),
+    month: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
     format: Optional[str] = Query("json", pattern=r"^(json|csv)$"),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):

@@ -137,6 +137,12 @@ def main():
         print(f"⚠️ Warning: Could not import core app: {e}", file=sys.stderr)
 
     try:
+        from services.storeops.app.main import app as storeops_app
+        all_routes.update(extract_app_routes(storeops_app))
+    except Exception as e:
+        print(f"⚠️ Warning: Could not import storeops app: {e}", file=sys.stderr)
+
+    try:
         from services.inventory.app.main import app as inv_app
         all_routes.update(extract_app_routes(inv_app))
     except Exception as e:
@@ -153,6 +159,18 @@ def main():
         all_routes.update(extract_app_routes(proc_app))
     except Exception as e:
         print(f"⚠️ Warning: Could not import procurement app: {e}", file=sys.stderr)
+
+    try:
+        from services.orders.app.main import app as orders_app
+        all_routes.update(extract_app_routes(orders_app))
+    except Exception as e:
+        print(f"⚠️ Warning: Could not import orders app: {e}", file=sys.stderr)
+
+    try:
+        from services.pos.app.main import app as pos_app
+        all_routes.update(extract_app_routes(pos_app))
+    except Exception as e:
+        print(f"⚠️ Warning: Could not import pos app: {e}", file=sys.stderr)
 
     # Exclude internal Swagger docs paths and service-to-service internal APIs from public gateway check
     excluded = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}

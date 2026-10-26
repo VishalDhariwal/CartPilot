@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 export interface TableColumn {
   name: string;
   label: string;
-  kind: "money" | "qty" | "text" | "date" | "number";
+  kind: "money" | "qty" | "text" | "date" | "number" | "percent" | "bool";
   unit?: string | null;
 }
 
@@ -94,6 +94,23 @@ export function ResultTable({ columns, rows, fileNamePrefix = "cartpilot-query" 
       return num.toLocaleString("en-IN");
     }
 
+    if (col.kind === "percent") {
+      const num = typeof val === "number" ? val : parseFloat(val);
+      if (isNaN(num)) return String(val);
+      return `${num.toLocaleString("en-IN", { maximumFractionDigits: 1 })}%`;
+    }
+
+    if (col.kind === "bool") return val ? "Yes" : "No";
+
+    if (col.kind === "date") {
+      const d = new Date(val);
+      if (isNaN(d.getTime())) return String(val);
+      const hasTime = typeof val === "string" && val.includes("T");
+      return d.toLocaleString("en-IN", hasTime
+        ? { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }
+        : { day: "numeric", month: "short", year: "numeric" });
+    }
+
     return String(val);
   };
 
@@ -118,7 +135,7 @@ export function ResultTable({ columns, rows, fileNamePrefix = "cartpilot-query" 
           <thead className="bg-slate-50/90 text-slate-700 border-b border-slate-200 sticky top-0 font-bold uppercase tracking-wider text-[10px]">
             <tr>
               {columns.map((c) => {
-                const isNumeric = c.kind === "money" || c.kind === "qty" || c.kind === "number";
+                const isNumeric = c.kind === "money" || c.kind === "qty" || c.kind === "number" || c.kind === "percent";
                 return (
                   <th
                     key={c.name}
@@ -140,7 +157,7 @@ export function ResultTable({ columns, rows, fileNamePrefix = "cartpilot-query" 
             {displayedRows.map((row, idx) => (
               <tr key={idx} className="hover:bg-teal-50/30 transition-colors">
                 {columns.map((c) => {
-                  const isNumeric = c.kind === "money" || c.kind === "qty" || c.kind === "number";
+                  const isNumeric = c.kind === "money" || c.kind === "qty" || c.kind === "number" || c.kind === "percent";
                   return (
                     <td
                       key={c.name}

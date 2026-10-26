@@ -93,9 +93,9 @@ def emit(
                     logger.debug("store_activity insert skipped or failed: %s", table_err)
 
                 # 2. Outbox event emission: activity.logged (Spec 17 §4.6)
-                target_schema = schema or os.getenv("CP_SERVICE", "core")
-                if target_schema not in ("core", "catalog", "inventory", "market", "identity"):
-                    target_schema = "core"
+                target_schema = schema or os.getenv("CP_SERVICE", "storeops")
+                if target_schema not in ("storeops", "core", "catalog", "inventory", "market", "identity", "orders", "procurement", "pos"):
+                    target_schema = "storeops"
 
                 payload = {
                     "activity_id": act_id,

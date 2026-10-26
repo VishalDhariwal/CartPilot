@@ -25,7 +25,9 @@ services:
         condition: service_healthy
       market:
         condition: service_healthy
-      core:
+      storeops:
+        condition: service_healthy
+      cartpilot-merchant:
         condition: service_healthy
 
   # ---------------------------------------------------------------------------
@@ -124,11 +126,17 @@ services:
     environment:
       - CP_SERVICE=copilot
       - PORT=8004
+      - CP_SERVICE_ROLE=svc_copilot
       - DATABASE_URL=postgresql://svc_copilot:svc_copilot_secret_pass@db:5432/cartpilot
+      - DATABASE_COPILOT_URL=postgresql://svc_copilot:svc_copilot_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
       - COPILOT_DATABASE_URL=postgresql://cartpilot_copilot:cartpilot_copilot_secret_pass@db:5432/cartpilot
       - CP_IDENTITY_URL=http://identity:8001
       - CP_SERVICE_TOKEN=cartpilot_internal_service_secret_2026
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    volumes:
+      - ./services/copilot:/app/services/copilot
+      - ./packages/cartpilot_common:/app/packages/cartpilot_common
     networks:
       - cartpilot_net
     depends_on:
@@ -183,25 +191,25 @@ services:
       start_period: 10s
 
   # ---------------------------------------------------------------------------
-  # 7. Store Core Microservice (:8002) - Spec 16 §2.1, §6, §11 Track 5
+  # 7. Store Ops Microservice (:8002) - Spec 17 §2.1, §6, §11 Track C6
   # ---------------------------------------------------------------------------
-  core:
+  storeops:
     image: cartpilot:${CP_IMAGE_TAG:-dev}
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: cartpilot-core
+    container_name: cartpilot-storeops
     restart: unless-stopped
     expose:
       - "8002"
     env_file:
       - .env
     environment:
-      - CP_SERVICE=core
+      - CP_SERVICE=storeops
       - PORT=8002
-      - CP_SERVICE_ROLE=svc_core
-      - DATABASE_URL=postgresql://svc_core:svc_core_secret_pass@db:5432/cartpilot
-      - DATABASE_CORE_URL=postgresql://svc_core:svc_core_secret_pass@db:5432/cartpilot
+      - CP_SERVICE_ROLE=svc_storeops
+      - DATABASE_URL=postgresql://svc_storeops:svc_storeops_secret_pass@db:5432/cartpilot
+      - DATABASE_STOREOPS_URL=postgresql://svc_storeops:svc_storeops_secret_pass@db:5432/cartpilot
       - DATABASE_CUSTOMER_URL=postgresql://cp_customer:cp_customer_secret_pass@db:5432/cartpilot
       - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
       - REDIS_URL=redis://redis:6379/0
@@ -212,9 +220,14 @@ services:
       - CATALOG_SERVICE_URL=http://catalog:8005
       - PROCUREMENT_CLIENT_MODE=remote
       - PROCUREMENT_SERVICE_URL=http://procurement:8009
+      - POS_CLIENT_MODE=remote
+      - POS_SERVICE_URL=http://pos:8007
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
     networks:
-      - cartpilot_net
+      cartpilot_net:
+        aliases:
+          - storeops
+          - core
     depends_on:
       db:
         condition: service_healthy
@@ -227,6 +240,10 @@ services:
       inventory:
         condition: service_healthy
       procurement:
+        condition: service_healthy
+      orders:
+        condition: service_healthy
+      pos:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8002/readyz"]
@@ -353,6 +370,98 @@ services:
       start_period: 10s
 
   # ---------------------------------------------------------------------------
+  # 7e. Orders Microservice (:8008) - Spec 17 §2.1, §5, Track C4
+  # ---------------------------------------------------------------------------
+  orders:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-orders
+    restart: unless-stopped
+    expose:
+      - "8008"
+    ports:
+      - "8008:8008"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=orders
+      - PORT=8008
+      - CP_SERVICE_ROLE=svc_orders
+      - DATABASE_URL=postgresql://svc_orders:svc_orders_secret_pass@db:5432/cartpilot
+      - DATABASE_ORDERS_URL=postgresql://svc_orders:svc_orders_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - REDIS_URL=redis://redis:6379/0
+      - INVENTORY_SERVICE_URL=http://inventory:8006
+      - CATALOG_SERVICE_URL=http://catalog:8005
+      - CP_IDENTITY_URL=http://identity:8001
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      inventory:
+        condition: service_healthy
+      catalog:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8008/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 7f. POS Microservice (:8007) - Spec 17 §2.1, §4.3, Track C5
+  # ---------------------------------------------------------------------------
+  pos:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-pos
+    restart: unless-stopped
+    expose:
+      - "8007"
+    ports:
+      - "8007:8007"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=pos
+      - PORT=8007
+      - CP_SERVICE_ROLE=svc_pos
+      - DATABASE_URL=postgresql://svc_pos:svc_pos_secret_pass@db:5432/cartpilot
+      - DATABASE_POS_URL=postgresql://svc_pos:svc_pos_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - REDIS_URL=redis://redis:6379/0
+      - INVENTORY_SERVICE_URL=http://inventory:8006
+      - CATALOG_SERVICE_URL=http://catalog:8005
+      - CP_IDENTITY_URL=http://identity:8001
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      inventory:
+        condition: service_healthy
+      catalog:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8007/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
   # 8. Legacy Demo API Service (:8000) - Spec 16 §2.1 & Track 6
   # Active only when booted with --with-legacy
   # ---------------------------------------------------------------------------
@@ -412,6 +521,14 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - DATABASE_URL=postgresql://svc_monolith:svc_monolith_secret_pass@db:5432/cartpilot
       - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - DATABASE_CORE_URL=postgresql://svc_worker_core:svc_worker_core_secret_pass@db:5432/cartpilot
+      - DATABASE_STOREOPS_URL=postgresql://svc_storeops:svc_storeops_secret_pass@db:5432/cartpilot
+      - DATABASE_INVENTORY_URL=postgresql://svc_inventory:svc_inventory_secret_pass@db:5432/cartpilot
+      - DATABASE_CATALOG_URL=postgresql://svc_catalog:svc_catalog_secret_pass@db:5432/cartpilot
+      - DATABASE_PROCUREMENT_URL=postgresql://svc_procurement:svc_procurement_secret_pass@db:5432/cartpilot
+      - DATABASE_ORDERS_URL=postgresql://svc_orders:svc_orders_secret_pass@db:5432/cartpilot
+      - DATABASE_POS_URL=postgresql://svc_pos:svc_pos_secret_pass@db:5432/cartpilot
+      - DATABASE_MARKET_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
     networks:
       - cartpilot_net
@@ -426,6 +543,29 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+  # ---------------------------------------------------------------------------
+  # 10. Frontend Merchant Console & Storefront (:3000)
+  # ---------------------------------------------------------------------------
+  cartpilot-merchant:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    container_name: cartpilot-merchant
+    restart: unless-stopped
+    expose:
+      - "3000"
+    environment:
+      - CP_SERVICE=frontend
+      - PORT=3000
+    volumes:
+      - ./cartpilot-merchant/dist:/app/cartpilot-merchant/dist:ro
+    networks:
+      - cartpilot_net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
 
 volumes:
   postgres_data:

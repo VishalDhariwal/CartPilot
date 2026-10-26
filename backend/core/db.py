@@ -75,14 +75,20 @@ def get_pool_for_role(role: str, cluster: str = "main") -> psycopg2.pool.Threade
         if cluster == "main":
             if role in ("svc_monolith", "cartpilot_app"):
                 dsn = settings.database_url
+            elif role == "svc_storeops":
+                dsn = os.getenv("DATABASE_STOREOPS_URL") or os.getenv("DATABASE_CORE_URL") or settings.database_url
             elif role == "svc_core":
-                dsn = os.getenv("DATABASE_CORE_URL") or settings.database_url
+                dsn = os.getenv("DATABASE_STOREOPS_URL") or os.getenv("DATABASE_CORE_URL") or settings.database_url
             elif role == "svc_inventory":
                 dsn = os.getenv("DATABASE_INVENTORY_URL") or settings.database_url
             elif role == "svc_catalog":
                 dsn = os.getenv("DATABASE_CATALOG_URL") or settings.database_url
             elif role == "svc_procurement":
                 dsn = os.getenv("DATABASE_PROCUREMENT_URL") or settings.database_url
+            elif role == "svc_orders":
+                dsn = os.getenv("DATABASE_ORDERS_URL") or settings.database_url
+            elif role == "svc_pos":
+                dsn = os.getenv("DATABASE_POS_URL") or settings.database_url
             elif role == "cp_customer":
                 dsn = settings.database_customer_url
             elif role == "cp_public":
@@ -110,14 +116,20 @@ def get_pool_for_role(role: str, cluster: str = "main") -> psycopg2.pool.Threade
 
 def _get_default_service_role() -> str:
     svc = os.getenv("CP_SERVICE")
-    if svc == "core":
-        return "svc_core"
+    if svc == "storeops":
+        return "svc_storeops"
+    elif svc == "core":
+        return "svc_storeops" if os.getenv("DATABASE_STOREOPS_URL") else "svc_core"
     elif svc == "inventory":
         return "svc_inventory"
     elif svc == "catalog":
         return "svc_catalog"
     elif svc == "procurement":
         return "svc_procurement"
+    elif svc == "orders":
+        return "svc_orders"
+    elif svc == "pos":
+        return "svc_pos"
     return "svc_monolith"
 
 

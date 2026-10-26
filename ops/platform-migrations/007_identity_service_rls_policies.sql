@@ -37,5 +37,19 @@ BEGIN
     FOR ALL TO svc_identity, svc_monolith
     USING (true)
     WITH CHECK (true);
+
+    -- memberships
+    DROP POLICY IF EXISTS memberships_service_isolation ON identity.memberships;
+    CREATE POLICY memberships_service_isolation ON identity.memberships
+    FOR ALL TO svc_identity, svc_monolith
+    USING (true)
+    WITH CHECK (true);
+
+    -- stores
+    DROP POLICY IF EXISTS stores_service_isolation ON identity.stores;
+    CREATE POLICY stores_service_isolation ON identity.stores
+    FOR ALL TO svc_identity, svc_monolith
+    USING (true)
+    WITH CHECK (true);
 END;
 $$;

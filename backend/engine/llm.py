@@ -23,7 +23,8 @@ T = TypeVar("T", bound=BaseModel)
 GEMINI_MODELS = ["gemini-3-flash-preview", "gemini-3.6-flash", "gemini-3.1-flash-lite", "gemini-flash-latest"]
 OPENAI_MODEL = "gpt-4o-mini"
 MAX_STRUCTURED_RETRIES = 1
-LLM_CALL_TIMEOUT_SECONDS = 8
+# Per model call. Was effectively unlimited before (the timeout never fired), so keep it generous.
+LLM_CALL_TIMEOUT_SECONDS = float(os.getenv("LLM_CALL_TIMEOUT_SECONDS", "20"))
 
 _gemini_client = None
 
@@ -38,10 +39,13 @@ def get_gemini_client():
     return _gemini_client
 
 def _run_with_timeout(fn, timeout_seconds=LLM_CALL_TIMEOUT_SECONDS):
+    # Not a `with` block: leaving it waits for the worker thread, so a slow call was never cut off.
     import concurrent.futures
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-        future = executor.submit(fn)
-        return future.result(timeout=timeout_seconds)
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        return executor.submit(fn).result(timeout=timeout_seconds)
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
 
 
 

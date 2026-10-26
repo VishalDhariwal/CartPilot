@@ -30,7 +30,7 @@ def compute_sales_velocity(
         # Days are counted in the STORE's local timezone (a sale at 01:00 IST belongs to that
         # IST date, not the previous UTC date). Weekday numbering is Monday=0 everywhere,
         # matching Python's date.weekday().
-        cur.execute("SELECT timezone FROM stores WHERE id = %s;", (store_id,))
+        cur.execute("SELECT timezone FROM identity.v_store_profile WHERE id = %s;", (store_id,))
         tz_row = cur.fetchone()
         tz_name = (tz_row["timezone"] if tz_row and tz_row["timezone"] else "Asia/Kolkata")
         try:

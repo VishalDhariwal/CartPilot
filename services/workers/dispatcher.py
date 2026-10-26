@@ -21,7 +21,7 @@ def get_outbox_lag(db_url: str) -> Dict[str, int]:
     """
     Computes pending unprocessed outbox events across all service schemas.
     """
-    lag_by_schema = {"identity": 0, "core": 0, "market": 0, "inventory": 0, "catalog": 0, "procurement": 0}
+    lag_by_schema = {"identity": 0, "storeops": 0, "core": 0, "market": 0, "inventory": 0, "catalog": 0, "procurement": 0, "orders": 0, "pos": 0}
     try:
         conn = psycopg2.connect(db_url, connect_timeout=3)
         try:
@@ -139,7 +139,7 @@ def run_dispatcher_loop() -> None:
     logger.info("🚀 CartPilot Outbox Dispatcher Worker Started")
 
     redis_client = get_redis_client()
-    schemas = ["identity", "core", "market", "inventory", "catalog", "procurement"]
+    schemas = ["identity", "storeops", "market", "inventory", "catalog", "procurement", "orders", "pos"]
     last_heartbeat = 0.0
     total_dispatched = 0
 

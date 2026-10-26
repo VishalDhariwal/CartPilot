@@ -17,6 +17,7 @@ from difflib import SequenceMatcher
 from typing import Dict, List, Optional, Tuple
 
 import sqlglot
+from sqlglot import exp
 from .executor import execute_copilot_query
 
 # name column -> (view, column) holding the real names
@@ -77,6 +78,7 @@ def _shop_names(view: str, column: str, store_id: str, tenant_id: str, tz_name: 
         store_id=store_id,
         tenant_id=tenant_id,
         tz_name=tz_name,
+        max_rows=20000,
     )
     names = [] if res.error else [str(r.get("n")) for r in res.rows if r.get("n")]
     _NAMES_CACHE[key] = (time.monotonic(), names)
@@ -137,8 +139,9 @@ def rewrite_names(
         names = _shop_names(view, column, store_id, tenant_id, tz_name)
         if not names:
             continue
-        # Already matches something as typed: leave it alone
-        if any(typed.lower() in n.lower() for n in names):
+        # Already matches a real name as whole words: leave it alone ("toor" inside "Santoor" does not count)
+        word_re = re.compile(r"(?<![a-z0-9])" + re.escape(typed.lower()) + r"(?![a-z0-9])")
+        if any(word_re.search(n.lower()) for n in names):
             continue
         cands = best_matches(typed, names)
         if not cands:

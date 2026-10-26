@@ -373,7 +373,7 @@ def handle_inventory_event(
             if order_id:
                 try:
                     from backend.orders.state_machine import transition_order, ACTOR_SYSTEM, STATUS_EXPIRED
-                    cur.execute("SELECT id, status FROM core.orders WHERE id = %s;", (order_id,))
+                    cur.execute("SELECT id, status FROM orders.orders WHERE id = %s;", (order_id,))
                     order_row = cur.fetchone()
                     if order_row and order_row["status"] in ("PENDING_PAYMENT", "RESERVED"):
                         transition_order(

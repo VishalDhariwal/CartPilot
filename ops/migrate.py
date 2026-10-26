@@ -73,24 +73,24 @@ def run_migrations(db_url: Optional[str] = None) -> None:
 
     conn = psycopg2.connect(target_url)
     try:
-        # Step 1: Ensure applied_migrations and schema_migrations tables exist
+        # Step 1: Ensure public.applied_migrations and public.schema_migrations tables exist
         with conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    CREATE TABLE IF NOT EXISTS applied_migrations (
+                    CREATE TABLE IF NOT EXISTS public.applied_migrations (
                         filename TEXT PRIMARY KEY,
                         applied_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                         checksum TEXT NOT NULL
                     );
-                    CREATE TABLE IF NOT EXISTS schema_migrations (
+                    CREATE TABLE IF NOT EXISTS public.schema_migrations (
                         filename TEXT PRIMARY KEY,
                         applied_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                         checksum TEXT NOT NULL
                     );
                     -- Sync any rows from schema_migrations to applied_migrations
-                    INSERT INTO applied_migrations (filename, checksum, applied_at)
-                    SELECT filename, checksum, applied_at FROM schema_migrations
+                    INSERT INTO public.applied_migrations (filename, checksum, applied_at)
+                    SELECT filename, checksum, applied_at FROM public.schema_migrations
                     ON CONFLICT (filename) DO NOTHING;
                     """
                 )
@@ -99,7 +99,7 @@ def run_migrations(db_url: Optional[str] = None) -> None:
         applied_migrations = {}
         with conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT filename, checksum FROM applied_migrations;")
+                cur.execute("SELECT filename, checksum FROM public.applied_migrations;")
                 for row in cur.fetchall():
                     applied_migrations[row[0]] = row[1]
 
@@ -145,10 +145,10 @@ def run_migrations(db_url: Optional[str] = None) -> None:
                         cur.execute(content_str)
                         cur.execute(
                             """
-                            INSERT INTO applied_migrations (filename, checksum, applied_at)
+                            INSERT INTO public.applied_migrations (filename, checksum, applied_at)
                             VALUES (%s, %s, now())
                             ON CONFLICT (filename) DO UPDATE SET checksum = EXCLUDED.checksum;
-                            INSERT INTO schema_migrations (filename, checksum, applied_at)
+                            INSERT INTO public.schema_migrations (filename, checksum, applied_at)
                             VALUES (%s, %s, now())
                             ON CONFLICT (filename) DO UPDATE SET checksum = EXCLUDED.checksum;
                             """,

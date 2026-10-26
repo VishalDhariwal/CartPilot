@@ -2,6 +2,7 @@ import os
 import json
 from collections import defaultdict
 from datetime import datetime
+from typing import Optional, List, Dict, Any, Tuple
 from pydantic import BaseModel
 from dotenv import load_dotenv
 from openai import OpenAI

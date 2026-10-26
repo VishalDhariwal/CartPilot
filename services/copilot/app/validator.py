@@ -44,8 +44,6 @@ ALLOWED_FUNCTIONS: Set[str] = {
     "localtimestamp",
     # Window functions
     "row_number", "rownumber", "rank", "dense_rank", "denserank", "lag", "lead",
-    # Generators (bounds checked)
-    "generate_series",
     # Standard constructs
     "case", "cast", "trycast",
 }
@@ -57,8 +55,26 @@ FORBIDDEN_FUNCTIONS: Set[str] = {
 }
 
 FORBIDDEN_CAST_TYPES: Set[str] = {
-    "bytea", "regclass", "regproc", "regtype", "oid",
+    "bytea", "oid", "xid", "xid8", "txid", "tid", "cid", "pg_lsn", "pg_snapshot", "aclitem",
 }
+
+# System columns / identifiers that say nothing about the shop but a lot about the database
+FORBIDDEN_IDENTIFIERS: Set[str] = {"ctid", "xmin", "xmax", "cmin", "cmax", "tableoid", "oid"}
+
+MAX_SELECTS = 12        # SELECT blocks in the whole statement (UNION branches, CTEs, subqueries)
+MAX_SET_OPERATIONS = 6  # UNION / INTERSECT / EXCEPT
+
+
+def _node_types(*names: str) -> tuple:
+    return tuple(getattr(exp, n) for n in names if hasattr(exp, n))
+
+
+FORBIDDEN_NODE_TYPES = _node_types(
+    "Insert", "Update", "Delete", "Merge", "Drop", "Create", "Alter", "AlterTable", "Command", "Transaction",
+    "Commit", "Rollback", "Into", "TableSample", "Copy", "Set", "SetItem", "Grant", "Revoke", "Use", "Pragma",
+    "Kill", "LoadData", "Truncate", "TruncateTable", "Analyze", "Describe", "Show", "Execute", "Cache",
+    "Uncache", "Refresh", "Lock",
+)
 
 
 def _operator_nodes() -> tuple:
@@ -145,13 +161,25 @@ def validate_query(
         raise CopilotValidationError("SELECT ... FOR UPDATE or FOR SHARE is forbidden.")
 
     # Check for forbidden statement types anywhere in the tree
-    forbidden_node_types = (
-        exp.Insert, exp.Update, exp.Delete, exp.Drop, exp.Create, exp.Alter,
-        exp.Command, exp.Transaction, exp.Commit, exp.Rollback, exp.Into,
-        exp.TableSample,
-    )
-    for forbidden in ast.find_all(forbidden_node_types):
-        raise CopilotValidationError(f"DML or DDL operations are strictly forbidden: {forbidden.__class__.__name__}")
+    for forbidden in ast.find_all(*FORBIDDEN_NODE_TYPES):
+        raise CopilotValidationError(f"Only reading is allowed ({forbidden.__class__.__name__} is forbidden).")
+
+    # Size guards: how many SELECT blocks and set operations one question may run
+    if len(list(ast.find_all(exp.Select))) > MAX_SELECTS:
+        raise CopilotValidationError(f"Query is too large (more than {MAX_SELECTS} SELECT blocks).")
+    if len(list(ast.find_all(exp.Union, exp.Intersect, exp.Except))) > MAX_SET_OPERATIONS:
+        raise CopilotValidationError(f"Query is too large (more than {MAX_SET_OPERATIONS} UNION/INTERSECT/EXCEPT).")
+
+    # Functions must be called by plain name: schema.function(...) could reach anything in the database
+    for dot in ast.find_all(exp.Dot):
+        if isinstance(dot.expression, (exp.Func, exp.Anonymous)) or isinstance(dot.this, (exp.Func, exp.Anonymous)):
+            raise CopilotValidationError("Schema-qualified function calls are not allowed.")
+
+    # System columns
+    for ident in ast.find_all(exp.Identifier):
+        name = (ident.name or "").lower()
+        if name in FORBIDDEN_IDENTIFIERS or name.startswith("pg_"):
+            raise CopilotValidationError(f"'{name}' is not available.")
 
     # Root must be a SELECT, Union, Intersect, or Except
     if not isinstance(ast, (exp.Select, exp.Union, exp.Intersect, exp.Except)):
@@ -273,12 +301,12 @@ def validate_query(
             if sql_name not in ALLOWED_FUNCTIONS:
                 raise CopilotValidationError(f"Function '{raw_fn}' is not permitted.")
 
-    # 7. Cast target type check
+    # 7. Cast target type check (reg* types turn text into object lookups; others expose internals)
     for cast in ast.find_all(exp.Cast, exp.TryCast):
-        target_type = cast.to.sql().lower()
-        for forbidden_t in FORBIDDEN_CAST_TYPES:
-            if forbidden_t in target_type:
-                raise CopilotValidationError(f"CAST to type '{target_type}' is not allowed.")
+        target_type = cast.to.sql().lower().strip('"')
+        base = re.split(r"[\s(\[]", target_type, maxsplit=1)[0]
+        if base.startswith("reg") or base in FORBIDDEN_CAST_TYPES or "." in base:
+            raise CopilotValidationError(f"CAST to type '{target_type}' is not allowed.")
 
     # 8. Cost guards: joins, nesting depth, cross joins
     joins = list(ast.find_all(exp.Join))
@@ -286,15 +314,10 @@ def validate_query(
         raise CopilotValidationError("Query exceeds maximum allowed joins (4).")
 
     for j in joins:
-        # Check for unconditioned cross joins
-        is_cross = j.kind and "cross" in j.kind.lower()
+        # Every join needs a condition: CROSS JOIN and "FROM a, b" multiply rows and can swamp the database.
         has_on = j.args.get("on") is not None or j.args.get("using") is not None
-        if is_cross and not has_on:
-            # Allow only generate_series date spine
-            join_this = j.this
-            is_gen_series = isinstance(join_this, exp.Table) and "generate_series" in join_this.name.lower()
-            if not is_gen_series:
-                raise CopilotValidationError("CROSS JOIN without an ON or USING condition is not allowed.")
+        if not has_on:
+            raise CopilotValidationError("Joins need an ON or USING condition (no CROSS JOIN or comma joins).")
 
     depth = _get_subquery_nesting_depth(ast)
     if depth > 4:

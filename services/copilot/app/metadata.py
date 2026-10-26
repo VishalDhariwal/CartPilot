@@ -30,6 +30,12 @@ COPILOT_SCHEMA: Dict[str, Dict[str, Any]] = {
             {"name": "last_sold_at", "type": "timestamptz", "description": "Shop local timestamp when this item was last sold."},
             {"name": "days_since_last_sale", "type": "int", "unit": "days", "description": "Number of days elapsed since the item was last sold."},
             {"name": "nearest_expiry_date", "type": "date", "description": "Earliest expiry date among in-stock batches of this item."},
+            {"name": "reorder_point_qty", "type": "numeric", "unit": "kg/L/pcs", "description": "Reorder level set by the shop, in display units. NULL if not set."},
+            {"name": "reorder_qty", "type": "numeric", "unit": "kg/L/pcs", "description": "Usual quantity ordered from the supplier when restocking, in display units."},
+            {"name": "is_low_stock", "type": "bool", "description": "True when stock is at or below the reorder level. Use this for 'low stock', 'running out', 'kam hai', 'mangwana hai'."},
+            {"name": "is_out_of_stock", "type": "bool", "description": "True when nothing is left (khatam)."},
+            {"name": "preferred_supplier", "type": "text", "description": "Supplier this item is usually ordered from."},
+            {"name": "reserved_for_orders_qty", "type": "numeric", "unit": "kg/L/pcs", "description": "Quantity held for online orders that are not packed/collected yet."},
         ],
         "sample_questions": [
             "Which items haven't sold in 30 days?",
@@ -124,8 +130,8 @@ COPILOT_SCHEMA: Dict[str, Dict[str, Any]] = {
             {"name": "placed_at", "type": "timestamptz", "description": "Local timestamp when customer placed order."},
             {"name": "order_date", "type": "date", "description": "Local date order was placed."},
             {"name": "hour", "type": "int", "description": "Hour of order placement (0-23)."},
-            {"name": "status", "type": "text", "enum": ["New", "Packing", "Ready", "On the way", "Done", "Cancelled", "Timed out"], "description": "Plain human status. Only 'Done' counts as completed sale."},
-            {"name": "pickup_or_delivery", "type": "text", "enum": ["pickup", "delivery"], "description": "Fulfillment method."},
+            {"name": "status", "type": "text", "enum": ["New", "Packing", "Ready", "On the way", "Done", "Cancelled", "Timed out", "Waiting for payment"], "description": "Plain human status. Only 'Done' counts as a completed sale. Open orders = New, Packing, Ready, On the way."},
+            {"name": "pickup_or_delivery", "type": "text", "enum": ["pickup", "delivery", "reserve"], "description": "Fulfillment method ('reserve' = keep aside, customer pays at the counter)."},
             {"name": "customer_first_name", "type": "text", "description": "First name of customer only. Never contains full name, phone or address."},
             {"name": "items_count", "type": "int", "description": "Number of distinct items in order."},
             {"name": "order_total_rupees", "type": "numeric", "unit": "INR", "money": True, "description": "Total order amount in rupees."},
@@ -174,7 +180,7 @@ COPILOT_SCHEMA: Dict[str, Dict[str, Any]] = {
             {"name": "item_name", "type": "text", "description": "Item name. Use ILIKE '%term%'."},
             {"name": "unit_label", "type": "text", "enum": ["kg", "L", "pcs"], "description": "Display unit: kg, L or pcs."},
             {"name": "change_qty", "type": "numeric", "unit": "kg/L/pcs", "description": "Delta in stock in display units (positive for additions, negative for reductions)."},
-            {"name": "reason_label", "type": "text", "description": "Human reason: 'Sold at counter', 'Online order', 'Received from supplier', 'Stock count fix', 'Damaged', 'Expired', 'Returned by customer', 'Opening stock', 'Repacked'."},
+            {"name": "reason_label", "type": "text", "description": "Human reason: 'Sold at counter', 'Online order', 'Received from supplier', 'Stock count fix', 'Damaged', 'Expired', 'Returned by customer', 'Returned to supplier', 'Opening stock', 'Repacked'."},
             {"name": "by_person", "type": "text", "description": "Person or agent who initiated the movement."},
             {"name": "note", "type": "text", "description": "Audit note or reference."},
         ],
@@ -296,7 +302,7 @@ COPILOT_SCHEMA: Dict[str, Dict[str, Any]] = {
             {"name": "activity_date", "type": "date", "description": "Local date of the activity."},
             {"name": "person", "type": "text", "description": "Staff member name. Use ILIKE."},
             {"name": "role", "type": "text", "description": "Staff member role (owner, manager, staff)."},
-            {"name": "what", "type": "text", "description": "Action label: 'Cancelled bill', 'Processed return', 'Day closing', 'Stock count fix', 'Price override', 'Discount over limit'."},
+            {"name": "what", "type": "text", "description": "Action label, e.g. 'Day closing', 'Received stock', 'Paid supplier', 'Added expense', 'Changed price', 'Price override', 'Stock count fix', 'Cancelled bill', 'Processed return', 'Added item', 'Edited item', 'Cancelled online order', 'Discount over limit'."},
             {"name": "summary", "type": "text", "description": "Short explanation of the action."},
             {"name": "amount_rupees", "type": "numeric", "unit": "INR", "money": True, "description": "Monetary value associated with the action if applicable."},
         ],
@@ -415,18 +421,57 @@ def get_schema_overview(role: str, staff_can_see_money: bool = False) -> List[Di
     return result
 
 
+def _schema_column_kinds() -> Dict[str, str]:
+    kinds: Dict[str, str] = {}
+    for meta in COPILOT_SCHEMA.values():
+        for c in meta["columns"]:
+            t, u = c.get("type", ""), c.get("unit")
+            if u == "INR":
+                k = "money"
+            elif u == "kg/L/pcs":
+                k = "qty"
+            elif t in ("date", "timestamptz"):
+                k = "date"
+            elif t in ("int", "numeric"):
+                k = "number"
+            elif t == "bool":
+                k = "bool"
+            else:
+                k = "text"
+            kinds.setdefault(c["name"], k)
+    return kinds
+
+
+_SCHEMA_KINDS = _schema_column_kinds()
+
+
 def get_column_kind(column_name: str, unit: Optional[str] = None) -> str:
     """
-    Determines UI formatting kind for a column.
-    Returns: 'money' | 'qty' | 'date' | 'number' | 'text'
+    Determines UI formatting kind for a column: exact view column first, then the alias name.
+    Returns: 'money' | 'qty' | 'date' | 'number' | 'percent' | 'bool' | 'text'
     """
     col = column_name.lower()
-    if unit == "INR" or col.endswith("_rupees") or col.endswith("_paise"):
+    if col in _SCHEMA_KINDS and unit is None:
+        return _SCHEMA_KINDS[col]
+    if col.endswith("_pct") or "percent" in col or col.endswith("_share"):
+        return "percent"
+    if (
+        unit == "INR"
+        or col.endswith("_rupees")
+        or col.endswith("_paise")
+        or any(m in col for m in ("sales", "revenue", "profit", "price", "amount", "rupees", "balance", "cost", "discount", "difference"))
+    ):
         return "money"
-    if col.endswith("_qty") or unit in ("kg/L/pcs", "kg", "L", "pcs", "pieces"):
+    if col.endswith("_qty") or unit in ("kg/L/pcs", "kg", "L", "pcs", "pieces") or "quantity" in col:
         return "qty"
     if col.endswith("_date") or col.endswith("_at") or "date" in col or "time" in col:
         return "date"
-    if col.endswith("_count") or col.endswith("_days") or col in ("hour", "stars", "minutes_to_complete"):
+    if (
+        col.endswith("_count")
+        or col.endswith("_days")
+        or col in ("hour", "stars", "minutes_to_complete")
+        or "bills" in col
+        or "orders" in col
+    ):
         return "number"
     return "text"

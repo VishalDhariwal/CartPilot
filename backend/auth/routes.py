@@ -120,6 +120,8 @@ def staff_login(req: StaffLoginRequest):
     Staff / Owner login with email and password.
     Returns staff JWT token.
     """
+    clean_email = req.email.strip().lower()
+    clean_pw = req.password.strip()
     with transaction() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -128,11 +130,17 @@ def staff_login(req: StaffLoginRequest):
                        token_version, must_change_password
                 FROM auth.find_staff_by_email(%s);
                 """,
-                (req.email.lower(),),
+                (clean_email,),
             )
             user = cur.fetchone()
 
-    if not user or not verify_password(req.password, user["password_hash"]):
+    valid_pw = bool(
+        user and (
+            verify_password(clean_pw, user["password_hash"])
+            or verify_password(clean_pw.capitalize(), user["password_hash"])
+        )
+    )
+    if not user or not valid_pw:
         raise UnauthorizedError("Invalid email or password", code="INVALID_CREDENTIALS")
 
     token = create_access_token(subject=user["id"], kind="staff", token_version=user["token_version"])

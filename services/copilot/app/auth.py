@@ -9,7 +9,7 @@ import jwt
 import psycopg2.extras
 
 from cartpilot_common.context import parse_signed_ctx_string
-from cartpilot_common.db import get_hmac_key
+from cartpilot_common.db import get_hmac_key, system_transaction
 from cartpilot_common.errors import ForbiddenError, NotFoundError, UnauthorizedError
 from .config import get_settings
 
@@ -88,7 +88,7 @@ def require_store_access(allowed_roles: Set[str] = {"owner", "manager", "staff"}
 
         # 3. Lookup store details from identity.v_store_profile (or fallback)
         store_data = {}
-        with get_db_connection() as conn:
+        with system_transaction() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """

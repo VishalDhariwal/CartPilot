@@ -34,17 +34,14 @@ from services.core.app.pos.routes import router as platform_pos_router
 from services.core.app.orders.routes_store import router as platform_store_orders_router
 from services.core.app.orders.routes_customer import router as platform_customer_orders_router
 from services.core.app.procurement.routes import router as platform_procurement_router
-from services.core.app.ops.routes import router as platform_ops_agent_router
-from services.core.app.storeapp.today import router as storeapp_today_router
-from services.core.app.storeapp.money import router as storeapp_money_router
-from services.core.app.storeapp.stock import router as storeapp_stock_router
-from services.core.app.storeapp.buying import router as storeapp_buying_router
-from services.core.app.storeapp.approvals import router as storeapp_approvals_router
-from services.core.app.storeapp.staff import router as storeapp_staff_router
-from services.core.app.storeapp.issues_ratings import router as storeapp_issues_ratings_router
-from services.core.app.storeapp.push import router as storeapp_push_router
-from services.core.app.storeapp.export import router as storeapp_export_router
-from services.core.app.storeapp.ledger import router as storeapp_ledger_router
+from services.storeops.app.ops.routes import router as platform_ops_agent_router
+from services.storeops.app.storeapp.today import router as storeapp_today_router
+from services.storeops.app.storeapp.money import router as storeapp_money_router
+from services.storeops.app.storeapp.approvals import router as storeapp_approvals_router
+from services.storeops.app.storeapp.staff import router as storeapp_staff_router
+from services.storeops.app.storeapp.issues_ratings import router as storeapp_issues_ratings_router
+from services.storeops.app.storeapp.push import router as storeapp_push_router
+from services.storeops.app.storeapp.export import router as storeapp_export_router
 from backend.api import routes_webhook
 
 from backend.core.errors import PlatformError, platform_error_handler
@@ -176,9 +173,10 @@ def readyz():
 # Catalog routes migrated to services.catalog.app (:8005, Track C2)
 # Inventory routes migrated to services.inventory.app (:8006, Track C1)
 # Procurement & Buying routes migrated to services.procurement.app (:8009, Track C3)
-app.include_router(platform_pos_router)
-app.include_router(platform_store_orders_router)
-app.include_router(platform_customer_orders_router)
+# POS routes migrated to services.pos.app (:8007, Track C5)
+# app.include_router(platform_pos_router)
+# app.include_router(platform_store_orders_router)
+# app.include_router(platform_customer_orders_router)
 # app.include_router(platform_procurement_router)
 app.include_router(platform_ops_agent_router)
 app.include_router(storeapp_today_router)
@@ -191,5 +189,4 @@ app.include_router(storeapp_issues_ratings_router)
 app.include_router(storeapp_push_router)
 app.include_router(storeapp_export_router)
 # Stock ledger routes migrated to services.inventory.app (:8006, Track C1)
-app.include_router(routes_webhook.router, prefix="/webhook", tags=["Webhook"])
-app.include_router(routes_webhook.router, prefix="/api/payments/webhook", tags=["Webhook"])
+# Webhook routes migrated to services.orders.app (:8008, Track C4)

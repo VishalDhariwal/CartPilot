@@ -7,7 +7,7 @@ class Settings(BaseModel):
     service_name: str = "copilot"
     port: int = int(os.getenv("PORT", "8004"))
     database_url: str = (
-        os.getenv("COPILOT_DATABASE_URL")
+        os.getenv("DATABASE_COPILOT_URL")
         or os.getenv("DATABASE_URL")
         or "postgresql://svc_copilot:svc_copilot_secret_pass@localhost:5432/cartpilot"
     )

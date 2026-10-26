@@ -106,7 +106,7 @@ cmd_doctor() {
     fi
 
     # 4. Port availability checks
-    local ports=(8000 8001 8002 8003 8004 8005 8006 8009 3000 5432 6379)
+    local ports=(8000 8001 8002 8003 8004 8005 8006 8007 8008 8009 3000 5432 6379)
     local occupied_ports=()
     for port in "${ports[@]}"; do
         if lsof -i :"$port" >/dev/null 2>&1; then
@@ -202,8 +202,15 @@ cmd_seed() {
         return 1
     fi
 
-    echo -e "${BOLD}${CYAN}Seeding CartPilot Platform Data (Mode: ${1:-standard})...${RESET}"
-    "$PYTHON_CMD" "$PROJECT_ROOT/ops/seed_platform_demo.py"
+    if [ "${1:-}" = "--python" ]; then
+        echo -e "${BOLD}${CYAN}Seeding CartPilot Platform Data (old Python seed)...${RESET}"
+        "$PYTHON_CMD" "$PROJECT_ROOT/ops/seed_platform_demo.py"
+        return
+    fi
+
+    # Default: big demo kirana store with 60 days of history (ops/seed/kirana_demo_seed.sql)
+    echo -e "${BOLD}${CYAN}Seeding demo store: Sharma Super Kirana...${RESET}"
+    COMPOSE_FILE="$PROJECT_ROOT/$COMPOSE_FILE" bash "$PROJECT_ROOT/ops/seed/seed_kirana_demo.sh"
 }
 
 # -----------------------------------------------------------------------------
@@ -282,9 +289,9 @@ cmd_up() {
 
         echo -e "  4. Booting microservices and Traefik Gateway..."
         if [ "$with_legacy" = true ]; then
-            $DOCKER_COMPOSE -f "$compose_target" --profile with-legacy up -d identity copilot market core inventory catalog procurement legacy gateway worker
+            $DOCKER_COMPOSE -f "$compose_target" --profile with-legacy up -d identity copilot market storeops inventory catalog procurement orders pos legacy gateway worker cartpilot-merchant
         else
-            $DOCKER_COMPOSE -f "$compose_target" up -d identity copilot market core inventory catalog procurement gateway worker
+            $DOCKER_COMPOSE -f "$compose_target" up -d identity copilot market storeops inventory catalog procurement orders pos gateway worker cartpilot-merchant
         fi
     fi
 
@@ -317,7 +324,7 @@ cmd_up() {
         if [ "$monolith_mode" = true ]; then
             $DOCKER_COMPOSE -f "$compose_target" logs --tail=30 cartpilot
         else
-            $DOCKER_COMPOSE -f "$compose_target" logs --tail=30 gateway core
+            $DOCKER_COMPOSE -f "$compose_target" logs --tail=30 gateway storeops
         fi
         return 1
     fi
@@ -421,12 +428,12 @@ cmd_status() {
         echo -e "${BOLD}Identity Service (:8001):${RESET}      ${YELLOW}${id_code}${RESET}"
     fi
 
-    local core_code
-    core_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8002/readyz 2>/dev/null || echo "STANDALONE/DOCKER")
-    if [ "$core_code" = "200" ]; then
-        echo -e "${BOLD}Store Core Service (:8002):${RESET}     ${GREEN}200 OK${RESET}"
+    local storeops_code
+    storeops_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8002/readyz 2>/dev/null || echo "STANDALONE/DOCKER")
+    if [ "$storeops_code" = "200" ]; then
+        echo -e "${BOLD}Store Ops Service (:8002):${RESET}      ${GREEN}200 OK${RESET}"
     else
-        echo -e "${BOLD}Store Core Service (:8002):${RESET}     ${YELLOW}${core_code}${RESET}"
+        echo -e "${BOLD}Store Ops Service (:8002):${RESET}      ${YELLOW}${storeops_code}${RESET}"
     fi
 
     local market_code
@@ -469,10 +476,27 @@ cmd_status() {
         echo -e "${BOLD}Procurement Service (:8009):${RESET}   ${YELLOW}${proc_code}${RESET}"
     fi
 
-    # 4. Outbox Lag, Worker Heartbeats & DLQ (Spec 16 §5 & §10)
+    local ord_code
+    ord_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8008/readyz 2>/dev/null || echo "STANDALONE/DOCKER")
+    if [ "$ord_code" = "200" ]; then
+        echo -e "${BOLD}Orders Service (:8008):${RESET}        ${GREEN}200 OK${RESET}"
+    else
+        echo -e "${BOLD}Orders Service (:8008):${RESET}        ${YELLOW}${ord_code}${RESET}"
+    fi
+
+    local pos_code
+    pos_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8007/readyz 2>/dev/null || echo "STANDALONE/DOCKER")
+    if [ "$pos_code" = "200" ]; then
+        echo -e "${BOLD}POS Service (:8007):${RESET}           ${GREEN}200 OK${RESET}"
+    else
+        echo -e "${BOLD}POS Service (:8007):${RESET}           ${YELLOW}${pos_code}${RESET}"
+    fi
+
+    # 4. Outbox Lag, Worker Heartbeats, DLQ & Cross-Service Consistency (Spec 17 §4.8)
     if [ -x "$PYTHON_CMD" ]; then
         "$PYTHON_CMD" -c '
-import os, psycopg2
+import json, os, psycopg2
+from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv()
 db_url = os.getenv("DATABASE_URL")
@@ -482,20 +506,23 @@ if db_url:
         with conn.cursor() as cur:
             # Outbox lag across all schemas
             lags = {}
-            for s in ["identity", "core", "market", "catalog", "inventory", "procurement"]:
+            for s in ["identity", "storeops", "market", "catalog", "inventory", "procurement", "orders", "pos"]:
                 try:
                     cur.execute(f"SELECT count(*) FROM {s}.outbox WHERE processed_at IS NULL;")
                     lags[s] = cur.fetchone()[0]
                 except Exception:
+                    conn.rollback()
                     lags[s] = 0
             total_lag = sum(lags.values())
-            c_lag = lags.get("core", 0)
+            st_lag = lags.get("storeops", 0)
             cat_lag = lags.get("catalog", 0)
             inv_lag = lags.get("inventory", 0)
             proc_lag = lags.get("procurement", 0)
+            ord_lag = lags.get("orders", 0)
+            pos_lag = lags.get("pos", 0)
             i_lag = lags.get("identity", 0)
             m_lag = lags.get("market", 0)
-            print(f"\033[1mOutbox Lag:\033[0m              {total_lag} pending (core: {c_lag}, catalog: {cat_lag}, inventory: {inv_lag}, procurement: {proc_lag}, identity: {i_lag}, market: {m_lag})")
+            print(f"\033[1mOutbox Lag:\033[0m              {total_lag} pending (storeops: {st_lag}, catalog: {cat_lag}, inventory: {inv_lag}, procurement: {proc_lag}, orders: {ord_lag}, pos: {pos_lag}, identity: {i_lag}, market: {m_lag})")
 
             # Worker heartbeats
             cur.execute("SELECT name, EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM platform.worker_heartbeats ORDER BY name;")
@@ -522,6 +549,20 @@ try:
     print(f"\033[1mDead Letter Queue (DLQ):\033[0m  {dlq_col}{dlq_count} messages in cp.dlq\033[0m")
 except Exception:
     pass
+
+# Cross-Service Consistency Status (Spec 17 §4.8)
+status_file = Path(".cartpilot/consistency_status.json")
+if status_file.exists():
+    try:
+        with open(status_file, "r") as f:
+            cdata = json.load(f)
+        status = cdata.get("status", "UNKNOWN")
+        findings = cdata.get("total_findings", 0)
+        ts = cdata.get("timestamp", "")[:19].replace("T", " ")
+        status_col = "\033[32m" if status == "HEALTHY" or findings == 0 else "\033[33m"
+        print(f"\033[1mConsistency Status:\033[0m       {status_col}{status} ({findings} findings at {ts} UTC)\033[0m")
+    except Exception:
+        pass
 ' 2>/dev/null || true
     fi
     echo -e "============================================================"
@@ -638,7 +679,7 @@ case "${1:-}" in
         echo -e "  ${BOLD}down${RESET}                Graceful shutdown (Option: --volumes)"
         echo -e "  ${BOLD}restart <svc>${RESET}       Restart a single service and await readiness"
         echo -e "  ${BOLD}migrate${RESET}             Execute baseline, platform, and service migrations"
-        echo -e "  ${BOLD}seed${RESET}                Populate platform demo seed data (blocks in production)"
+        echo -e "  ${BOLD}seed${RESET}                Load the Sharma Super Kirana demo store (--python for the old seed)"
         echo -e "  ${BOLD}rebuild-read-models${RESET} Refresh marketplace and search read models"
         echo -e "  ${BOLD}status${RESET}              Display real-time health, containers, and queue lag"
         echo -e "  ${BOLD}logs [svc]${RESET}          Tail aggregated or service-specific logs"

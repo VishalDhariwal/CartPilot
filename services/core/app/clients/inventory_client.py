@@ -84,6 +84,19 @@ class InventoryClient:
             # Remote mode (Track C1): synchronous movements fallback or event-driven ingestion
             raise NotImplementedError("Remote inventory movement is event-driven via outbox (Track C1)")
 
+    def _is_inventory_conn(self, conn) -> bool:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT current_user, current_schemas(true);")
+                row = cur.fetchone()
+                if row:
+                    schemas = row.get("current_schemas") or []
+                    user = row.get("current_user")
+                    return user == "svc_inventory" or "inventory" in schemas
+        except Exception:
+            pass
+        return False
+
     def reserve(
         self,
         conn,
@@ -97,6 +110,27 @@ class InventoryClient:
         """Reserve items atomically."""
         if self.mode == "local":
             from services.core.app.inventory.service import reserve_items as _local_reserve_items
+            if not self._is_inventory_conn(conn):
+                from cartpilot_common.db import get_pool_for_role
+                pool = get_pool_for_role("svc_inventory")
+                inv_conn = pool.getconn()
+                try:
+                    res = _local_reserve_items(
+                        inv_conn,
+                        store_id=store_id,
+                        order_id=order_id,
+                        items=items,
+                        ttl=ttl,
+                        ttl_minutes=ttl_minutes,
+                    )
+                    inv_conn.commit()
+                    return res
+                except Exception:
+                    inv_conn.rollback()
+                    raise
+                finally:
+                    pool.putconn(inv_conn)
+
             return _local_reserve_items(
                 conn,
                 store_id=store_id,
@@ -135,6 +169,25 @@ class InventoryClient:
         """Extend or make open-ended active reservations."""
         if self.mode == "local":
             from services.core.app.inventory.service import extend_reservations as _local_extend_reservations
+            if not self._is_inventory_conn(conn):
+                from cartpilot_common.db import get_pool_for_role
+                pool = get_pool_for_role("svc_inventory")
+                inv_conn = pool.getconn()
+                try:
+                    _local_extend_reservations(
+                        inv_conn,
+                        order_id=order_id,
+                        new_expires_at=new_expires_at,
+                        extend_by_minutes=extend_by_minutes,
+                    )
+                    inv_conn.commit()
+                    return
+                except Exception:
+                    inv_conn.rollback()
+                    raise
+                finally:
+                    pool.putconn(inv_conn)
+
             return _local_extend_reservations(
                 conn,
                 order_id=order_id,
@@ -160,6 +213,25 @@ class InventoryClient:
         """Release active reservations."""
         if self.mode == "local":
             from services.core.app.inventory.service import release_reservations as _local_release_reservations
+            if not self._is_inventory_conn(conn):
+                from cartpilot_common.db import get_pool_for_role
+                pool = get_pool_for_role("svc_inventory")
+                inv_conn = pool.getconn()
+                try:
+                    _local_release_reservations(
+                        inv_conn,
+                        order_id=order_id,
+                        to_status=to_status,
+                        reason=reason,
+                    )
+                    inv_conn.commit()
+                    return
+                except Exception:
+                    inv_conn.rollback()
+                    raise
+                finally:
+                    pool.putconn(inv_conn)
+
             return _local_release_reservations(
                 conn,
                 order_id=order_id,
@@ -185,6 +257,25 @@ class InventoryClient:
         """Convert reservations into SALE_ONLINE movements."""
         if self.mode == "local":
             from services.core.app.inventory.service import convert_reservations as _local_convert_reservations
+            if not self._is_inventory_conn(conn):
+                from cartpilot_common.db import get_pool_for_role
+                pool = get_pool_for_role("svc_inventory")
+                inv_conn = pool.getconn()
+                try:
+                    res = _local_convert_reservations(
+                        inv_conn,
+                        order_id=order_id,
+                        actor_type=actor_type,
+                        actor_id=actor_id,
+                    )
+                    inv_conn.commit()
+                    return res
+                except Exception:
+                    inv_conn.rollback()
+                    raise
+                finally:
+                    pool.putconn(inv_conn)
+
             return _local_convert_reservations(
                 conn,
                 order_id=order_id,

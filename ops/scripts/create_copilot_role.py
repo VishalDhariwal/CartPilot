@@ -66,6 +66,9 @@ def create_or_update_copilot_role():
             cur.execute("ALTER ROLE cartpilot_copilot SET statement_timeout = '4s';")
             cur.execute("ALTER ROLE cartpilot_copilot SET idle_in_transaction_session_timeout = '10s';")
             cur.execute("ALTER ROLE cartpilot_copilot SET default_transaction_read_only = on;")
+            cur.execute("ALTER ROLE cartpilot_copilot SET lock_timeout = '1s';")
+            cur.execute("ALTER ROLE cartpilot_copilot SET work_mem = '16MB';")
+            cur.execute("ALTER ROLE cartpilot_copilot SET search_path = 'copilot';")
 
             # Revoke public schema access
             cur.execute("REVOKE ALL ON SCHEMA public FROM cartpilot_copilot;")
@@ -77,9 +80,16 @@ def create_or_update_copilot_role():
             cur.execute("SELECT 1 FROM information_schema.schemata WHERE schema_name = 'copilot';")
             if cur.fetchone():
                 cur.execute("GRANT USAGE ON SCHEMA copilot TO cartpilot_copilot;")
-                cur.execute("GRANT SELECT ON ALL TABLES IN SCHEMA copilot TO cartpilot_copilot;")
-                cur.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA copilot GRANT SELECT ON TABLES TO cartpilot_copilot;")
-                print("  ✅ Granted USAGE & SELECT on schema 'copilot' to 'cartpilot_copilot'.")
+                # Views only. The chat log tables (copilot_conversations / copilot_messages) and any future
+                # table in this schema must NOT be readable by the role that runs model-written SQL.
+                cur.execute("REVOKE ALL ON ALL TABLES IN SCHEMA copilot FROM cartpilot_copilot;")
+                cur.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA copilot REVOKE ALL ON TABLES FROM cartpilot_copilot;")
+                cur.execute(
+                    "SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'copilot'::regnamespace AND c.relkind = 'v';"
+                )
+                for (view_name,) in cur.fetchall():
+                    cur.execute(f'GRANT SELECT ON copilot."{view_name}" TO cartpilot_copilot;')
+                print("  ✅ Granted USAGE on schema 'copilot' and SELECT on its views to 'cartpilot_copilot'.")
             else:
                 print("  ℹ️ Schema 'copilot' does not exist yet (run migration 012_copilot.sql).")
 
