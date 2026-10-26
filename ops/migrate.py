@@ -27,8 +27,13 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 def get_migration_db_url(override_url: Optional[str] = None) -> str:
     if override_url:
         return override_url
-    return os.getenv("DATABASE_ADMIN_URL") or os.getenv(
-        "DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/cartpilot"
+    admin_url = os.getenv("DATABASE_ADMIN_URL")
+    if admin_url and "cp_migrator" not in admin_url:
+        return admin_url
+    return (
+        os.getenv("SEED_DB_URL")
+        or os.getenv("DATABASE_URL_SUPERUSER")
+        or "postgresql://postgres:postgres@localhost:5432/cartpilot"
     )
 
 

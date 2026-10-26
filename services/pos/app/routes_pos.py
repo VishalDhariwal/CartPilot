@@ -114,12 +114,12 @@ def pos_product_lookup(
     else:
         raw_q = q.strip()
         conditions.append("""(
-            sp.name ILIKE %s OR sp.ean ILIKE %s OR sp.brand ILIKE %s OR sp.store_sku ILIKE %s
+            sp.name ILIKE %s OR sp.ean ILIKE %s OR sp.brand ILIKE %s OR sp.sku ILIKE %s
         )""")
         term = f"%{raw_q}%"
         params.extend([term, term, term, term])
         order_clause = """CASE 
-            WHEN UPPER(sp.store_sku) = UPPER(%s) THEN 0 
+            WHEN UPPER(sp.sku) = UPPER(%s) THEN 0 
             WHEN UPPER(sp.ean) = UPPER(%s) THEN 1
             WHEN sp.name ILIKE %s THEN 2
             ELSE 3 
@@ -130,9 +130,9 @@ def pos_product_lookup(
         with conn.cursor() as cur:
             cur.execute(
                 f"""
-                SELECT sp.product_id, sp.name, sp.brand, sp.ean, sp.unit, sp.pack_size,
+                SELECT sp.product_id, sp.name, sp.brand, sp.ean, sp.unit, NULL AS pack_size,
                        sp.price_paise, sp.mrp_paise, sp.price_unit_qty, sp.quick_weights, sp.pack_options,
-                       sp.store_sku, sp.store_sku AS sku, COALESCE(sl.on_hand, 0) AS on_hand
+                       sp.sku, sp.sku AS store_sku, COALESCE(sl.on_hand, 0) AS on_hand
                 FROM catalog.v_store_prices sp
                 LEFT JOIN inventory.v_stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
                 WHERE {" AND ".join(conditions)}
@@ -190,9 +190,9 @@ def pos_top_items(
             if not pids:
                 cur.execute(
                     """
-                    SELECT sp.product_id, sp.name, sp.brand, sp.unit, sp.pack_size,
+                    SELECT sp.product_id, sp.name, sp.brand, sp.unit, NULL AS pack_size,
                            sp.price_paise, sp.mrp_paise, sp.price_unit_qty, sp.quick_weights, sp.pack_options,
-                           sp.store_sku, sp.store_sku AS sku, COALESCE(sl.on_hand, 0) AS on_hand
+                           sp.sku, sp.sku AS store_sku, COALESCE(sl.on_hand, 0) AS on_hand
                     FROM catalog.v_store_prices sp
                     LEFT JOIN inventory.v_stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
                     WHERE sp.store_id = %s AND sp.active = true
@@ -205,9 +205,9 @@ def pos_top_items(
 
             cur.execute(
                 """
-                SELECT sp.product_id, sp.name, sp.brand, sp.unit, sp.pack_size,
+                SELECT sp.product_id, sp.name, sp.brand, sp.unit, NULL AS pack_size,
                        sp.price_paise, sp.mrp_paise, sp.price_unit_qty, sp.quick_weights, sp.pack_options,
-                       sp.store_sku, sp.store_sku AS sku, COALESCE(sl.on_hand, 0) AS on_hand
+                       sp.sku, sp.sku AS store_sku, COALESCE(sl.on_hand, 0) AS on_hand
                 FROM catalog.v_store_prices sp
                 LEFT JOIN inventory.v_stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
                 WHERE sp.store_id = %s AND sp.product_id = ANY(%s);

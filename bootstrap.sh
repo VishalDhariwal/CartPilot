@@ -188,6 +188,10 @@ cmd_doctor() {
 # -----------------------------------------------------------------------------
 cmd_migrate() {
     echo -e "${BOLD}${CYAN}Running CartPilot Platform & Service Migrations...${RESET}"
+    if [ -f "$PROJECT_ROOT/ops/scripts/setup_roles.py" ]; then
+        echo -e "  🔐 Verifying platform database roles and keys..."
+        "$PYTHON_CMD" "$PROJECT_ROOT/ops/scripts/setup_roles.py" || true
+    fi
     "$PYTHON_CMD" "$PROJECT_ROOT/ops/migrate.py"
 }
 
@@ -288,10 +292,15 @@ cmd_up() {
         cmd_migrate
 
         echo -e "  4. Booting microservices and Traefik Gateway..."
+        local image_tag="cartpilot:${CP_IMAGE_TAG:-dev}"
+        if ! docker image inspect "$image_tag" >/dev/null 2>&1; then
+            echo -e "  🔨 Building unified CartPilot image (${image_tag})..."
+            docker build -t "$image_tag" -f "$PROJECT_ROOT/Dockerfile" "$PROJECT_ROOT"
+        fi
         if [ "$with_legacy" = true ]; then
-            $DOCKER_COMPOSE -f "$compose_target" --profile with-legacy up -d identity copilot market storeops inventory catalog procurement orders pos legacy gateway worker cartpilot-merchant
+            $DOCKER_COMPOSE -f "$compose_target" --profile with-legacy up -d --no-build identity copilot market storeops inventory catalog procurement orders pos legacy gateway worker cartpilot-merchant
         else
-            $DOCKER_COMPOSE -f "$compose_target" up -d identity copilot market storeops inventory catalog procurement orders pos gateway worker cartpilot-merchant
+            $DOCKER_COMPOSE -f "$compose_target" up -d --no-build identity copilot market storeops inventory catalog procurement orders pos gateway worker cartpilot-merchant
         fi
     fi
 

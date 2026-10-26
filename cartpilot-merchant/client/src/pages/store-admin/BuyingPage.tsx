@@ -16,6 +16,7 @@ import {
   TrendingDown,
   Layers,
   RotateCcw,
+  Eye,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,6 +49,15 @@ export default function BuyingPage() {
   const [shoppingGroups, setShoppingGroups] = useState<any[]>([]);
   const [loadingShopping, setLoadingShopping] = useState(false);
   const [customQuantities, setCustomQuantities] = useState<Record<string, number>>({});
+  const [selectedShoppingGroup, setSelectedShoppingGroup] = useState<any | null>(null);
+
+  const getGroupEstimatedCost = (grp: any) => {
+    if (!grp) return 0;
+    return (grp.items || []).reduce((sum: number, it: any) => {
+      const qty = customQuantities[it.product_id] ?? it.suggested_qty;
+      return sum + (qty * (it.last_cost_paise || 0));
+    }, 0);
+  };
 
   // Deliveries State
   const [expectedOrders, setExpectedOrders] = useState<any[]>([]);
@@ -339,100 +349,104 @@ export default function BuyingPage() {
               </p>
             </div>
           ) : (
-            <div className="space-y-5">
-              {shoppingGroups.map((grp: any, gIdx: number) => {
-                const phoneClean = grp.supplier?.phone?.replace(/\D/g, "") || "";
-                return (
-                  <div
-                    key={gIdx}
-                    className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4"
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-                      <div>
-                        <h3 className="font-bold text-base text-slate-900">
-                          {grp.supplier?.name || "General / No preferred supplier set"}
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                          {grp.supplier?.phone || "No phone"} · {grp.items?.length || 0} items to reorder
-                        </p>
-                      </div>
+            <div className="border border-slate-200 rounded-2xl bg-white shadow-sm overflow-hidden">
+              <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                  <h3 className="font-bold text-sm text-slate-900">Supplier Reorder Summary</h3>
+                  <p className="text-xs text-slate-500">
+                    {shoppingGroups.length} supplier reorder groups. Click any row or "View items" to review suggested quantities in detail.
+                  </p>
+                </div>
+              </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        {phoneClean && (
-                          <a
-                            href={`tel:${phoneClean}`}
-                            className="h-8 px-3 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold inline-flex items-center gap-1.5"
-                          >
-                            <Phone className="w-3.5 h-3.5" />
-                            Call
-                          </a>
-                        )}
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left min-w-[760px]">
+                  <thead className="bg-slate-50/80 text-slate-500 uppercase tracking-wider text-[11px] font-bold border-b border-slate-100">
+                    <tr>
+                      <th className="py-3 px-4">Supplier</th>
+                      <th className="py-3 px-4">Items to Reorder</th>
+                      <th className="py-3 px-4 text-right">Est. Order Cost</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {shoppingGroups.map((grp: any, gIdx: number) => {
+                      const estCost = getGroupEstimatedCost(grp);
+                      const itemsPreview = (grp.items || [])
+                        .slice(0, 3)
+                        .map((it: any) => it.name)
+                        .join(", ");
+                      const remainingCount = Math.max(0, (grp.items || []).length - 3);
 
-                        <Button
-                          size="sm"
-                          onClick={() => sendSupplierWhatsApp(grp)}
-                          className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs gap-1.5 shadow-sm"
+                      return (
+                        <tr
+                          key={gIdx}
+                          onClick={() => setSelectedShoppingGroup(grp)}
+                          className="hover:bg-slate-50/80 cursor-pointer transition-colors"
                         >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          Send on WhatsApp
-                        </Button>
-
-                        {grp.supplier?.id && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => saveGroupAsOrder(grp)}
-                            className="h-8 text-xs font-bold gap-1.5"
-                          >
-                            <Truck className="w-3.5 h-3.5" />
-                            Save as order
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="divide-y divide-slate-100 text-xs">
-                      {(grp.items || []).map((it: any) => {
-                        const currentVal = customQuantities[it.product_id] ?? it.suggested_qty;
-                        return (
-                          <div
-                            key={it.product_id}
-                            className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                          >
-                            <div className="min-w-0">
-                              <span className="font-bold text-slate-900 block truncate">{it.name}</span>
-                              <span className="text-[11px] text-slate-500">
-                                In stock: {formatQty(it.on_hand, it.unit)}
-                                {it.last_cost_paise != null && ` · Last cost: ${rupees(it.last_cost_paise)}`}
+                          <td className="py-3.5 px-4">
+                            <div className="font-bold text-slate-900 text-sm">
+                              {grp.supplier?.name || "General / No preferred supplier set"}
+                            </div>
+                            <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5 font-mono">
+                              {grp.supplier?.phone || "No phone"}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 max-w-[340px]">
+                            <div className="flex items-center gap-2 mb-1">
+                              <span className="font-bold text-xs bg-teal-50 text-teal-800 border border-teal-200 px-2 py-0.5 rounded-full">
+                                {grp.items?.length || 0} items
                               </span>
                             </div>
-
-                            <div className="flex items-center gap-3">
-                              <div className="flex items-center gap-1.5">
-                                <Label className="text-[11px] text-slate-400 font-semibold">Suggested:</Label>
-                                <Input
-                                  type="number"
-                                  value={currentVal}
-                                  onChange={(e) =>
-                                    setCustomQuantities((prev) => ({
-                                      ...prev,
-                                      [it.product_id]: parseFloat(e.target.value) || 0,
-                                    }))
-                                  }
-                                  className="w-24 h-7 text-xs font-mono font-bold text-right"
-                                />
-                                <span className="text-[11px] font-semibold text-slate-500 w-12">
-                                  {it.purchase_unit_label || it.unit}
-                                </span>
-                              </div>
+                            <p className="text-[11px] text-slate-600 truncate">
+                              {itemsPreview}
+                              {remainingCount > 0 ? ` +${remainingCount} more` : ""}
+                            </p>
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            <span className="font-mono font-bold text-slate-900 text-sm">
+                              {rupees(estCost)}
+                            </span>
+                            <span className="block text-[10px] text-slate-400">estimated</span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center justify-end gap-1.5">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setSelectedShoppingGroup(grp)}
+                                className="h-8 text-xs font-bold gap-1 text-slate-700 hover:text-teal-700"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                View items
+                              </Button>
+                              <Button
+                                size="sm"
+                                onClick={() => sendSupplierWhatsApp(grp)}
+                                className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs gap-1.5 shadow-sm"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                WhatsApp
+                              </Button>
+                              {grp.supplier?.id && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => saveGroupAsOrder(grp)}
+                                  className="h-8 text-xs font-bold gap-1"
+                                >
+                                  <Truck className="w-3.5 h-3.5" />
+                                  Order
+                                </Button>
+                              )}
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </TabsContent>
@@ -444,7 +458,10 @@ export default function BuyingPage() {
           {/* Expected Orders */}
           <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base text-slate-900">Expected Deliveries (Open POs)</h3>
+              <div>
+                <h3 className="font-bold text-base text-slate-900">Expected Deliveries (Open POs)</h3>
+                <p className="text-xs text-slate-500">Pending purchase orders awaiting warehouse or store delivery.</p>
+              </div>
               <Button
                 size="sm"
                 variant="outline"
@@ -456,38 +473,53 @@ export default function BuyingPage() {
               </Button>
             </div>
             {expectedOrders.length === 0 ? (
-              <p className="text-xs text-slate-400 py-4 text-center">No open purchase orders pending delivery.</p>
+              <p className="text-xs text-slate-400 py-6 text-center">No open purchase orders pending delivery.</p>
             ) : (
-              <div className="divide-y divide-slate-100 text-xs">
-                {expectedOrders.map((po: any) => (
-                  <div key={po.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-slate-900">PO #{po.po_number || po.id.slice(0, 8)}</span>
-                        <span className="text-xs font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full">
-                          {po.supplier_name || "Supplier"}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        {po.items?.length || 0} items · Ordered on {po.created_at?.slice(0, 10)}
-                        {po.expected_delivery_date && ` · Expected: ${po.expected_delivery_date}`}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-slate-900 text-sm mr-2">
-                        {rupees(po.total_cost_paise || 0)}
-                      </span>
-                      <Button
-                        size="sm"
-                        onClick={() => openReceiveModal(po)}
-                        className="bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs h-8"
-                      >
-                        Receive Goods
-                      </Button>
-                    </div>
-                  </div>
-                ))}
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-xs text-left min-w-[700px]">
+                  <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[11px] font-bold border-b border-slate-200">
+                    <tr>
+                      <th className="py-2.5 px-3">PO Number</th>
+                      <th className="py-2.5 px-3">Supplier</th>
+                      <th className="py-2.5 px-3">Items & Order Date</th>
+                      <th className="py-2.5 px-3">Expected Delivery</th>
+                      <th className="py-2.5 px-3 text-right">Total Cost</th>
+                      <th className="py-2.5 px-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {expectedOrders.map((po: any) => (
+                      <tr key={po.id} className="hover:bg-slate-50/50">
+                        <td className="py-3 px-3 font-mono font-bold text-slate-900">
+                          PO #{po.po_number || po.id.slice(0, 8)}
+                        </td>
+                        <td className="py-3 px-3">
+                          <span className="text-xs font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full inline-block">
+                            {po.supplier_name || "Supplier"}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-slate-600">
+                          {po.items?.length || 0} items · Ordered {po.created_at?.slice(0, 10)}
+                        </td>
+                        <td className="py-3 px-3 text-slate-600">
+                          {po.expected_delivery_date || "Not set"}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-bold text-slate-900">
+                          {rupees(po.total_cost_paise || 0)}
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <Button
+                            size="sm"
+                            onClick={() => openReceiveModal(po)}
+                            className="bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs h-8"
+                          >
+                            Receive Goods
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
@@ -496,24 +528,37 @@ export default function BuyingPage() {
           <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
             <h3 className="font-bold text-base text-slate-900">Received Goods (Last 30 Days)</h3>
             {receivedGoods.length === 0 ? (
-              <p className="text-xs text-slate-400 py-4 text-center">No goods receipt records found in the last 30 days.</p>
+              <p className="text-xs text-slate-400 py-6 text-center">No goods receipt records found in the last 30 days.</p>
             ) : (
-              <div className="divide-y divide-slate-100 text-xs">
-                {receivedGoods.map((grn: any) => (
-                  <div key={grn.id} className="py-2.5 flex items-center justify-between">
-                    <div>
-                      <span className="font-bold text-slate-900 block">
-                        Received from {grn.supplier_name || "Supplier"}
-                      </span>
-                      <span className="text-[11px] text-slate-500">
-                        {grn.received_at?.slice(0, 10)} · {grn.items_count || 1} items received
-                      </span>
-                    </div>
-                    <span className="font-mono font-bold text-slate-900">
-                      {rupees(grn.total_value_paise || 0)}
-                    </span>
-                  </div>
-                ))}
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-xs text-left min-w-[540px]">
+                  <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[11px] font-bold border-b border-slate-200">
+                    <tr>
+                      <th className="py-2.5 px-3">Supplier</th>
+                      <th className="py-2.5 px-3">Received Date</th>
+                      <th className="py-2.5 px-3">Items Received</th>
+                      <th className="py-2.5 px-3 text-right">Total Value</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {receivedGoods.map((grn: any) => (
+                      <tr key={grn.id} className="hover:bg-slate-50/50">
+                        <td className="py-3 px-3 font-bold text-slate-900">
+                          {grn.supplier_name || "Supplier"}
+                        </td>
+                        <td className="py-3 px-3 text-slate-600">
+                          {grn.received_at?.slice(0, 10)}
+                        </td>
+                        <td className="py-3 px-3 text-slate-600">
+                          {grn.items_count || 1} items received
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-bold text-slate-900">
+                          {rupees(grn.total_value_paise || 0)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
@@ -534,79 +579,119 @@ export default function BuyingPage() {
                 Compare supplier purchase costs on common items. Cheapest supplier listed first.
               </p>
 
-              <div className="divide-y divide-slate-100 text-xs">
-                {multiSupplierComparisons.map((comp: any, idx: number) => (
-                  <div key={idx} className="py-3 space-y-1.5">
-                    <span className="font-bold text-slate-900 block">{comp.product_name}</span>
-                    <div className="flex flex-wrap gap-2">
-                      {comp.rates.map((r: any, rIdx: number) => (
-                        <div
-                          key={rIdx}
-                          className={`p-2 rounded-xl border text-[11px] ${
-                            rIdx === 0
-                              ? "bg-emerald-50 border-emerald-300 text-emerald-900 font-bold"
-                              : "bg-slate-50 border-slate-200 text-slate-700"
-                          }`}
-                        >
-                          <span>{r.supplier_name}: </span>
-                          <span className="font-mono">{rupees(r.cost_paise)}</span>
-                          {rIdx === 0 && <span className="ml-1 text-[10px] text-emerald-700">★ Best rate</span>}
-                        </div>
-                      ))}
+              <div className="overflow-x-auto">
+                <div className="divide-y divide-slate-100 text-xs min-w-[500px]">
+                  {multiSupplierComparisons.map((comp: any, idx: number) => (
+                    <div key={idx} className="py-3 space-y-1.5">
+                      <span className="font-bold text-slate-900 block">{comp.product_name}</span>
+                      <div className="flex flex-wrap gap-2">
+                        {comp.rates.map((r: any, rIdx: number) => (
+                          <div
+                            key={rIdx}
+                            className={`p-2 rounded-xl border text-[11px] ${
+                              rIdx === 0
+                                ? "bg-emerald-50 border-emerald-300 text-emerald-900 font-bold"
+                                : "bg-slate-50 border-slate-200 text-slate-700"
+                            }`}
+                          >
+                            <span>{r.supplier_name}: </span>
+                            <span className="font-mono">{rupees(r.cost_paise)}</span>
+                            {rIdx === 0 && <span className="ml-1 text-[10px] text-emerald-700">★ Best rate</span>}
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             </div>
           )}
 
           {/* Suppliers List */}
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm divide-y divide-slate-100 overflow-hidden text-xs">
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden text-xs">
+            <div className="p-4 border-b border-slate-100">
+              <h3 className="font-bold text-sm text-slate-900">Registered Suppliers</h3>
+              <p className="text-xs text-slate-500">Direct distributor contacts, payment terms, and pending accounts payable.</p>
+            </div>
             {suppliersList.length === 0 ? (
               <p className="text-slate-400 py-8 text-center">No suppliers configured yet.</p>
             ) : (
-              suppliersList.map((sup: any) => {
-                const phoneClean = sup.phone?.replace(/\D/g, "") || "";
-                return (
-                  <div key={sup.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <h4 className="font-bold text-sm text-slate-900">{sup.name}</h4>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Phone: {sup.phone || "—"} · Payment terms: {sup.payment_terms_days || 15} days
-                        {sup.usual_delivery_days && ` · Delivery: ${sup.usual_delivery_days}`}
-                      </p>
-                      {sup.current_due_paise > 0 && (
-                        <span className="inline-block mt-1 text-[11px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded">
-                          Current Due: {rupees(sup.current_due_paise)}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {phoneClean && (
-                        <>
-                          <a
-                            href={`tel:${phoneClean}`}
-                            className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
-                            title="Call"
-                          >
-                            <Phone className="w-3.5 h-3.5" />
-                          </a>
-                          <a
-                            href={`https://wa.me/91${phoneClean}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="p-2 rounded-lg border border-slate-200 text-emerald-600 hover:bg-slate-50"
-                            title="WhatsApp"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                          </a>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left min-w-[650px]">
+                  <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[11px] font-bold border-b border-slate-200">
+                    <tr>
+                      <th className="py-2.5 px-4">Supplier</th>
+                      <th className="py-2.5 px-4">Phone / Contact</th>
+                      <th className="py-2.5 px-4">Payment Terms</th>
+                      <th className="py-2.5 px-4">Delivery Schedule</th>
+                      <th className="py-2.5 px-4 text-right">Current Due</th>
+                      <th className="py-2.5 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {suppliersList.map((sup: any) => {
+                      const phoneClean = sup.phone?.replace(/\D/g, "") || "";
+                      return (
+                        <tr key={sup.id} className="hover:bg-slate-50/50">
+                          <td className="py-3 px-4 font-bold text-slate-900 text-sm">
+                            {sup.name}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600 font-mono">
+                            {sup.phone || "—"}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600">
+                            {sup.payment_terms_days ? `${sup.payment_terms_days} days net` : "15 days net"}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600">
+                            {sup.usual_delivery_days || "Standard"}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            {sup.current_due_paise > 0 ? (
+                              <span className="font-mono font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
+                                {rupees(sup.current_due_paise)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 font-mono">₹0.00</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {phoneClean && (
+                                <>
+                                  <a
+                                    href={`tel:${phoneClean}`}
+                                    className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+                                    title="Call"
+                                  >
+                                    <Phone className="w-3.5 h-3.5" />
+                                  </a>
+                                  <a
+                                    href={`https://wa.me/91${phoneClean}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="p-1.5 rounded-lg border border-slate-200 text-emerald-600 hover:bg-slate-50"
+                                    title="WhatsApp"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                  </a>
+                                </>
+                              )}
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openReturnModal(sup.id)}
+                                className="h-7 text-[11px] font-semibold text-rose-700 border-rose-200 hover:bg-rose-50"
+                              >
+                                Return
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </TabsContent>
@@ -823,6 +908,147 @@ export default function BuyingPage() {
             >
               {submittingReturn ? "Recording Return..." : "Confirm Return & Credit"}
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Shopping Group Details Modal Popup */}
+      <Dialog
+        open={Boolean(selectedShoppingGroup)}
+        onOpenChange={(open) => {
+          if (!open) setSelectedShoppingGroup(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-3xl max-h-[90vh] flex flex-col p-0 overflow-hidden bg-white rounded-2xl shadow-xl">
+          <DialogHeader className="p-5 border-b border-slate-100 bg-slate-50/70">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pr-6">
+              <div>
+                <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <ShoppingCart className="w-5 h-5 text-teal-700" />
+                  {selectedShoppingGroup?.supplier?.name || "General Shopping List"}
+                </DialogTitle>
+                <DialogDescription className="text-xs text-slate-500 mt-0.5">
+                  {selectedShoppingGroup?.supplier?.phone || "No phone registered"} · {selectedShoppingGroup?.items?.length || 0} suggested reorder items
+                </DialogDescription>
+              </div>
+
+              <div className="text-left sm:text-right">
+                <span className="text-[11px] font-semibold text-slate-500 block">Est. Group Total</span>
+                <span className="font-mono font-black text-lg text-teal-800">
+                  {rupees(getGroupEstimatedCost(selectedShoppingGroup))}
+                </span>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {/* Scrollable table of reorder items */}
+          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-xs text-left min-w-[620px]">
+                <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] font-bold border-b border-slate-200">
+                  <tr>
+                    <th className="py-2.5 px-3">Item & Stock</th>
+                    <th className="py-2.5 px-3 text-right">Last Purchase Cost</th>
+                    <th className="py-2.5 px-3 text-center">Suggested Qty</th>
+                    <th className="py-2.5 px-3">Unit Pack</th>
+                    <th className="py-2.5 px-3 text-right">Est. Line Cost</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(selectedShoppingGroup?.items || []).map((it: any) => {
+                    const currentVal = customQuantities[it.product_id] ?? it.suggested_qty;
+                    const lineCost = currentVal * (it.last_cost_paise || 0);
+
+                    return (
+                      <tr key={it.product_id} className="hover:bg-slate-50/50">
+                        <td className="py-3 px-3">
+                          <span className="font-bold text-slate-900 block">{it.name}</span>
+                          <span className="text-[11px] text-slate-500">
+                            In stock:{" "}
+                            <strong className={it.on_hand <= 0 ? "text-rose-600" : "text-slate-700"}>
+                              {formatQty(it.on_hand, it.unit)}
+                            </strong>
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-medium text-slate-600">
+                          {it.last_cost_paise != null ? rupees(it.last_cost_paise) : "—"}
+                        </td>
+                        <td className="py-3 px-3 text-center">
+                          <Input
+                            type="number"
+                            min="0"
+                            value={currentVal}
+                            onChange={(e) =>
+                              setCustomQuantities((prev) => ({
+                                ...prev,
+                                [it.product_id]: parseFloat(e.target.value) || 0,
+                              }))
+                            }
+                            className="w-24 h-7 text-xs font-mono font-bold text-right mx-auto"
+                          />
+                        </td>
+                        <td className="py-3 px-3 text-slate-600 font-medium">
+                          {it.purchase_unit_label || it.unit}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-bold text-slate-900">
+                          {rupees(lineCost)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <DialogFooter className="p-4 border-t border-slate-100 bg-slate-50/60 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              {selectedShoppingGroup?.supplier?.phone && (
+                <a
+                  href={`tel:${selectedShoppingGroup.supplier.phone.replace(/\D/g, "")}`}
+                  className="h-8 px-3 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 font-bold inline-flex items-center gap-1.5"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  Call Supplier
+                </a>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setSelectedShoppingGroup(null)}
+                className="h-8 text-xs font-semibold"
+              >
+                Close
+              </Button>
+
+              <Button
+                size="sm"
+                onClick={() => {
+                  sendSupplierWhatsApp(selectedShoppingGroup);
+                }}
+                className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs gap-1.5 shadow-sm"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                Send on WhatsApp
+              </Button>
+
+              {selectedShoppingGroup?.supplier?.id && (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    saveGroupAsOrder(selectedShoppingGroup);
+                    setSelectedShoppingGroup(null);
+                  }}
+                  className="h-8 bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs gap-1.5"
+                >
+                  <Truck className="w-3.5 h-3.5" />
+                  Save as Order
+                </Button>
+              )}
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>

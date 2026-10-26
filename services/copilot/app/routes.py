@@ -135,15 +135,16 @@ def list_conversations(
     store_id: str = Path(...),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
-    """Returns the last 20 non-deleted conversations for the current user and store."""
+    """Returns the last 20 non-deleted conversations that have messages for the current user and store."""
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_id) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, title, created_at, last_at
-                FROM copilot_conversations
-                WHERE store_id = %s AND user_id = %s AND deleted_at IS NULL
-                ORDER BY last_at DESC
+                SELECT c.id, c.title, c.created_at, c.last_at
+                FROM copilot_conversations c
+                WHERE c.store_id = %s AND c.user_id = %s AND c.deleted_at IS NULL
+                  AND EXISTS (SELECT 1 FROM copilot_messages m WHERE m.conversation_id = c.id)
+                ORDER BY c.last_at DESC
                 LIMIT 20;
                 """,
                 (store_id, store_ctx.user_id),
@@ -159,6 +160,25 @@ def list_conversations(
         }
         for r in rows
     ]
+
+
+@router.delete("/conversations", summary="Clear all conversations")
+def clear_all_conversations(
+    store_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
+):
+    """Soft deletes all conversations for the current user and store."""
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_id) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE copilot_conversations
+                SET deleted_at = now()
+                WHERE store_id = %s AND user_id = %s AND deleted_at IS NULL;
+                """,
+                (store_id, store_ctx.user_id),
+            )
+    return {"ok": True}
 
 
 @router.get("/conversations/{conversation_id}", summary="Get conversation messages")

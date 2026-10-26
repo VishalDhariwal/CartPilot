@@ -627,6 +627,11 @@ export const platformApi = {
       method: "DELETE",
     });
   },
+  async clearAllCopilotConversations(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/ask/conversations`, {
+      method: "DELETE",
+    });
+  },
   async submitCopilotFeedback(storeId: string, messageId: string, helpful: boolean, note?: string) {
     return apiRequest(`/api/stores/${storeId}/ask/messages/${messageId}/feedback`, {
       method: "POST",

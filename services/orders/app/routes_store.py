@@ -84,7 +84,7 @@ def list_store_orders(
     """
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT timezone FROM stores WHERE id = %s;", (store_id,))
+            cur.execute("SELECT timezone FROM identity.v_store_profile WHERE id = %s;", (store_id,))
             s_row = cur.fetchone()
             store_tz = (s_row["timezone"] if s_row else None) or "Asia/Kolkata"
 
@@ -151,7 +151,7 @@ def list_store_orders(
                             'unit', p.unit
                         ))
                         FROM orders.order_items oi
-                        LEFT JOIN catalog.products p ON p.id = oi.product_id
+                        LEFT JOIN catalog.v_items p ON p.id = oi.product_id
                         WHERE oi.order_id = o.id
                     ) as items
                 FROM orders.orders o

@@ -81,7 +81,7 @@ def place_order(
 
     with system_transaction() as sys_conn:
         with sys_conn.cursor() as cur:
-            cur.execute("SELECT id, tenant_id FROM stores WHERE slug = %s;", (req.store_slug,))
+            cur.execute("SELECT id, tenant_id FROM identity.v_public_stores WHERE slug = %s;", (req.store_slug,))
             store_row = cur.fetchone()
     if not store_row:
         raise NotFoundError("Store not found or inactive")
@@ -420,7 +420,7 @@ def get_order_bill_html(
                 """
                 SELECT oi.*, p.name AS product_name, p.unit
                 FROM orders.order_items oi
-                JOIN catalog.products p ON p.id = oi.product_id
+                JOIN catalog.v_items p ON p.id = oi.product_id
                 WHERE oi.order_id = %s;
                 """,
                 (order_id,),

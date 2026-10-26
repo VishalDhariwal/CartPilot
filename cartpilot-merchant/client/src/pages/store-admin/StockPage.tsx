@@ -37,13 +37,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { AddItemSheet } from "@/components/store-admin/stock/AddItemSheet";
 import { CsvImportSheet } from "@/components/store-admin/stock/CsvImportSheet";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-} from "@/components/ui/sheet";
+
 import {
   Dialog,
   DialogContent,
@@ -650,7 +644,7 @@ export default function StockPage() {
           {/* Desktop Table View */}
           <div className="hidden md:block bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left border-collapse">
+              <table className="w-full text-sm text-left border-collapse min-w-[850px]">
                 <thead className="bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
                   <tr>
                     <th className="py-3 px-3 w-10 text-center">
@@ -1094,13 +1088,13 @@ export default function StockPage() {
         </div>
       )}
 
-      {/* 9.1 (4) Item Panel Drawer */}
-      <Sheet open={panelOpen} onOpenChange={setPanelOpen}>
-        <SheetContent side="right" className="w-full sm:max-w-lg p-0 flex flex-col">
-          <SheetHeader className="p-4 border-b border-slate-100 bg-slate-50/50">
-            <SheetTitle className="text-base font-bold text-slate-900">
+      {/* 9.1 (4) Item Panel Dialog Modal */}
+      <Dialog open={panelOpen} onOpenChange={setPanelOpen}>
+        <DialogContent className="w-full sm:max-w-2xl max-h-[88vh] p-0 flex flex-col overflow-hidden">
+          <DialogHeader className="p-4 border-b border-slate-100 bg-slate-50/50">
+            <DialogTitle className="text-base font-bold text-slate-900">
               {selectedItem?.name}
-            </SheetTitle>
+            </DialogTitle>
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               {itemSkuInfo?.sku ? (
                 <>
@@ -1156,12 +1150,12 @@ export default function StockPage() {
                 <span className="text-[11px] text-slate-400 font-mono">No SKU assigned</span>
               )}
             </div>
-            <SheetDescription className="text-xs text-slate-500 pt-1">
+            <DialogDescription className="text-xs text-slate-500 pt-1">
               Current stock: <strong>{selectedItem ? formatQty(selectedItem.on_hand, selectedItem.unit) : "—"}</strong>
               {" · "}
               Price: <strong>{selectedItem ? rupees(selectedItem.price_paise) : "—"}</strong>
-            </SheetDescription>
-          </SheetHeader>
+            </DialogDescription>
+          </DialogHeader>
 
           <Tabs value={panelTab} onValueChange={setPanelTab} className="flex-1 flex flex-col overflow-hidden">
             <TabsList className="grid grid-cols-4 mx-4 mt-3 bg-slate-100 rounded-xl p-1">
@@ -1536,8 +1530,8 @@ export default function StockPage() {
               )}
             </TabsContent>
           </Tabs>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
       {/* Bulk Price Change Dialog */}
       <Dialog open={bulkPriceOpen} onOpenChange={setBulkPriceOpen}>

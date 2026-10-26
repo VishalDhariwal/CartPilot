@@ -11,6 +11,7 @@ from typing import Dict, Optional, Tuple
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from cartpilot_common.db import sign_context
 from .auth import decode_access_token, get_db_connection
 from .config import get_settings
 

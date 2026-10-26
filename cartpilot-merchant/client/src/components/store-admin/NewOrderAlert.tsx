@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useState } from "react";
 import { Link } from "wouter";
-import { Bell, BellRing, Phone, ArrowRight } from "lucide-react";
+import { Bell, BellRing, Phone, ArrowRight, X } from "lucide-react";
 import { useOrderInbox } from "@/hooks/useOrderInbox";
 
 interface NewOrderAlertProps {
@@ -9,27 +9,53 @@ interface NewOrderAlertProps {
 
 export function NewOrderAlert({ compact = false }: NewOrderAlertProps) {
   const { waitingCount, oldestWaitingMinutes, latestOrder, soundEnabled, enableSound } = useOrderInbox();
+  const [dismissed, setDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("cartpilot_sound_banner_dismissed") === "1";
+    } catch {
+      return false;
+    }
+  });
 
-  if (waitingCount <= 0 && soundEnabled) {
+  const handleDismiss = () => {
+    setDismissed(true);
+    try {
+      localStorage.setItem("cartpilot_sound_banner_dismissed", "1");
+    } catch {
+      /* ignore */
+    }
+  };
+
+  if (waitingCount <= 0 && (soundEnabled || dismissed)) {
     return null;
   }
 
-  // If no waiting orders, but sound is not unlocked, show a subtle unlock button
-  if (waitingCount <= 0 && !soundEnabled) {
+  // If no waiting orders, but sound is not unlocked, show a dismissible notice
+  if (waitingCount <= 0 && !soundEnabled && !dismissed) {
     return (
-      <div className="bg-slate-100 border-b border-slate-200 px-4 py-1.5 flex items-center justify-between text-xs text-slate-600">
+      <div className="bg-slate-100 border-b border-slate-200 px-4 py-1.5 flex items-center justify-between text-xs text-slate-600 shrink-0">
         <span className="flex items-center gap-1.5">
           <Bell className="w-3.5 h-3.5 text-slate-500" />
           Sound alerts are off for online orders
         </span>
-        <button
-          type="button"
-          onClick={() => enableSound()}
-          className="font-medium text-teal-700 hover:text-teal-800 hover:underline flex items-center gap-1"
-        >
-          <BellRing className="w-3.5 h-3.5" />
-          Turn on order sound
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => enableSound()}
+            className="font-medium text-teal-700 hover:text-teal-800 hover:underline flex items-center gap-1 cursor-pointer"
+          >
+            <BellRing className="w-3.5 h-3.5" />
+            Turn on order sound
+          </button>
+          <button
+            type="button"
+            onClick={handleDismiss}
+            title="Dismiss notice"
+            className="text-slate-400 hover:text-slate-700 p-0.5 rounded hover:bg-slate-200 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
     );
   }

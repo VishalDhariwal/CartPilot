@@ -33,6 +33,12 @@ DEFAULT_PASSWORDS = {
     "svc_core": "svc_core_secret_pass",
     "svc_market": "svc_market_secret_pass",
     "svc_copilot": "svc_copilot_secret_pass",
+    "svc_storeops": "svc_storeops_secret_pass",
+    "svc_orders": "svc_orders_secret_pass",
+    "svc_pos": "svc_pos_secret_pass",
+    "svc_catalog": "svc_catalog_secret_pass",
+    "svc_inventory": "svc_inventory_secret_pass",
+    "svc_procurement": "svc_procurement_secret_pass",
     "svc_worker_core": "svc_worker_core_secret_pass",
     "svc_worker_market": "svc_worker_market_secret_pass",
     "svc_monolith": "svc_monolith_secret_pass",
@@ -85,6 +91,71 @@ def setup_roles_and_keys() -> None:
                 cur.execute("ALTER ROLE cp_customer SET idle_in_transaction_session_timeout = '15s';")
                 cur.execute("ALTER ROLE cp_public SET statement_timeout = '5s';")
                 cur.execute("ALTER ROLE cp_public SET default_transaction_read_only = on;")
+                cur.execute("ALTER ROLE svc_monolith SET search_path = orders, pos, storeops, procurement, catalog, inventory, core, identity, market, copilot, platform, sec, public;")
+                cur.execute("ALTER ROLE svc_orders SET search_path = orders, catalog, inventory, identity, core, platform, sec, public;")
+                cur.execute("ALTER ROLE svc_pos SET search_path = pos, catalog, inventory, core, identity, platform, sec, public;")
+                cur.execute("ALTER ROLE svc_storeops SET search_path = storeops, catalog, inventory, pos, orders, procurement, identity, platform, sec, public;")
+                cur.execute("ALTER ROLE svc_procurement SET search_path = procurement, catalog, inventory, core, identity, platform, sec, public;")
+                cur.execute("ALTER ROLE svc_inventory SET search_path = inventory, core, catalog, sec, public;")
+                cur.execute("ALTER ROLE svc_catalog SET search_path = catalog, core, sec, public;")
+
+                # Cross-schema grants
+                cur.execute(
+                    """
+                    DO $$
+                    DECLARE
+                        r TEXT;
+                        s TEXT;
+                        roles TEXT[] := ARRAY[
+                            'svc_inventory', 'svc_catalog', 'svc_procurement', 'svc_orders',
+                            'svc_pos', 'svc_storeops', 'svc_identity', 'svc_market',
+                            'svc_copilot', 'svc_core', 'svc_monolith', 'svc_worker_core',
+                            'svc_worker_market', 'cartpilot_app',
+                            'cartpilot_copilot_owner', 'cp_system', 'cp_customer'
+                        ];
+                        schemas TEXT[] := ARRAY[
+                            'catalog', 'inventory', 'pos', 'orders', 'procurement',
+                            'storeops', 'core', 'identity', 'market', 'copilot',
+                            'auth', 'sec', 'platform', 'public', 'public_api'
+                        ];
+                    BEGIN
+                        FOREACH r IN ARRAY roles LOOP
+                            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                                FOREACH s IN ARRAY schemas LOOP
+                                    IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = s) THEN
+                                        EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I;', s, r);
+                                        EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO %I;', s, r);
+                                        EXECUTE format('GRANT SELECT ON ALL SEQUENCES IN SCHEMA %I TO %I;', s, r);
+                                        EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I GRANT SELECT ON TABLES TO %I;', s, r);
+                                        EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I GRANT SELECT ON SEQUENCES TO %I;', s, r);
+                                    END IF;
+                                END LOOP;
+
+                                IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'auth') THEN
+                                    EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA auth TO %I;', r);
+                                    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA auth GRANT EXECUTE ON FUNCTIONS TO %I;', r);
+                                END IF;
+                                IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'sec') THEN
+                                    EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA sec TO %I;', r);
+                                    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA sec GRANT EXECUTE ON FUNCTIONS TO %I;', r);
+                                END IF;
+                            END IF;
+                        END LOOP;
+
+                        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cartpilot_copilot') THEN
+                            FOREACH s IN ARRAY ARRAY['orders', 'pos', 'identity', 'catalog', 'inventory', 'procurement', 'storeops'] LOOP
+                                IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = s) THEN
+                                    EXECUTE format('REVOKE SELECT ON ALL TABLES IN SCHEMA %I FROM cartpilot_copilot;', s);
+                                END IF;
+                            END LOOP;
+                            IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'copilot' AND table_name = 'copilot_messages') THEN
+                                REVOKE SELECT ON copilot.copilot_messages, copilot.copilot_conversations FROM cartpilot_copilot;
+                            END IF;
+                        END IF;
+                    END;
+                    $$;
+                    """
+                )
 
                 # 2. Seed context signing key v1 in sec.context_keys
                 hmac_key_str = os.getenv("CONTEXT_HMAC_KEY", DEFAULT_HMAC_KEY)

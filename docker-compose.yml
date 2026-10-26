@@ -549,6 +549,9 @@ services:
   # ---------------------------------------------------------------------------
   cartpilot-merchant:
     image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: cartpilot-merchant
     restart: unless-stopped
     expose:

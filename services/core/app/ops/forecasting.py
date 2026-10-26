@@ -44,7 +44,7 @@ def compute_sales_velocity(
         cur.execute(
             """
             SELECT product_id, MAX(COALESCE(occurred_at, created_at)) as last_sale_at
-            FROM stock_movements
+            FROM inventory.v_movements
             WHERE store_id = %s AND type IN ('SALE_POS', 'SALE_ONLINE')
             GROUP BY product_id;
             """,
@@ -56,7 +56,7 @@ def compute_sales_velocity(
         cur.execute(
             """
             SELECT product_id, MIN(COALESCE(occurred_at, created_at)) as first_stock_at
-            FROM stock_movements
+            FROM inventory.v_movements
             WHERE store_id = %s AND type IN ('OPENING', 'RECEIPT', 'ADJUSTMENT_COUNT', 'TRANSFER_IN')
             GROUP BY product_id;
             """,
@@ -73,7 +73,7 @@ def compute_sales_velocity(
                 (EXTRACT(ISODOW FROM (COALESCE(occurred_at, created_at) AT TIME ZONE %s)) - 1) as dow,
                 ABS(SUM(qty_delta)) as daily_sold,
                 COUNT(*) as events_count
-            FROM stock_movements
+            FROM inventory.v_movements
             WHERE store_id = %s
               AND type IN ('SALE_POS', 'SALE_ONLINE')
               AND COALESCE(occurred_at, created_at) >= %s
@@ -90,7 +90,7 @@ def compute_sales_velocity(
                 product_id,
                 (COALESCE(occurred_at, created_at) AT TIME ZONE %s)::date as movement_date,
                 SUM(qty_delta) as day_delta
-            FROM stock_movements
+            FROM inventory.v_movements
             WHERE store_id = %s AND COALESCE(occurred_at, created_at) >= %s
             GROUP BY product_id, 2;
             """,
@@ -102,7 +102,7 @@ def compute_sales_velocity(
         cur.execute(
             """
             SELECT product_id, on_hand
-            FROM stock_levels
+            FROM inventory.v_stock_levels
             WHERE store_id = %s;
             """,
             (store_id,),

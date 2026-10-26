@@ -8,10 +8,13 @@ import os
 import sys
 from pathlib import Path
 
-# Ensure project root is in sys.path for direct or module execution
+# Ensure project root and packages are in sys.path for direct or module execution
 _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
+_COMMON_PKG = str(Path(__file__).resolve().parent.parent / "packages" / "cartpilot_common")
+if _COMMON_PKG not in sys.path:
+    sys.path.insert(0, _COMMON_PKG)
 
 import uvicorn
 from fastapi import FastAPI, HTTPException

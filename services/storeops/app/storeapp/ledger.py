@@ -128,10 +128,10 @@ def _load(ctx: StoreContext, from_d: date, to_d: date, kind: str, q: Optional[st
                    (COALESCE(sm.occurred_at, sm.created_at) AT TIME ZONE %(tz)s) AS local_ts,
                    (COALESCE(sm.occurred_at, sm.created_at) AT TIME ZONE %(tz)s)::date AS local_date,
                    SUM(sm.qty_delta) OVER (PARTITION BY sm.product_id ORDER BY sm.created_at, sm.id) AS balance_after
-            FROM stock_movements sm
+            FROM inventory.v_movements sm
             WHERE sm.store_id = %(store_id)s
               AND sm.product_id IN (
-                  SELECT DISTINCT product_id FROM stock_movements
+                  SELECT DISTINCT product_id FROM inventory.v_movements
                   WHERE store_id = %(store_id)s
                     AND (COALESCE(occurred_at, created_at) AT TIME ZONE %(tz)s)::date >= %(from_d)s
                     AND (COALESCE(occurred_at, created_at) AT TIME ZONE %(tz)s)::date < %(end_excl)s
@@ -139,7 +139,7 @@ def _load(ctx: StoreContext, from_d: date, to_d: date, kind: str, q: Optional[st
         )
         SELECT m.id, m.type, m.qty_delta, m.balance_after, m.local_ts, m.ref_type, m.ref_id, m.reason,
                m.actor_type,
-               sp.store_sku AS item_sku,
+               sp.sku AS item_sku,
                p.name AS item_name, p.brand, p.unit,
                u.name AS by_name,
                c.name AS customer_name,
@@ -148,8 +148,8 @@ def _load(ctx: StoreContext, from_d: date, to_d: date, kind: str, q: Optional[st
                gr.grn_number,
                s.name AS supplier_name
         FROM m
-        JOIN products p ON p.id = m.product_id
-        LEFT JOIN store_products sp ON sp.store_id = m.store_id AND sp.product_id = m.product_id
+        JOIN catalog.v_items p ON p.id = m.product_id
+        LEFT JOIN catalog.v_store_prices sp ON sp.store_id = m.store_id AND sp.product_id = m.product_id
         LEFT JOIN identity.v_staff_names u ON u.id = m.actor_id
         LEFT JOIN orders o ON m.ref_type = 'order' AND o.id = m.ref_id
         LEFT JOIN customers c ON c.id = o.customer_id

@@ -62,7 +62,7 @@ def list_store_issues(
                         """
                         SELECT oi.id, p.name AS product_name, oi.qty, oi.pack_label, oi.unit_price_paise
                         FROM orders.order_items oi
-                        LEFT JOIN catalog.products p ON p.id = oi.product_id
+                        LEFT JOIN catalog.v_items p ON p.id = oi.product_id
                         WHERE oi.id = ANY(%s);
                         """,
                         (r["item_ids"],),

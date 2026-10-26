@@ -131,7 +131,7 @@ export function ResultTable({ columns, rows, fileNamePrefix = "cartpilot-query" 
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-2xs">
-        <table className="w-full text-xs text-left border-collapse">
+        <table className="w-full text-xs text-left border-collapse min-w-max">
           <thead className="bg-slate-50/90 text-slate-700 border-b border-slate-200 sticky top-0 font-bold uppercase tracking-wider text-[10px]">
             <tr>
               {columns.map((c) => {

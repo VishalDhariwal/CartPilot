@@ -1,8 +1,22 @@
-FROM cartpilot:dev
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=8000 \
+    HF_HOME=/app/cache/huggingface
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir bcrypt redis sqlglot
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && \
+    pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt && \
+    pip install --no-cache-dir bcrypt redis sqlglot
 
 COPY packages/ ./packages/
 COPY services/ ./services/
