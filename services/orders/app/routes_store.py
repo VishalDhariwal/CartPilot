@@ -125,6 +125,7 @@ def list_store_orders(
                     o.id,
                     o.status,
                     o.fulfillment,
+                    o.fulfillment as fulfillment_type,
                     o.subtotal_paise,
                     o.delivery_fee_paise,
                     o.total_paise,
@@ -143,12 +144,14 @@ def list_store_orders(
                         SELECT json_agg(json_build_object(
                             'product_id', oi.product_id,
                             'name', oi.name_snapshot,
+                            'product_name', oi.name_snapshot,
                             'qty', oi.qty,
                             'unit_price_paise', oi.unit_price_paise,
+                            'price_paise', oi.unit_price_paise,
                             'line_total_paise', oi.line_total_paise,
                             'pack_label', oi.pack_label,
                             'price_unit_qty', oi.price_unit_qty,
-                            'unit', p.unit
+                            'unit', COALESCE(p.unit, 'piece')
                         ))
                         FROM orders.order_items oi
                         LEFT JOIN catalog.v_items p ON p.id = oi.product_id

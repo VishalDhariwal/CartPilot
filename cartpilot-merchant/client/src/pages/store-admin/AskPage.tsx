@@ -1,17 +1,23 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowUp, Mic, Plus, Trash2, ThumbsUp, ThumbsDown, ChevronDown, Copy } from "lucide-react";
+import {
+  ArrowUp,
+  Mic,
+  Plus,
+  Trash2,
+  ThumbsUp,
+  ThumbsDown,
+  ChevronDown,
+  Copy,
+  X,
+  Search,
+  PanelLeftClose,
+} from "lucide-react";
 import { toast } from "sonner";
 import { platformApi } from "@/lib/api/platform";
 import { useActiveStoreId } from "@/lib/activeStore";
-import { SidebarToggle, useActiveStoreRole } from "./StoreAdminLayout";
+import { useActiveStoreRole } from "./StoreAdminLayout";
 import { ResultTable, type TableColumn } from "@/components/store-admin/ask/ResultTable";
 import { ResultChart } from "@/components/store-admin/ask/ResultChart";
-
-/**
- * Ask CartPilot: a quiet, single-purpose chat.
- * Empty chat = one line of text and the input in the middle. Answers = the answer, its table/chart,
- * and a small "Details" toggle. Chat history sits in a collapsible panel on the left.
- */
 
 interface Conversation {
   id: string;
@@ -32,8 +38,6 @@ interface Turn {
   pending?: boolean;
 }
 
-const HISTORY_KEY = "cp_ask_history_collapsed";
-
 export default function AskPage() {
   const storeId = useActiveStoreId();
   const role = useActiveStoreRole() || "staff";
@@ -45,27 +49,11 @@ export default function AskPage() {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<any>(null);
-  const [historyCollapsed, setHistoryCollapsed] = useState<boolean>(() => {
-    try {
-      const v = localStorage.getItem(HISTORY_KEY);
-      return v ? v === "1" : typeof window !== "undefined" && window.innerWidth < 768;
-    } catch {
-      return false;
-    }
-  });
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [searchFilter, setSearchFilter] = useState("");
 
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-
-  const toggleHistory = () =>
-    setHistoryCollapsed((c) => {
-      try {
-        localStorage.setItem(HISTORY_KEY, c ? "0" : "1");
-      } catch {
-        /* ignore */
-      }
-      return !c;
-    });
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -106,12 +94,12 @@ export default function AskPage() {
   const openConversation = async (id: string) => {
     if (!storeId) return;
     setActiveId(id);
+    setHistoryOpen(false);
     try {
       sessionStorage.setItem("cp_ask_active_conv", id);
     } catch {
       /* ignore */
     }
-    if (window.innerWidth < 768) setHistoryCollapsed(true);
     try {
       const msgs = (await platformApi.getCopilotConversationMessages(storeId, id)) || [];
       setTurns(
@@ -140,6 +128,7 @@ export default function AskPage() {
     setActiveId(null);
     setTurns([]);
     setText("");
+    setHistoryOpen(false);
     try {
       sessionStorage.removeItem("cp_ask_active_conv");
     } catch {
@@ -220,6 +209,10 @@ export default function AskPage() {
   const empty = turns.length === 0;
   const aiOff = status && !status.ai_enabled;
 
+  const filteredConversations = conversations.filter((c) =>
+    searchFilter ? (c.title || "").toLowerCase().includes(searchFilter.toLowerCase()) : true
+  );
+
   const input = (
     <AskInput
       inputRef={inputRef}
@@ -232,84 +225,136 @@ export default function AskPage() {
   );
 
   return (
-    <div className="relative flex-1 min-h-0 h-full w-full flex bg-white overflow-hidden pb-14 md:pb-0">
-      {/* Chat history (collapsible) */}
-      <aside
-        className={`shrink-0 h-full border-r border-slate-200 bg-slate-50/60 flex flex-col transition-[width] duration-200 ${
-          historyCollapsed ? "w-14" : "w-64 absolute md:static inset-y-0 left-0 z-20 md:z-auto shadow-lg md:shadow-none"
-        }`}
-      >
-        <div className={`h-12 flex items-center ${historyCollapsed ? "justify-center" : "justify-between px-2"}`}>
-          <SidebarToggle collapsed={historyCollapsed} onClick={toggleHistory} />
-          {!historyCollapsed && (
-            <div className="flex items-center gap-1">
+    <div className="relative flex-1 min-h-0 h-full w-full flex flex-col bg-white overflow-hidden pb-14 md:pb-0">
+      {/* ------------------------------------------------------------- */}
+      {/* OVERLAY HISTORY DRAWER (SLIDES OVER CURRENT CHAT)             */}
+      {/* ------------------------------------------------------------- */}
+      {historyOpen && (
+        <div className="fixed inset-0 z-50 flex">
+          {/* Dark backdrop scrim */}
+          <div
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
+            onClick={() => setHistoryOpen(false)}
+          />
+
+          {/* Overlapping slide-over panel */}
+          <aside className="relative w-80 max-w-[85vw] h-full bg-white flex flex-col shadow-2xl z-10 border-r border-slate-200 animate-in slide-in-from-left duration-200">
+            {/* Drawer Header */}
+            <div className="h-13 px-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <PanelLeftClose className="w-5 h-5 text-slate-600" />
+                <h3 className="font-semibold text-sm text-slate-900">Chat History</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(false)}
+                className="w-8 h-8 rounded-lg grid place-items-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Quick New Chat Button */}
+            <div className="p-3 border-b border-slate-100 shrink-0">
               <button
                 type="button"
                 onClick={newChat}
-                className="h-8 px-2 rounded-lg flex items-center gap-1 text-[13px] font-medium text-slate-700 hover:bg-slate-200/70 cursor-pointer"
-                title="New chat"
+                className="w-full h-9 px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-medium text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Plus className="w-4 h-4" /> New chat
               </button>
-              {conversations.length > 0 && (
+            </div>
+
+            {/* Search if multiple conversations */}
+            {conversations.length > 3 && (
+              <div className="px-3 pt-2.5 pb-1 shrink-0">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={searchFilter}
+                    onChange={(e) => setSearchFilter(e.target.value)}
+                    placeholder="Search chats..."
+                    className="w-full h-8 pl-8 pr-3 bg-slate-100 text-xs rounded-lg focus:outline-none focus:ring-1 focus:ring-teal-600"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Conversations List */}
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {filteredConversations.length === 0 ? (
+                <div className="py-12 text-center text-xs text-slate-400">
+                  {searchFilter ? "No matching chats found" : "No chats yet"}
+                </div>
+              ) : (
+                filteredConversations.map((c) => (
+                  <div
+                    key={c.id}
+                    className={`group flex items-center rounded-lg p-1 transition-colors ${
+                      c.id === activeId
+                        ? "bg-slate-100 text-slate-900 font-medium"
+                        : "hover:bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openConversation(c.id)}
+                      className="flex-1 min-w-0 text-left px-2 py-1.5 text-xs truncate cursor-pointer"
+                      title={c.title}
+                    >
+                      {c.title || "Chat"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteConversation(c.id)}
+                      title="Delete chat"
+                      className="w-7 h-7 rounded grid place-items-center text-slate-400 hover:text-rose-600 opacity-60 group-hover:opacity-100 transition-opacity cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Bottom Clear History button */}
+            {conversations.length > 0 && (
+              <div className="p-3 border-t border-slate-100 bg-slate-50 shrink-0">
                 <button
                   type="button"
                   onClick={clearAllChats}
-                  className="h-8 w-8 rounded-lg grid place-items-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                  title="Clear all chat history"
+                  className="w-full h-8 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-3.5 h-3.5" /> Clear all history
                 </button>
-              )}
-            </div>
-          )}
+              </div>
+            )}
+          </aside>
         </div>
-        {historyCollapsed ? (
-          <button
-            type="button"
-            onClick={newChat}
-            title="New chat"
-            className="mx-auto w-8 h-8 rounded-lg grid place-items-center text-slate-500 hover:bg-slate-200/70 cursor-pointer"
-          >
-            <Plus className="w-[18px] h-[18px]" />
-          </button>
-        ) : (
-          <ul className="flex-1 overflow-y-auto px-2 pb-3 space-y-0.5">
-            {conversations.length === 0 && <li className="px-2 py-3 text-xs text-slate-400">No chats yet</li>}
-            {conversations.map((c) => (
-              <li key={c.id}>
-                <div
-                  className={`group flex items-center rounded-lg ${
-                    c.id === activeId ? "bg-white shadow-xs border border-slate-200" : "hover:bg-slate-200/60"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => openConversation(c.id)}
-                    className="flex-1 min-w-0 text-left px-2.5 py-2 text-[13px] text-slate-700 truncate cursor-pointer"
-                    title={c.title}
-                  >
-                    {c.title || "Chat"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => deleteConversation(c.id)}
-                    title="Delete chat"
-                    className="opacity-0 group-hover:opacity-100 w-7 h-7 mr-1 rounded-md grid place-items-center text-slate-400 hover:text-rose-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </aside>
+      )}
 
-      {/* Chat */}
-      <section className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+      {/* ------------------------------------------------------------- */}
+      {/* TOP BAR: ONLY THE BOOK ICON ON THE LEFT SIDE                  */}
+      {/* ------------------------------------------------------------- */}
+      <div className="shrink-0 h-11 flex items-center px-3 sm:px-4">
+        <button
+          type="button"
+          onClick={() => setHistoryOpen(true)}
+          title="Chat history"
+          aria-label="Chat history"
+          className="w-9 h-9 rounded-lg grid place-items-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+        >
+          <PanelLeftClose className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* ------------------------------------------------------------- */}
+      {/* MAIN CHAT AREA (CLEAN, SIMPLE COLORS & FONTS AS BEFORE)       */}
+      {/* ------------------------------------------------------------- */}
+      <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden bg-white">
         {empty ? (
-          <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-4 pb-16 overflow-y-auto">
+          <div className="flex-1 flex flex-col items-center justify-center px-4 pb-16">
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 text-center">
               Ask anything about your store
             </h1>
@@ -318,22 +363,29 @@ export default function AskPage() {
           </div>
         ) : (
           <div className="flex-1 min-h-0 flex flex-col h-full overflow-hidden">
-            {/* Only the chats we did scroll */}
+            {/* Scrollable Conversation Stream */}
             <div className="flex-1 min-h-0 overflow-y-auto">
               <div className="max-w-3xl mx-auto px-4 py-6 space-y-8">
                 {turns.map((t) => (
-                  <TurnView key={t.id} turn={t} storeId={storeId} canSeeSql={canSeeSql} onAsk={ask} />
+                  <TurnView
+                    key={t.id}
+                    turn={t}
+                    storeId={storeId!}
+                    canSeeSql={canSeeSql}
+                    onAsk={ask}
+                  />
                 ))}
                 <div ref={endRef} />
               </div>
             </div>
-            {/* The querybox where we type query is strictly pinned/fixed at the bottom */}
-            <div className="shrink-0 border-t border-slate-100 bg-white/95 backdrop-blur px-4 pb-4 pt-2 shadow-xs">
+
+            {/* Sticky Bottom Input Bar */}
+            <div className="px-4 pb-4 pt-2 shrink-0">
               <div className="max-w-3xl mx-auto">{input}</div>
             </div>
           </div>
         )}
-      </section>
+      </div>
     </div>
   );
 }
@@ -355,7 +407,10 @@ function AskInput({
 }) {
   const recRef = useRef<any>(null);
   const [listening, setListening] = useState(false);
-  const SR = typeof window !== "undefined" ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition : null;
+  const SR =
+    typeof window !== "undefined"
+      ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+      : null;
 
   useEffect(() => {
     const el = inputRef.current;
@@ -373,7 +428,8 @@ function AskInput({
     const rec = new SR();
     rec.lang = "en-IN";
     rec.interimResults = false;
-    rec.onresult = (e: any) => onChange(`${value ? `${value} ` : ""}${e.results[0][0].transcript}`);
+    rec.onresult = (e: any) =>
+      onChange(`${value ? `${value} ` : ""}${e.results[0][0].transcript}`);
     rec.onend = () => setListening(false);
     rec.onerror = () => setListening(false);
     recRef.current = rec;
@@ -457,7 +513,9 @@ function TurnView({
   return (
     <div className="space-y-3">
       <div className="flex justify-end">
-        <div className="max-w-[85%] rounded-2xl bg-slate-100 px-4 py-2 text-[15px] text-slate-900">{turn.question}</div>
+        <div className="max-w-[85%] rounded-2xl bg-slate-100 px-4 py-2 text-[15px] text-slate-900">
+          {turn.question}
+        </div>
       </div>
 
       {turn.pending ? (
@@ -468,9 +526,17 @@ function TurnView({
         </div>
       ) : (
         <div className="space-y-3">
-          {showBig && <div className="text-3xl font-extrabold text-slate-900 tabular-nums">{turn.answer!.big_value}</div>}
-          {turn.answer?.text && <p className="text-[15px] leading-relaxed text-slate-800">{turn.answer.text}</p>}
-          {turn.answer?.note && <p className="text-xs text-slate-500">{turn.answer.note}</p>}
+          {showBig && (
+            <div className="text-3xl font-extrabold text-slate-900 tabular-nums">
+              {turn.answer!.big_value}
+            </div>
+          )}
+          {turn.answer?.text && (
+            <p className="text-[15px] leading-relaxed text-slate-800">{turn.answer.text}</p>
+          )}
+          {turn.answer?.note && (
+            <p className="text-xs text-slate-500">{turn.answer.note}</p>
+          )}
 
           {turn.clarify?.options?.length ? (
             <div className="flex flex-wrap gap-2">
@@ -479,7 +545,7 @@ function TurnView({
                   key={o}
                   type="button"
                   onClick={() => onAsk(turn.clarify?.rephrase?.[i] || o)}
-                  className="h-8 px-3 rounded-full border border-slate-300 text-[13px] text-slate-700 hover:border-teal-600 hover:text-teal-800"
+                  className="h-8 px-3 rounded-full border border-slate-300 text-[13px] text-slate-700 hover:border-teal-600 hover:text-teal-800 transition-colors"
                 >
                   {o}
                 </button>
@@ -487,7 +553,9 @@ function TurnView({
             </div>
           ) : null}
 
-          {turn.chart && hasTable && turn.chart.type !== "none" && <ResultChart chart={turn.chart} rows={turn.table!.rows} />}
+          {turn.chart && hasTable && turn.chart.type !== "none" && (
+            <ResultChart chart={turn.chart} rows={turn.table!.rows} />
+          )}
           {hasTable && !(showBig && turn.table!.rows.length === 1) && (
             <ResultTable columns={turn.table!.columns} rows={turn.table!.rows} />
           )}
@@ -497,7 +565,9 @@ function TurnView({
               type="button"
               onClick={() => sendFeedback(true)}
               title="Helpful"
-              className={`w-7 h-7 rounded-md grid place-items-center hover:bg-slate-100 ${helpful === true ? "text-teal-700" : ""}`}
+              className={`w-7 h-7 rounded-md grid place-items-center hover:bg-slate-100 transition-colors ${
+                helpful === true ? "text-teal-700" : ""
+              }`}
             >
               <ThumbsUp className="w-3.5 h-3.5" />
             </button>
@@ -505,7 +575,9 @@ function TurnView({
               type="button"
               onClick={() => sendFeedback(false)}
               title="Not right"
-              className={`w-7 h-7 rounded-md grid place-items-center hover:bg-slate-100 ${helpful === false ? "text-rose-600" : ""}`}
+              className={`w-7 h-7 rounded-md grid place-items-center hover:bg-slate-100 transition-colors ${
+                helpful === false ? "text-rose-600" : ""
+              }`}
             >
               <ThumbsDown className="w-3.5 h-3.5" />
             </button>
@@ -513,9 +585,12 @@ function TurnView({
               <button
                 type="button"
                 onClick={() => setShowDetails((v) => !v)}
-                className="ml-1 h-7 px-2 rounded-md flex items-center gap-1 text-xs hover:bg-slate-100 hover:text-slate-600"
+                className="ml-1 h-7 px-2 rounded-md flex items-center gap-1 text-xs hover:bg-slate-100 hover:text-slate-600 transition-colors"
               >
-                Details <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showDetails ? "rotate-180" : ""}`} />
+                Details{" "}
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${showDetails ? "rotate-180" : ""}`}
+                />
               </button>
             )}
           </div>
@@ -539,7 +614,7 @@ function TurnView({
                       navigator.clipboard?.writeText(turn.how?.sql || "");
                       toast.success("Copied");
                     }}
-                    className="absolute top-1.5 right-1.5 w-6 h-6 rounded grid place-items-center text-slate-400 hover:text-slate-700"
+                    className="absolute top-1.5 right-1.5 w-6 h-6 rounded grid place-items-center text-slate-400 hover:text-slate-700 bg-slate-50 border border-slate-200"
                   >
                     <Copy className="w-3.5 h-3.5" />
                   </button>

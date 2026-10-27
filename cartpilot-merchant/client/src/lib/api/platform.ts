@@ -184,6 +184,12 @@ export const platformApi = {
       body: JSON.stringify(data),
     });
   },
+  async createProduct(storeId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/products`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
   async bulkListing(storeId: string, data: any) {
     return apiRequest(`/api/stores/${storeId}/products/bulk-listing`, {
       method: "POST",

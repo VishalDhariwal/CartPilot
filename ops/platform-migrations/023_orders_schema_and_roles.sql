@@ -130,7 +130,7 @@ CREATE OR REPLACE VIEW core.v_orders AS SELECT * FROM orders.v_orders;
 CREATE OR REPLACE VIEW core.v_order_lines AS SELECT * FROM orders.v_order_lines;
 
 -- Step 7: Permissions & Grants
-GRANT USAGE ON SCHEMA orders TO svc_orders, svc_core, svc_inventory, svc_catalog, svc_procurement, svc_monolith, svc_worker_core, cartpilot_copilot, cartpilot_copilot_owner, cartpilot_app, cp_system, cp_customer;
+GRANT USAGE, CREATE ON SCHEMA orders TO svc_orders, svc_core, svc_inventory, svc_catalog, svc_procurement, svc_monolith, svc_worker_core, cartpilot_copilot, cartpilot_copilot_owner, cartpilot_app, cp_system, cp_customer, cp_migrator;
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA orders TO svc_orders, cartpilot_app, cp_system, cp_migrator, svc_worker_core;
 GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA orders TO svc_orders, cartpilot_app, cp_system, cp_migrator, svc_worker_core;
 

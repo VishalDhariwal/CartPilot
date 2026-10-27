@@ -8,9 +8,8 @@ import {
   Copy,
   XCircle,
   CheckCircle2,
-  Package,
-  Truck,
   ShoppingBag,
+  Truck,
   ExternalLink,
 } from "lucide-react";
 import {
@@ -120,7 +119,7 @@ export function OrderDetailsDialog({
       .map(
         (it) => `
         <tr>
-          <td style="padding: 6px 0; border-bottom: 1px dashed #ddd;">${it.product_name}</td>
+          <td style="padding: 6px 0; border-bottom: 1px dashed #ddd;">${it.product_name || (it as any).name || "Item"}</td>
           <td style="padding: 6px 0; border-bottom: 1px dashed #ddd; text-align: center;">${
             it.pack_label || formatQty(it.qty, it.unit)
           }</td>
@@ -145,7 +144,7 @@ export function OrderDetailsDialog({
         </head>
         <body>
           <h2>${storeName}</h2>
-          <div class="sub">Order #${order.short_code} · ${order.fulfillment_type.toUpperCase()}</div>
+          <div class="sub">Order #${order.short_code} · ${(order.fulfillment_type || (order as any).fulfillment || "").toUpperCase()}</div>
           <p><strong>Customer:</strong> ${order.customer_name || "Customer"}<br/>
              <strong>Phone:</strong> ${order.customer_phone || "—"}<br/>
              ${order.delivery_address ? `<strong>Address:</strong> ${order.delivery_address}<br/>` : ""}
@@ -173,74 +172,50 @@ export function OrderDetailsDialog({
     printWindow.document.close();
   };
 
-  const handleMainAction = async () => {
+  const handleMarkReady = async () => {
     if (submitting) return;
-
-    if (order.status === "CONFIRMED") {
-      setSubmitting(true);
-      try {
-        await onTransition(order.id, "PICKING");
-        toast.success(`Order #${order.short_code} is now Packing`);
-      } finally {
-        setSubmitting(false);
-      }
-      return;
+    setSubmitting(true);
+    try {
+      const isDelivery = (order.fulfillment_type || (order as any).fulfillment) === "delivery";
+      const nextStatus = isDelivery ? "OUT_FOR_DELIVERY" : "READY_FOR_PICKUP";
+      await onTransition(order.id, nextStatus);
+      toast.success(
+        isDelivery
+          ? `Order #${order.short_code} is Out for Delivery!`
+          : `Order #${order.short_code} is Ready for Pickup! Customer notified.`
+      );
+    } finally {
+      setSubmitting(false);
     }
+  };
 
-    if (order.status === "RESERVED") {
-      setHandoverOpen(true);
-      return;
-    }
-
-    if (order.status === "PICKING") {
-      setSubmitting(true);
-      try {
-        if (order.fulfillment_type === "pickup") {
-          await onTransition(order.id, "READY_FOR_PICKUP");
-          toast.success(`Order #${order.short_code} is Ready for Pickup`);
-        } else {
-          await onTransition(order.id, "OUT_FOR_DELIVERY");
-          toast.success(`Order #${order.short_code} is Out for Delivery`);
-        }
-      } finally {
-        setSubmitting(false);
-      }
-      return;
-    }
-
-    if (order.status === "READY_FOR_PICKUP") {
-      setHandoverOpen(true);
-      return;
-    }
-
-    if (order.status === "OUT_FOR_DELIVERY") {
+  const handleMarkFinished = async () => {
+    if (submitting) return;
+    if (order.payment_status === "paid") {
       setSubmitting(true);
       try {
         await onTransition(order.id, "COMPLETED");
-        toast.success(`Order #${order.short_code} marked Delivered`);
+        toast.success(`Order #${order.short_code} finished! Goods taken & paid.`);
+        onOpenChange(false);
       } finally {
         setSubmitting(false);
       }
-      return;
+    } else {
+      setHandoverOpen(true);
     }
   };
 
   const confirmHandover = async () => {
     setSubmitting(true);
     try {
-      if (order.status === "RESERVED") {
-        await onTransition(order.id, "COMPLETED", {
-          collected_mode: collectedMode,
-          pickup_code: pickupCode.trim() || undefined,
-        });
-      } else {
-        await onTransition(order.id, "COMPLETED", {
-          pickup_code: pickupCode.trim() || undefined,
-        });
-      }
+      await onTransition(order.id, "COMPLETED", {
+        collected_mode: order.payment_status !== "paid" ? collectedMode : undefined,
+        pickup_code: pickupCode.trim() || undefined,
+      });
       setHandoverOpen(false);
       setPickupCode("");
-      toast.success(`Order #${order.short_code} completed`);
+      toast.success(`Order #${order.short_code} finished! Goods handed over & payment collected.`);
+      onOpenChange(false);
     } finally {
       setSubmitting(false);
     }
@@ -268,115 +243,109 @@ export function OrderDetailsDialog({
     timeStyle: "short",
   });
 
+  const isDelivery = (order.fulfillment_type || (order as any).fulfillment) === "delivery";
+
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="w-full sm:max-w-2xl max-h-[90vh] p-0 flex flex-col overflow-hidden">
+        <DialogContent className="w-[95vw] sm:max-w-xl max-h-[88vh] p-0 flex flex-col overflow-hidden">
           {/* Header */}
-          <DialogHeader className="p-5 border-b border-slate-100 bg-slate-50/70">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <span className="font-mono text-xl font-extrabold text-slate-900 bg-white border border-slate-200 px-3 py-1 rounded-xl shadow-xs">
+          <DialogHeader className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/80 shrink-0">
+            <div className="flex items-center justify-between gap-3 pr-8">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-mono text-lg sm:text-xl font-bold text-slate-900 bg-white border border-slate-200 px-2.5 py-0.5 rounded-lg">
                   #{order.short_code}
                 </span>
-                <span
-                  className={`text-xs font-bold px-2.5 py-1 rounded-full flex items-center gap-1.5 ${
-                    order.fulfillment_type === "delivery"
-                      ? "bg-purple-100 text-purple-800"
-                      : "bg-blue-100 text-blue-800"
-                  }`}
-                >
-                  {order.fulfillment_type === "delivery" ? (
+
+                <span className="text-xs font-semibold px-2.5 py-1 rounded-md flex items-center gap-1.5 bg-slate-100 text-slate-700 border border-slate-200">
+                  {isDelivery ? (
                     <>
-                      <Truck className="w-3.5 h-3.5" /> Delivery
+                      <Truck className="w-3.5 h-3.5 text-slate-500" /> Delivery
                     </>
                   ) : (
                     <>
-                      <ShoppingBag className="w-3.5 h-3.5" /> Pickup
+                      <ShoppingBag className="w-3.5 h-3.5 text-slate-500" /> Pickup
                     </>
                   )}
                 </span>
+
                 {STAGE[order.status] && (
-                  <span
-                    className={`text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-full ${STAGE[order.status].tag}`}
-                  >
+                  <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
                     {STAGE[order.status].label}
                   </span>
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handlePrint}
-                  className="h-8 text-xs font-semibold gap-1.5"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  Print slip
-                </Button>
-              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handlePrint}
+                className="h-8 text-xs font-semibold gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-100 shrink-0"
+              >
+                <Printer className="w-3.5 h-3.5 text-slate-500" />
+                <span className="hidden sm:inline">Print slip</span>
+              </Button>
             </div>
 
-            <DialogDescription className="text-xs text-slate-500 pt-1.5 flex items-center gap-1.5">
+            <DialogDescription className="text-xs text-slate-500 pt-1 flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-slate-400" />
               <span>Created {age} · {createdDate}</span>
             </DialogDescription>
           </DialogHeader>
 
           {/* Body */}
-          <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 space-y-4 max-w-full">
             {/* Customer & Delivery Card */}
-            <div className="bg-slate-50 rounded-xl p-4 border border-slate-200/80 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <span className="text-[11px] uppercase font-bold text-slate-400 block tracking-wider">
+            <div className="bg-slate-50 rounded-xl p-3.5 sm:p-4 border border-slate-200 space-y-3 overflow-hidden">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
                     Customer Details
                   </span>
-                  <h4 className="text-base font-bold text-slate-900">
+                  <h4 className="text-sm sm:text-base font-bold text-slate-900 truncate">
                     {order.customer_name || "Customer"}
                   </h4>
-                  <p className="text-sm font-bold text-slate-800 font-mono mt-0.5">
+                  <p className="text-xs sm:text-sm font-semibold text-slate-700 font-mono mt-0.5">
                     {formatPhoneDisplay(order.customer_phone)}
                   </p>
                 </div>
 
                 {phoneRaw && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={handleCopyPhone}
-                      className="h-8 text-xs px-2.5"
+                      className="h-8 text-xs px-2.5 border-slate-200 text-slate-700 hover:bg-slate-100"
                     >
-                      <Copy className="w-3.5 h-3.5 mr-1" />
+                      <Copy className="w-3.5 h-3.5 mr-1 text-slate-500" />
                       Copy
                     </Button>
                     <a
                       href={`tel:${phoneRaw}`}
-                      className="h-8 px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs"
+                      className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-2xs"
                     >
-                      <Phone className="w-3.5 h-3.5" />
+                      <Phone className="w-3.5 h-3.5 text-slate-500" />
                       Call
                     </a>
                     <a
                       href={`https://wa.me/${phoneClean}?text=${encodeURIComponent(getWaStatusMessage())}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs"
+                      className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-2xs"
                     >
-                      <MessageCircle className="w-3.5 h-3.5" />
+                      <MessageCircle className="w-3.5 h-3.5 text-slate-500" />
                       WhatsApp
                     </a>
                   </div>
                 )}
               </div>
 
-              {order.fulfillment_type === "delivery" && order.delivery_address && (
-                <div className="pt-2.5 border-t border-slate-200/80 text-xs text-slate-700 flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-1.5">
+              {isDelivery && order.delivery_address && (
+                <div className="pt-2.5 border-t border-slate-200 text-xs text-slate-700 flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-1.5 min-w-0">
                     <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                    <div>
+                    <div className="break-words">
                       <span className="font-semibold text-slate-800">Delivery Address: </span>
                       {order.delivery_address}
                     </div>
@@ -386,61 +355,61 @@ export function OrderDetailsDialog({
                       href={`https://maps.google.com/?q=${order.delivery_lat},${order.delivery_lng}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-teal-700 hover:underline font-bold shrink-0 text-xs inline-flex items-center gap-1"
+                      className="text-slate-700 hover:text-slate-900 underline font-semibold shrink-0 text-xs inline-flex items-center gap-1"
                     >
                       <span>Maps</span>
-                      <ExternalLink className="w-3 h-3" />
+                      <ExternalLink className="w-3 h-3 text-slate-400" />
                     </a>
                   )}
                 </div>
               )}
 
               {order.slot_start && (
-                <div className="text-xs font-medium text-slate-600 pt-1 border-t border-slate-200/60">
+                <div className="text-xs font-medium text-slate-600 pt-1 border-t border-slate-200">
                   <span className="text-slate-400">Delivery Slot: </span>
                   <strong>{order.slot_start} {order.slot_end ? `– ${order.slot_end}` : ""}</strong>
                 </div>
               )}
             </div>
 
-            {/* Items Table (Scrollable) */}
+            {/* Items Table */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
                 <span>Items Ordered ({order.items?.length || 0})</span>
-                <span className="text-slate-500">Prices in INR</span>
+                <span className="text-slate-400">INR</span>
               </div>
 
               <div className="w-full overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                <table className="w-full text-xs text-left border-collapse min-w-[500px]">
-                  <thead className="bg-slate-50/90 text-slate-500 uppercase tracking-wider text-[10px] font-bold border-b border-slate-200">
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] font-bold border-b border-slate-200">
                     <tr>
-                      <th className="py-2.5 px-3">#</th>
+                      <th className="py-2.5 px-2.5 w-7 text-center">#</th>
                       <th className="py-2.5 px-3">Product Name</th>
-                      <th className="py-2.5 px-3 text-center">Quantity</th>
-                      <th className="py-2.5 px-3 text-right">Unit Rate</th>
-                      <th className="py-2.5 px-3 text-right">Total</th>
+                      <th className="py-2.5 px-2 text-center whitespace-nowrap">Qty</th>
+                      <th className="py-2.5 px-2 text-right whitespace-nowrap">Rate</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Total</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {order.items && order.items.length > 0 ? (
                       order.items.map((it, idx) => (
                         <tr key={it.id || idx} className="hover:bg-slate-50/60">
-                          <td className="py-2.5 px-3 text-slate-400 font-mono">{idx + 1}</td>
-                          <td className="py-2.5 px-3 font-semibold text-slate-900">
-                            {it.product_name}
+                          <td className="py-2.5 px-2.5 text-center text-slate-400 font-mono text-[11px]">{idx + 1}</td>
+                          <td className="py-2.5 px-3 font-semibold text-slate-900 break-words max-w-[180px] sm:max-w-none">
+                            <div>{it.product_name || (it as any).name || "Item"}</div>
                             {it.pack_label && (
-                              <span className="text-slate-400 font-normal ml-1.5 text-[11px]">
-                                ({it.pack_label})
-                              </span>
+                              <div className="text-slate-400 font-normal text-[11px]">
+                                {it.pack_label}
+                              </div>
                             )}
                           </td>
-                          <td className="py-2.5 px-3 text-center font-mono font-medium text-slate-800">
-                            {formatQty(it.qty, it.unit)}
+                          <td className="py-2.5 px-2 text-center font-mono font-medium text-slate-800 whitespace-nowrap">
+                            {formatQty(it.qty, it.unit || "pc")}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-slate-600">
-                            {rupees(it.price_paise)}
+                          <td className="py-2.5 px-2 text-right font-mono text-slate-600 whitespace-nowrap">
+                            {rupees(it.price_paise || (it as any).unit_price_paise || 0)}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
                             {rupees(it.line_total_paise)}
                           </td>
                         </tr>
@@ -458,19 +427,19 @@ export function OrderDetailsDialog({
             </div>
 
             {/* Bill & Payment Summary */}
-            <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="bg-slate-50 rounded-xl p-3.5 sm:p-4 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div>
-                <span className="text-[11px] uppercase font-bold text-slate-400 tracking-wider block">
+                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">
                   Payment Status
                 </span>
-                <div className="mt-1 flex items-center gap-2">
+                <div className="mt-1 flex items-center gap-2 flex-wrap">
                   {order.payment_status === "paid" ? (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold px-3 py-1 rounded-full bg-emerald-100 text-emerald-800">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-slate-600" />
                       Paid Online
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold px-3 py-1 rounded-full bg-amber-100 text-amber-900">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
                       Pay at Store
                       {order.collected_mode && ` (${order.collected_mode.toUpperCase()})`}
                     </span>
@@ -483,11 +452,11 @@ export function OrderDetailsDialog({
                 </div>
               </div>
 
-              <div className="text-right">
-                <span className="text-[11px] uppercase font-bold text-slate-400 tracking-wider block">
+              <div className="text-left sm:text-right">
+                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">
                   Total Bill Amount
                 </span>
-                <span className="text-2xl font-display font-extrabold text-slate-900">
+                <span className="text-xl sm:text-2xl font-display font-bold text-slate-900">
                   {rupees(order.total_paise)}
                 </span>
               </div>
@@ -495,8 +464,8 @@ export function OrderDetailsDialog({
           </div>
 
           {/* Footer Actions */}
-          <DialogFooter className="p-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2">
+          <DialogFooter className="p-3.5 sm:p-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 shrink-0">
+            <div>
               {order.status !== "COMPLETED" &&
                 order.status !== "CANCELLED" &&
                 order.status !== "EXPIRED" && (
@@ -505,7 +474,7 @@ export function OrderDetailsDialog({
                     size="sm"
                     onClick={() => setCancelOpen(true)}
                     disabled={submitting}
-                    className="text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 font-semibold"
+                    className="text-xs text-slate-500 hover:text-rose-600 hover:bg-rose-50 font-medium"
                   >
                     <XCircle className="w-3.5 h-3.5 mr-1" />
                     Cancel order
@@ -513,79 +482,43 @@ export function OrderDetailsDialog({
                 )}
             </div>
 
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex items-center justify-end gap-2 flex-wrap">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => onOpenChange(false)}
-                className="text-xs"
+                className="text-xs border-slate-200 text-slate-700 hover:bg-slate-100"
               >
                 Close
               </Button>
 
-              {order.status === "CONFIRMED" && (
+              {/* Ready Button for pending orders */}
+              {(order.status === "CONFIRMED" ||
+                order.status === "RESERVED" ||
+                order.status === "PICKING") && (
                 <Button
-                  onClick={handleMainAction}
+                  onClick={handleMarkReady}
                   disabled={submitting}
-                  className="bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs h-9 px-4 shadow-sm"
+                  className="bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs h-9 px-4 rounded-lg shadow-2xs"
                 >
-                  <Package className="w-3.5 h-3.5 mr-1.5" />
-                  Accept & Start Packing
+                  <ShoppingBag className="w-3.5 h-3.5 mr-1.5" />
+                  Mark as Ready
                 </Button>
               )}
 
-              {order.status === "RESERVED" && (
-                <Button
-                  onClick={handleMainAction}
-                  disabled={submitting}
-                  className="bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs h-9 px-4 shadow-sm"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
-                  Customer Collected (Collect {rupees(order.total_paise)})
-                </Button>
-              )}
-
-              {order.status === "PICKING" && (
-                <Button
-                  onClick={handleMainAction}
-                  disabled={submitting}
-                  className="bg-indigo-700 hover:bg-indigo-800 text-white font-bold text-xs h-9 px-4 shadow-sm"
-                >
-                  {order.fulfillment_type === "pickup" ? (
-                    <>
-                      <ShoppingBag className="w-3.5 h-3.5 mr-1.5" />
-                      Mark Ready for Pickup
-                    </>
-                  ) : (
-                    <>
-                      <Truck className="w-3.5 h-3.5 mr-1.5" />
-                      Mark Out for Delivery
-                    </>
-                  )}
-                </Button>
-              )}
-
-              {order.status === "READY_FOR_PICKUP" && (
-                <Button
-                  onClick={handleMainAction}
-                  disabled={submitting}
-                  className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs h-9 px-4 shadow-sm"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
-                  Handed Over to Customer
-                </Button>
-              )}
-
-              {order.status === "OUT_FOR_DELIVERY" && (
-                <Button
-                  onClick={handleMainAction}
-                  disabled={submitting}
-                  className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs h-9 px-4 shadow-sm"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
-                  Mark Delivered
-                </Button>
-              )}
+              {/* Mark Finished Button for active orders */}
+              {order.status !== "COMPLETED" &&
+                order.status !== "CANCELLED" &&
+                order.status !== "EXPIRED" && (
+                  <Button
+                    onClick={handleMarkFinished}
+                    disabled={submitting}
+                    className="bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs h-9 px-4 rounded-lg shadow-2xs"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
+                    Mark Finished (Paid & Taken)
+                  </Button>
+                )}
             </div>
           </DialogFooter>
         </DialogContent>
@@ -595,11 +528,9 @@ export function OrderDetailsDialog({
       <Dialog open={handoverOpen} onOpenChange={setHandoverOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Complete Handover · #{order.short_code}</DialogTitle>
+            <DialogTitle>Mark Finished · #{order.short_code}</DialogTitle>
             <DialogDescription>
-              {order.status === "RESERVED"
-                ? "This order was reserved to pay at store. Select payment mode collected."
-                : "Ask the customer for the 6-digit pickup code."}
+              Confirm that {order.customer_name || "customer"} has paid {rupees(order.total_paise)} and collected the goods.
             </DialogDescription>
           </DialogHeader>
 
@@ -630,7 +561,7 @@ export function OrderDetailsDialog({
 
             <div className="space-y-1.5">
               <Label className="text-xs font-bold text-slate-700">
-                Customer Pickup Code (optional for staff override)
+                Customer Pickup Code (Optional)
               </Label>
               <Input
                 placeholder="e.g. 123456"
@@ -653,9 +584,9 @@ export function OrderDetailsDialog({
             <Button
               onClick={confirmHandover}
               disabled={submitting}
-              className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
+              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs h-9 px-4 rounded-lg shadow-2xs"
             >
-              {submitting ? "Saving…" : "Confirm & Hand Over"}
+              {submitting ? "Saving…" : "Confirm Finished (Paid & Taken)"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -703,3 +634,4 @@ export function OrderDetailsDialog({
     </>
   );
 }
+

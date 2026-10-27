@@ -146,7 +146,7 @@ CREATE OR REPLACE VIEW core.v_receipts AS SELECT * FROM procurement.v_receipts;
 CREATE OR REPLACE VIEW core.v_supplier_dues AS SELECT * FROM procurement.v_supplier_dues;
 
 -- Step 7: Permissions & Grants
-GRANT USAGE ON SCHEMA procurement TO svc_procurement, svc_core, svc_inventory, svc_catalog, svc_monolith, svc_worker_core, cartpilot_app, cp_system;
+GRANT USAGE, CREATE ON SCHEMA procurement TO svc_procurement, svc_core, svc_inventory, svc_catalog, svc_monolith, svc_worker_core, cartpilot_app, cp_system, cp_migrator;
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA procurement TO svc_procurement, cartpilot_app, cp_system, cp_migrator, svc_worker_core;
 GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA procurement TO svc_procurement, cartpilot_app, cp_system, cp_migrator, svc_worker_core;
 

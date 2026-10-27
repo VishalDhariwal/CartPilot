@@ -144,7 +144,8 @@ CREATE OR REPLACE VIEW core.v_returns AS
 SELECT * FROM pos.v_returns;
 
 -- Step 7: Grants & Permissions
-GRANT USAGE ON SCHEMA pos TO 
+GRANT USAGE, CREATE ON SCHEMA pos TO 
+    cp_migrator,
     svc_pos, 
     svc_monolith, 
     svc_core, 
@@ -153,10 +154,10 @@ GRANT USAGE ON SCHEMA pos TO
     cartpilot_copilot,
     cartpilot_copilot_owner;
 
-GRANT ALL ON ALL TABLES IN SCHEMA pos TO svc_pos, cp_system, svc_monolith, cartpilot_app;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA pos TO svc_pos, cp_system, svc_monolith, cartpilot_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA pos GRANT ALL ON TABLES TO svc_pos, cp_system;
-ALTER DEFAULT PRIVILEGES IN SCHEMA pos GRANT ALL ON SEQUENCES TO svc_pos, cp_system;
+GRANT ALL ON ALL TABLES IN SCHEMA pos TO svc_pos, cp_system, svc_monolith, cartpilot_app, cp_migrator;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA pos TO svc_pos, cp_system, svc_monolith, cartpilot_app, cp_migrator;
+ALTER DEFAULT PRIVILEGES IN SCHEMA pos GRANT ALL TABLES TO svc_pos, cp_system, cp_migrator;
+ALTER DEFAULT PRIVILEGES IN SCHEMA pos GRANT ALL SEQUENCES TO svc_pos, cp_system, cp_migrator;
 
 GRANT SELECT ON pos.v_sales, pos.v_sale_lines, pos.v_returns TO 
     svc_core, 

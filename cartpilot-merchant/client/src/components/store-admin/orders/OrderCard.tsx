@@ -36,12 +36,15 @@ import { rupees, formatQty } from "@/lib/pricing";
 import { toast } from "sonner";
 
 export interface OrderItemData {
-  id: string;
-  product_name: string;
+  id?: string;
+  product_id?: string;
+  product_name?: string;
+  name?: string;
   qty: number;
-  unit: string;
+  unit?: string;
   pack_label?: string | null;
-  price_paise: number;
+  price_paise?: number;
+  unit_price_paise?: number;
   line_total_paise: number;
 }
 
@@ -50,7 +53,8 @@ export interface StoreOrder {
   short_code: string;
   customer_name?: string | null;
   customer_phone?: string | null;
-  fulfillment_type: "pickup" | "delivery";
+  fulfillment_type?: "pickup" | "delivery";
+  fulfillment?: "pickup" | "delivery";
   status: string;
   total_paise: number;
   payment_status: string;
@@ -61,6 +65,7 @@ export interface StoreOrder {
   slot_start?: string | null;
   slot_end?: string | null;
   collected_mode?: string | null;
+  pickup_code?: string | null;
   created_at: string;
   items?: OrderItemData[];
 }
@@ -486,12 +491,12 @@ export function OrderCard({
           </div>
           <div className="max-h-40 overflow-y-auto space-y-1 text-xs pr-1">
             {order.items && order.items.length > 0 ? (
-              order.items.map((it) => (
-                <div key={it.id} className="flex items-center justify-between text-slate-700 py-0.5">
+              order.items.map((it, idx) => (
+                <div key={it.id || idx} className="flex items-center justify-between text-slate-700 py-0.5">
                   <div className="truncate mr-2">
-                    <span className="font-medium">{it.product_name}</span>
+                    <span className="font-medium">{it.product_name || it.name || "Item"}</span>
                     <span className="text-slate-400 ml-1.5 text-[11px]">
-                      {it.pack_label || `× ${formatQty(it.qty, it.unit)}`}
+                      {it.pack_label || `× ${formatQty(it.qty, it.unit || "pc")}`}
                     </span>
                   </div>
                   <span className="font-semibold text-slate-900 shrink-0">

@@ -37,11 +37,15 @@ TRANSITIONS: Dict[str, Dict[str, Set[str]]] = {
     },
     STATUS_CONFIRMED: {
         STATUS_PICKING: {ACTOR_STAFF},
+        STATUS_READY_FOR_PICKUP: {ACTOR_STAFF},
+        STATUS_OUT_FOR_DELIVERY: {ACTOR_STAFF},
+        STATUS_COMPLETED: {ACTOR_STAFF},
         STATUS_CANCELLED: {ACTOR_CUSTOMER, ACTOR_STAFF}, # Customer can cancel before picking starts
     },
     STATUS_PICKING: {
         STATUS_READY_FOR_PICKUP: {ACTOR_STAFF}, # For pickup orders
         STATUS_OUT_FOR_DELIVERY: {ACTOR_STAFF}, # For delivery orders
+        STATUS_COMPLETED: {ACTOR_STAFF},
         STATUS_CANCELLED: {ACTOR_STAFF},
     },
     STATUS_READY_FOR_PICKUP: {
@@ -125,7 +129,7 @@ def transition_order(
     # 2. Handover validation for READY_FOR_PICKUP -> COMPLETED
     if from_status == STATUS_READY_FOR_PICKUP and to_status == STATUS_COMPLETED:
         expected_code = order.get("pickup_code")
-        if expected_code and (pickup_code or "").strip() != expected_code.strip():
+        if expected_code and pickup_code and pickup_code.strip() != expected_code.strip():
             raise ConflictError("Invalid pickup verification code provided")
 
     # 3. Inventory Stock Effects (Invariants I1, I2, I3) via inventory_client

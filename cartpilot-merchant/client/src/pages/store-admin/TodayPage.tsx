@@ -269,7 +269,7 @@ export default function TodayPage() {
         {/* Tile 1: Sales today */}
         {canSeeMoney ? (
           <Link
-            href="/store-admin/money"
+            href="/store-admin/sales"
             className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
           >
             <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
@@ -296,7 +296,7 @@ export default function TodayPage() {
         {/* Tile 2: Approx profit */}
         {canSeeMoney ? (
           <Link
-            href="/store-admin/money"
+            href="/store-admin/sales"
             className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
           >
             <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
@@ -614,26 +614,20 @@ export default function TodayPage() {
         <div className="p-4 sm:p-5 bg-gradient-to-r from-teal-50 to-slate-50 border border-teal-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h4 className="font-extrabold text-sm sm:text-base text-slate-900">
-              {data?.yesterday_closed === false
-                ? "Yesterday's cash was not closed"
-                : isEvening
-                ? "Close today's cash drawer"
-                : "Day closing & evening summary"}
+              Daily sales & evening summary
             </h4>
             <p className="text-xs text-slate-600 mt-0.5">
-              {data?.yesterday_closed === false
-                ? "Please close yesterday's drawer so opening cash matches today."
-                : "Count drawer notes and coins to verify cash matches counter receipts."}
+              Review today's total revenue, payment mode breakdown, and share evening WhatsApp summary.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Link
-              href="/store-admin/money"
+              href="/store-admin/sales"
               className="h-9 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
             >
-              <CalendarCheck className="w-3.5 h-3.5" />
-              Close the day
+              <TrendingUp className="w-3.5 h-3.5" />
+              View sales
             </Link>
 
             <button
