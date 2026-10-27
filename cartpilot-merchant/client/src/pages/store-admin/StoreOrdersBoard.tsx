@@ -5,8 +5,6 @@ import {
   MessageCircle,
   ChevronDown,
   AlertTriangle,
-  List,
-  LayoutGrid,
   Eye,
   Package,
   ShoppingBag,
@@ -29,7 +27,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { OrderCard, STAGE, type StoreOrder } from "@/components/store-admin/orders/OrderCard";
+import { STAGE, type StoreOrder } from "@/components/store-admin/orders/OrderCard";
 import { OrderDetailsDialog } from "@/components/store-admin/orders/OrderDetailsDialog";
 import { rupees } from "@/lib/pricing";
 
@@ -54,8 +52,10 @@ interface IssueItem {
 const POLL_MS = 8000;
 const NEW_HIGHLIGHT_MS = 20000;
 
-const stageRank = (s: string) =>
-  s === "CONFIRMED" || s === "RESERVED" ? 0 : s === "PICKING" ? 1 : s === "READY_FOR_PICKUP" || s === "OUT_FOR_DELIVERY" ? 2 : 3;
+const isOrderReady = (s: string) =>
+  s === "READY_FOR_PICKUP" || s === "OUT_FOR_DELIVERY";
+
+const stageRank = (s: string) => (isOrderReady(s) ? 1 : 0);
 
 const ISSUE_KIND: Record<string, string> = {
   missing_item: "Missing item",
@@ -109,14 +109,22 @@ export default function StoreOrdersBoard() {
   const [resolveNote, setResolveNote] = useState("");
   const [savingIssue, setSavingIssue] = useState(false);
 
-  const [doneOpen, setDoneOpen] = useState(false);
-  const [doneOrders, setDoneOrders] = useState<StoreOrder[]>([]);
-  const [viewMode, setViewMode] = useState<"table" | "cards">("table");
   const [selectedOrder, setSelectedOrder] = useState<StoreOrder | null>(null);
-  const [stageFilter, setStageFilter] = useState<string | null>(null);
+  const [stageFilter, setStageFilter] = useState<"new" | "ready" | null>(null);
+  const [livePage, setLivePage] = useState(1);
+  const [liveLimit, setLiveLimit] = useState(10);
   const [quickFinishOrder, setQuickFinishOrder] = useState<StoreOrder | null>(null);
   const [quickCollectedMode, setQuickCollectedMode] = useState<"cash" | "upi" | "card">("cash");
   const [submittingFinish, setSubmittingFinish] = useState(false);
+
+  // Completed / previous orders table state
+  const [completedOrders, setCompletedOrders] = useState<StoreOrder[]>([]);
+  const [completedTotal, setCompletedTotal] = useState(0);
+  const [completedLoading, setCompletedLoading] = useState(false);
+  const [completedPage, setCompletedPage] = useState(1);
+  const [completedLimit, setCompletedLimit] = useState(10);
+  const [completedSearch, setCompletedSearch] = useState("");
+  const [debouncedCompletedSearch, setDebouncedCompletedSearch] = useState("");
 
   const knownIds = useRef<Set<string> | null>(null);
 
@@ -162,17 +170,38 @@ export default function StoreOrdersBoard() {
     }
   }, [storeId]);
 
-  const loadDone = useCallback(async () => {
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedCompletedSearch(completedSearch.trim());
+      setCompletedPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [completedSearch]);
+
+  const loadCompletedOrders = useCallback(async () => {
     if (!storeId) return;
+    setCompletedLoading(true);
     try {
-      const res = await platformApi.getStoreOrders(storeId, { tab: "done_today" });
-      const doneList: StoreOrder[] = res.orders || [];
-      setDoneOrders(doneList);
-      setSelectedOrder((prev) => (prev ? doneList.find((o) => o.id === prev.id) || prev : null));
+      const res = await platformApi.getStoreOrders(storeId, {
+        tab: "completed",
+        search: debouncedCompletedSearch || undefined,
+        page: completedPage,
+        limit: completedLimit,
+      });
+      const list: StoreOrder[] = res.orders || [];
+      setCompletedOrders(list);
+      setCompletedTotal(res.total ?? list.length);
+      setSelectedOrder((prev) => (prev ? list.find((o) => o.id === prev.id) || prev : null));
     } catch {
       /* ignore */
+    } finally {
+      setCompletedLoading(false);
     }
-  }, [storeId]);
+  }, [storeId, debouncedCompletedSearch, completedPage, completedLimit]);
+
+  useEffect(() => {
+    loadCompletedOrders();
+  }, [loadCompletedOrders]);
 
   useEffect(() => {
     knownIds.current = null;
@@ -191,10 +220,6 @@ export default function StoreOrdersBoard() {
     loadActive();
   }, [waitingCount, loadActive]);
 
-  useEffect(() => {
-    if (doneOpen) loadDone();
-  }, [doneOpen, loadDone]);
-
   // keep "7 min ago" labels ticking
   useEffect(() => {
     const t = setInterval(() => setTick((n) => n + 1), 30000);
@@ -203,7 +228,7 @@ export default function StoreOrdersBoard() {
 
   // ---- actions
   const afterChange = async () => {
-    await Promise.all([loadActive(), refreshInbox(), doneOpen ? loadDone() : Promise.resolve()]);
+    await Promise.all([loadActive(), refreshInbox(), loadCompletedOrders()]);
   };
 
   const handleTransition = async (orderId: string, nextStatus: string, payload: any = {}) => {
@@ -314,10 +339,9 @@ export default function StoreOrdersBoard() {
   const cleanDigits = q.replace(/\D/g, "");
   const matches = (o: StoreOrder) => {
     if (stageFilter) {
-      const r = stageRank(o.status);
-      if (stageFilter === "new" && r !== 0) return false;
-      if (stageFilter === "packing" && r !== 1) return false;
-      if (stageFilter === "ready" && r !== 2) return false;
+      const ready = isOrderReady(o.status);
+      if (stageFilter === "new" && ready) return false;
+      if (stageFilter === "ready" && !ready) return false;
     }
     if (!q) return true;
     const matchCode = (o.short_code || o.id || "").toLowerCase().includes(q);
@@ -343,13 +367,20 @@ export default function StoreOrdersBoard() {
     [orders, q, stageFilter]
   );
 
+  useEffect(() => {
+    setLivePage(1);
+  }, [q, stageFilter]);
+
+  const paginatedQueue = useMemo(() => {
+    const start = (livePage - 1) * liveLimit;
+    return queue.slice(start, start + liveLimit);
+  }, [queue, livePage, liveLimit]);
+
   const counts = useMemo(() => {
-    const c = { new: 0, packing: 0, ready: 0 };
+    const c = { new: 0, ready: 0 };
     orders.forEach((o) => {
-      const r = stageRank(o.status);
-      if (r === 0) c.new++;
-      else if (r === 1) c.packing++;
-      else if (r === 2) c.ready++;
+      if (isOrderReady(o.status)) c.ready++;
+      else c.new++;
     });
     return c;
   }, [orders]);
@@ -357,112 +388,98 @@ export default function StoreOrdersBoard() {
   const secondsAgo = updatedAt ? Math.round((Date.now() - updatedAt) / 1000) : null;
 
   return (
-    <div className="space-y-5">
-      {/* Header: live status + counts as tags */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="space-y-6">
+      {/* Header: live status + stage filters + search */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        {/* Left: Live title & pulse status */}
         <div className="flex items-center gap-3">
-          <span className="relative flex h-3 w-3">
+          <span className="relative flex h-3 w-3 shrink-0">
             <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
             <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-500" />
           </span>
           <div>
-            <h1 className="text-2xl font-display font-extrabold text-slate-900 tracking-tight leading-none">Live orders</h1>
+            <h1 className="text-2xl font-display font-extrabold text-slate-900 tracking-tight leading-none">
+              Live orders
+            </h1>
             <p className="text-xs text-slate-500 mt-1">
               {secondsAgo === null ? "Connecting…" : secondsAgo < 10 ? "Updated just now" : `Updated ${secondsAgo}s ago`}
               {" · "}new orders appear here automatically
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {/* View Mode Switcher */}
-          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-            <button
-              type="button"
-              onClick={() => setViewMode("table")}
-              title="Table view"
-              className={`p-1.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-all ${
-                viewMode === "table"
-                  ? "bg-white shadow-xs text-slate-900"
-                  : "text-slate-500 hover:text-slate-700"
-              }`}
-            >
-              <List className="w-4 h-4" />
-              <span className="hidden sm:inline">Table</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("cards")}
-              title="Cards view"
-              className={`p-1.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-all ${
-                viewMode === "cards"
-                  ? "bg-white shadow-xs text-slate-900"
-                  : "text-slate-500 hover:text-slate-700"
-              }`}
-            >
-              <LayoutGrid className="w-4 h-4" />
-              <span className="hidden sm:inline">Cards</span>
-            </button>
-          </div>
 
-          <div className="flex items-center gap-1.5 text-xs font-semibold">
+        {/* Right: Stage filters + Search input */}
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+          {/* Stage Filter Segmented Group (only New and Ready for incoming orders) */}
+          <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 gap-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setStageFilter(null)}
+              className={`px-3 py-1.5 rounded-lg transition-all ${
+                stageFilter === null
+                  ? "bg-white text-slate-900 shadow-xs font-bold"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              All ({orders.length})
+            </button>
             <button
               type="button"
               onClick={() => setStageFilter((f) => (f === "new" ? null : "new"))}
-              className={`px-2.5 py-1 rounded-full cursor-pointer transition-all ${
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all ${
                 stageFilter === "new"
-                  ? "ring-2 ring-rose-500 ring-offset-1 bg-rose-600 text-white font-bold"
-                  : counts.new
-                  ? "bg-rose-600 text-white hover:bg-rose-700"
-                  : "bg-slate-100 text-slate-500"
+                  ? "bg-rose-600 text-white shadow-xs font-bold"
+                  : counts.new > 0
+                  ? "text-rose-700 bg-rose-50 hover:bg-rose-100"
+                  : "text-slate-400 hover:text-slate-600"
               }`}
             >
-              {counts.new} new
-            </button>
-            <button
-              type="button"
-              onClick={() => setStageFilter((f) => (f === "packing" ? null : "packing"))}
-              className={`px-2.5 py-1 rounded-full cursor-pointer transition-all ${
-                stageFilter === "packing"
-                  ? "ring-2 ring-amber-500 ring-offset-1 bg-amber-500 text-white font-bold"
-                  : counts.packing
-                  ? "bg-amber-100 text-amber-900 hover:bg-amber-200"
-                  : "bg-slate-100 text-slate-500"
-              }`}
-            >
-              {counts.packing} packing
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  stageFilter === "new" ? "bg-white" : counts.new > 0 ? "bg-rose-500" : "bg-slate-300"
+                }`}
+              />
+              <span>{counts.new} new</span>
             </button>
             <button
               type="button"
               onClick={() => setStageFilter((f) => (f === "ready" ? null : "ready"))}
-              className={`px-2.5 py-1 rounded-full cursor-pointer transition-all ${
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all ${
                 stageFilter === "ready"
-                  ? "ring-2 ring-emerald-600 ring-offset-1 bg-emerald-700 text-white font-bold"
-                  : counts.ready
-                  ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
-                  : "bg-slate-100 text-slate-500"
+                  ? "bg-emerald-600 text-white shadow-xs font-bold"
+                  : counts.ready > 0
+                  ? "text-emerald-800 bg-emerald-50 hover:bg-emerald-100"
+                  : "text-slate-400 hover:text-slate-600"
               }`}
             >
-              {counts.ready} ready
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  stageFilter === "ready" ? "bg-white" : counts.ready > 0 ? "bg-emerald-500" : "bg-slate-300"
+                }`}
+              />
+              <span>{counts.ready} ready</span>
             </button>
-            {stageFilter && (
-              <button
-                type="button"
-                onClick={() => setStageFilter(null)}
-                className="text-xs text-slate-400 hover:text-slate-700 underline ml-1"
-              >
-                Clear
-              </button>
-            )}
           </div>
 
-          <div className="relative w-44 sm:w-60">
-            <Search className="absolute left-2.5 top-2.5 w-4 h-4 text-slate-400" />
+          {/* Search Box */}
+          <div className="relative w-full sm:w-60 md:w-64">
+            <Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 pointer-events-none" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search phone, name, order #..."
-              className="pl-8 h-9 text-xs sm:text-sm bg-white"
+              className="pl-9 pr-7 h-9 text-xs sm:text-sm bg-white border-slate-200 rounded-xl"
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                className="absolute right-2.5 top-2 text-xs text-slate-400 hover:text-slate-600 w-5 h-5 flex items-center justify-center rounded-full hover:bg-slate-100"
+                title="Clear search"
+              >
+                ✕
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -523,10 +540,13 @@ export default function StoreOrdersBoard() {
 
       {/* The queue */}
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="h-64 rounded-2xl bg-slate-100 animate-pulse" />
-          ))}
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-xs p-6 space-y-4">
+          <div className="h-6 bg-slate-100 rounded-md w-1/3 animate-pulse" />
+          <div className="space-y-3">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-10 bg-slate-50 rounded-lg animate-pulse" />
+            ))}
+          </div>
         </div>
       ) : queue.length === 0 ? (
         <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white py-20 text-center">
@@ -539,12 +559,12 @@ export default function StoreOrdersBoard() {
             {q ? "Try another order number or name." : "New online orders will pop up here and ring."}
           </p>
         </div>
-      ) : viewMode === "table" ? (
+      ) : (
         /* Table View (Scrollable) */
         <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto max-h-[380px] sm:max-h-[420px] overflow-y-auto relative scrollbar-thin">
             <table className="w-full text-sm text-left border-collapse min-w-[800px]">
-              <thead className="bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
+              <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200 shadow-2xs">
                 <tr>
                   <th className="py-3.5 px-4 font-semibold">Order</th>
                   <th className="py-3.5 px-3 font-semibold">Type</th>
@@ -557,7 +577,7 @@ export default function StoreOrdersBoard() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {queue.map((o) => {
+                {paginatedQueue.map((o) => {
                   const isNew = newIds.has(o.id);
                   const phoneRaw = o.customer_phone?.replace(/\D/g, "");
                   const phoneClean =
@@ -711,58 +731,288 @@ export default function StoreOrdersBoard() {
               </tbody>
             </table>
           </div>
-        </div>
-      ) : (
-        /* Cards View */
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
-          {queue.map((o) => (
-            <OrderCard
-              key={o.id}
-              order={o}
-              storeName={storeName}
-              onTransition={handleTransition}
-              onCancel={handleCancel}
-              isNew={newIds.has(o.id)}
-            />
-          ))}
+
+          {/* Pagination Footer for Live Orders Table */}
+          {queue.length > 0 && (
+            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
+              <div>
+                Showing{" "}
+                <span className="font-semibold text-slate-900">
+                  {Math.min((livePage - 1) * liveLimit + 1, queue.length)}
+                </span>
+                {" – "}
+                <span className="font-semibold text-slate-900">
+                  {Math.min(livePage * liveLimit, queue.length)}
+                </span>{" "}
+                of <span className="font-semibold text-slate-900">{queue.length}</span> live orders
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={livePage <= 1}
+                  onClick={() => setLivePage((p) => Math.max(1, p - 1))}
+                  className="h-8 px-3 text-xs font-semibold bg-white rounded-lg border-slate-300"
+                >
+                  Previous
+                </Button>
+                <span className="font-medium px-1">
+                  Page {livePage} of {Math.max(1, Math.ceil(queue.length / liveLimit))}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={livePage >= Math.ceil(queue.length / liveLimit)}
+                  onClick={() => setLivePage((p) => p + 1)}
+                  className="h-8 px-3 text-xs font-semibold bg-white rounded-lg border-slate-300"
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Done today (collapsed) */}
-      <div className="rounded-2xl border border-slate-200 bg-white">
-        <button
-          type="button"
-          onClick={() => setDoneOpen((v) => !v)}
-          className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-slate-700"
-        >
-          <span>Done today{doneOpen ? ` (${doneOrders.length})` : ""}</span>
-          <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${doneOpen ? "rotate-180" : ""}`} />
-        </button>
-        {doneOpen && (
-          <ul className="divide-y divide-slate-100 border-t border-slate-100">
-            {doneOrders.length === 0 && <li className="px-4 py-6 text-center text-sm text-slate-400">Nothing finished yet today.</li>}
-            {doneOrders.map((o) => (
-              <li
-                key={o.id}
-                onClick={() => setSelectedOrder(o)}
-                className="px-4 py-2.5 flex items-center gap-3 text-sm hover:bg-slate-50 cursor-pointer transition-colors"
+      {/* Previous / Completed Orders Table */}
+      <div className="space-y-3 pt-6 border-t border-slate-200">
+        {/* Section Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-display font-extrabold text-slate-900 tracking-tight">
+              Previous orders
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              History of all completed and past orders ({completedTotal.toLocaleString("en-IN")} total)
+            </p>
+          </div>
+
+          {/* Search bar for past orders */}
+          <div className="relative w-full sm:w-64">
+            <Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 pointer-events-none" />
+            <Input
+              value={completedSearch}
+              onChange={(e) => setCompletedSearch(e.target.value)}
+              placeholder="Search previous orders..."
+              className="pl-9 pr-7 h-9 text-xs sm:text-sm bg-white border-slate-200 rounded-xl"
+            />
+            {completedSearch && (
+              <button
+                type="button"
+                onClick={() => setCompletedSearch("")}
+                className="absolute right-2.5 top-2 text-xs text-slate-400 hover:text-slate-600 w-5 h-5 flex items-center justify-center rounded-full hover:bg-slate-100"
+                title="Clear search"
               >
-                <span className="font-mono font-bold text-slate-900 w-16">#{o.short_code}</span>
-                <span className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded-full ${STAGE[o.status]?.tag || "bg-slate-100 text-slate-600"}`}>
-                  {STAGE[o.status]?.label || o.status}
+                ✕
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Scrollable Table Container */}
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+          <div className="overflow-x-auto max-h-[380px] sm:max-h-[420px] overflow-y-auto relative scrollbar-thin">
+            <table className="w-full text-sm text-left border-collapse min-w-[800px]">
+              <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200 shadow-2xs">
+                <tr>
+                  <th className="py-3.5 px-4 font-semibold">Order</th>
+                  <th className="py-3.5 px-3 font-semibold">Type</th>
+                  <th className="py-3.5 px-3 font-semibold">Customer</th>
+                  <th className="py-3.5 px-3 font-semibold">Items</th>
+                  <th className="py-3.5 px-3 font-semibold text-right">Bill Total</th>
+                  <th className="py-3.5 px-3 font-semibold text-center">Payment</th>
+                  <th className="py-3.5 px-3 font-semibold text-center">Date & Time</th>
+                  <th className="py-3.5 px-4 font-semibold text-right">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {completedLoading ? (
+                  <tr>
+                    <td colSpan={8} className="py-12 text-center text-sm text-slate-400">
+                      <div className="flex items-center justify-center gap-2">
+                        <div className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-slate-700 animate-spin" />
+                        <span>Loading previous orders…</span>
+                      </div>
+                    </td>
+                  </tr>
+                ) : completedOrders.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-12 text-center text-sm text-slate-400">
+                      {completedSearch ? "No previous orders match your search." : "No previous orders yet."}
+                    </td>
+                  </tr>
+                ) : (
+                  completedOrders.map((o) => {
+                    const phoneRaw = o.customer_phone?.replace(/\D/g, "");
+                    const phoneClean =
+                      phoneRaw && phoneRaw.length === 10
+                        ? `91${phoneRaw}`
+                        : phoneRaw && phoneRaw.length === 12 && phoneRaw.startsWith("91")
+                        ? phoneRaw
+                        : "";
+                    const itemCount = o.items?.length || 0;
+                    const isCancelled = o.status === "CANCELLED" || o.status === "EXPIRED";
+
+                    return (
+                      <tr
+                        key={o.id}
+                        onClick={() => setSelectedOrder(o)}
+                        className="hover:bg-slate-50/80 cursor-pointer transition-colors group"
+                      >
+                        {/* Order # */}
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <span className="font-mono text-sm font-bold text-slate-900 group-hover:text-slate-700 transition-colors">
+                            #{o.short_code}
+                          </span>
+                        </td>
+
+                        {/* Type */}
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-md inline-flex items-center gap-1 bg-slate-100 text-slate-700 border border-slate-200">
+                            {(o.fulfillment_type || (o as any).fulfillment) === "delivery" ? (
+                              <>
+                                <Truck className="w-3 h-3" /> Delivery
+                              </>
+                            ) : (
+                              <>
+                                <ShoppingBag className="w-3 h-3" /> Pickup
+                              </>
+                            )}
+                          </span>
+                        </td>
+
+                        {/* Customer */}
+                        <td className="py-3.5 px-3">
+                          <div className="flex items-center justify-between gap-2 max-w-[210px]">
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 truncate">
+                                {o.customer_name || "Customer"}
+                              </div>
+                              <div className="font-mono text-xs text-slate-500 mt-0.5">
+                                {formatPhoneDisplay(o.customer_phone)}
+                              </div>
+                            </div>
+                            {phoneRaw && (
+                              <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                <a
+                                  href={`tel:${phoneRaw}`}
+                                  title="Call customer"
+                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors"
+                                >
+                                  <Phone className="w-3.5 h-3.5" />
+                                </a>
+                                <a
+                                  href={`https://wa.me/${phoneClean}?text=${encodeURIComponent(
+                                    `Namaste ${o.customer_name || ""}, regarding your order #${o.short_code} from ${storeName}.`
+                                  )}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title="WhatsApp customer"
+                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-100 border border-slate-200 transition-colors"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                </a>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Items */}
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          <span className="font-semibold text-slate-800 text-xs">
+                            {itemCount} {itemCount === 1 ? "item" : "items"}
+                          </span>
+                        </td>
+
+                        {/* Bill Total */}
+                        <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                          <div className="font-display font-bold text-slate-900">
+                            {rupees(o.total_paise)}
+                          </div>
+                        </td>
+
+                        {/* Payment Mode */}
+                        <td className="py-3.5 px-3 text-center whitespace-nowrap">
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-md uppercase bg-slate-100 text-slate-700 border border-slate-200">
+                            {o.collected_mode || o.payment_status || "Paid"}
+                          </span>
+                        </td>
+
+                        {/* Date & Time */}
+                        <td className="py-3.5 px-3 text-center whitespace-nowrap text-xs text-slate-500 font-medium">
+                          {new Date(o.created_at).toLocaleDateString("en-IN", {
+                            day: "numeric",
+                            month: "short",
+                          })}
+                          {", "}
+                          {new Date(o.created_at).toLocaleTimeString("en-IN", {
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })}
+                        </td>
+
+                        {/* View Details */}
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setSelectedOrder(o)}
+                            className="h-8 px-2.5 text-xs font-semibold text-slate-700 border-slate-200 hover:bg-slate-100 gap-1 rounded-lg"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>View</span>
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Pagination Footer */}
+          {completedTotal > 0 && (
+            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
+              <div>
+                Showing{" "}
+                <span className="font-semibold text-slate-900">
+                  {Math.min((completedPage - 1) * completedLimit + 1, completedTotal)}
                 </span>
-                <span className="flex-1 min-w-0 truncate text-slate-700">{o.customer_name || "Customer"}</span>
-                <span className="tabular-nums font-semibold text-slate-900">{rupees(o.total_paise)}</span>
-                <span className="text-xs text-slate-400 w-16 text-right">
-                  {new Date(o.created_at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}
-                </span>
-                <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-slate-500">
-                  <Eye className="w-3 h-3" />
+                {" – "}
+                <span className="font-semibold text-slate-900">
+                  {Math.min(completedPage * completedLimit, completedTotal)}
+                </span>{" "}
+                of <span className="font-semibold text-slate-900">{completedTotal}</span> orders
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={completedPage <= 1 || completedLoading}
+                  onClick={() => setCompletedPage((p) => Math.max(1, p - 1))}
+                  className="h-8 px-3 text-xs font-semibold bg-white rounded-lg border-slate-300"
+                >
+                  Previous
                 </Button>
-              </li>
-            ))}
-          </ul>
-        )}
+                <span className="font-medium px-1">
+                  Page {completedPage} of {Math.max(1, Math.ceil(completedTotal / completedLimit))}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={completedPage >= Math.ceil(completedTotal / completedLimit) || completedLoading}
+                  onClick={() => setCompletedPage((p) => p + 1)}
+                  className="h-8 px-3 text-xs font-semibold bg-white rounded-lg border-slate-300"
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Quick Finish & Collect Modal */}

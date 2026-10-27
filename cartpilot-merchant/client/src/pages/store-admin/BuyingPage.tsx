@@ -6,6 +6,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   X,
   Phone,
   MessageCircle,
@@ -137,11 +138,11 @@ export default function BuyingPage() {
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [loadingSuppliers, setLoadingSuppliers] = useState(false);
 
-  // Search filters & Pagination
+  // Search filters & Pagination / Load More
   const [placedSearch, setPlacedSearch] = useState("");
   const [historySearch, setHistorySearch] = useState("");
-  const [placedPage, setPlacedPage] = useState(1);
-  const [historyPage, setHistoryPage] = useState(1);
+  const [placedVisibleCount, setPlacedVisibleCount] = useState(PAGE_SIZE);
+  const [historyVisibleCount, setHistoryVisibleCount] = useState(PAGE_SIZE);
 
   // ---------------------------------------------------------------------------
   // Modal 1: Mark as Purchased & Save Unit Prices
@@ -502,10 +503,13 @@ export default function BuyingPage() {
   }, [expectedOrders, placedSearch]);
 
   const placedTotalPages = Math.max(1, Math.ceil(filteredPlacedOrders.length / PAGE_SIZE));
+  const placedCurrentPage = Math.min(
+    placedTotalPages,
+    Math.max(1, Math.ceil(Math.min(placedVisibleCount, filteredPlacedOrders.length) / PAGE_SIZE))
+  );
   const paginatedPlacedOrders = useMemo(() => {
-    const start = (placedPage - 1) * PAGE_SIZE;
-    return filteredPlacedOrders.slice(start, start + PAGE_SIZE);
-  }, [filteredPlacedOrders, placedPage]);
+    return filteredPlacedOrders.slice(0, placedVisibleCount);
+  }, [filteredPlacedOrders, placedVisibleCount]);
 
   // Filter & Pagination for Table 2 (History Orders)
   const filteredHistoryOrders = useMemo(() => {
@@ -519,10 +523,13 @@ export default function BuyingPage() {
   }, [receivedGoods, historySearch]);
 
   const historyTotalPages = Math.max(1, Math.ceil(filteredHistoryOrders.length / PAGE_SIZE));
+  const historyCurrentPage = Math.min(
+    historyTotalPages,
+    Math.max(1, Math.ceil(Math.min(historyVisibleCount, filteredHistoryOrders.length) / PAGE_SIZE))
+  );
   const paginatedHistoryOrders = useMemo(() => {
-    const start = (historyPage - 1) * PAGE_SIZE;
-    return filteredHistoryOrders.slice(start, start + PAGE_SIZE);
-  }, [filteredHistoryOrders, historyPage]);
+    return filteredHistoryOrders.slice(0, historyVisibleCount);
+  }, [filteredHistoryOrders, historyVisibleCount]);
 
   // Catalog filtered items for order picker
   const filteredCatalogForPicker = useMemo(() => {
@@ -605,7 +612,7 @@ export default function BuyingPage() {
                 value={placedSearch}
                 onChange={(e) => {
                   setPlacedSearch(e.target.value);
-                  setPlacedPage(1);
+                  setPlacedVisibleCount(PAGE_SIZE);
                 }}
                 className="h-8 pl-8 text-xs bg-slate-50 border-slate-200"
               />
@@ -613,10 +620,10 @@ export default function BuyingPage() {
           </div>
         </div>
 
-        {/* Scrollable Table Content */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left min-w-[760px]">
-            <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+        {/* Scrollable Table Content with Sticky Header */}
+        <div className="overflow-x-auto max-h-[380px] overflow-y-auto relative scrollbar-thin">
+          <table className="w-full text-xs text-left min-w-[760px] border-collapse">
+            <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs text-slate-600 font-semibold border-b border-slate-200 shadow-2xs">
               <tr>
                 <th className="py-2.5 px-4">Order # & Date</th>
                 <th className="py-2.5 px-4">Supplier</th>
@@ -706,36 +713,53 @@ export default function BuyingPage() {
           </table>
         </div>
 
-        {/* Table 1 Pagination */}
+        {/* Table 1 Pagination & Load More */}
         {filteredPlacedOrders.length > 0 && (
-          <div className="p-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-xs text-slate-500">
+          <div className="p-3 border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
             <div>
-              Showing {Math.min((placedPage - 1) * PAGE_SIZE + 1, filteredPlacedOrders.length)} to{" "}
-              {Math.min(placedPage * PAGE_SIZE, filteredPlacedOrders.length)} of {filteredPlacedOrders.length} orders
+              Showing {Math.min(placedVisibleCount, filteredPlacedOrders.length)} of {filteredPlacedOrders.length} orders
             </div>
 
-            <div className="flex items-center gap-1">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={placedPage === 1}
-                onClick={() => setPlacedPage((p) => Math.max(1, p - 1))}
-                className="h-7 px-2 text-xs border-slate-200"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </Button>
-              <span className="px-2 font-medium">
-                {placedPage} / {placedTotalPages}
-              </span>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={placedPage === placedTotalPages}
-                onClick={() => setPlacedPage((p) => Math.min(placedTotalPages, p + 1))}
-                className="h-7 px-2 text-xs border-slate-200"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </Button>
+            <div className="flex items-center gap-3">
+              {placedVisibleCount < filteredPlacedOrders.length ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPlacedVisibleCount((prev) => prev + PAGE_SIZE)}
+                  className="h-7.5 px-3.5 text-xs font-semibold bg-white border-slate-300 text-slate-800 hover:bg-slate-100 shadow-2xs gap-1.5 rounded-lg"
+                >
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Load more</span>
+                </Button>
+              ) : (
+                <span className="text-[11px] text-slate-400 font-medium">All orders loaded</span>
+              )}
+
+              <div className="flex items-center gap-1 border-l border-slate-200 pl-3">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={placedVisibleCount <= PAGE_SIZE}
+                  onClick={() => setPlacedVisibleCount((prev) => Math.max(PAGE_SIZE, prev - PAGE_SIZE))}
+                  className="h-7 w-7 p-0 text-xs border-slate-200"
+                  title="Show fewer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </Button>
+                <span className="px-1.5 font-medium text-slate-600">
+                  {placedCurrentPage} / {placedTotalPages}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={placedVisibleCount >= filteredPlacedOrders.length}
+                  onClick={() => setPlacedVisibleCount((prev) => prev + PAGE_SIZE)}
+                  className="h-7 w-7 p-0 text-xs border-slate-200"
+                  title="Load next page"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </Button>
+              </div>
             </div>
           </div>
         )}
@@ -767,7 +791,7 @@ export default function BuyingPage() {
                 value={historySearch}
                 onChange={(e) => {
                   setHistorySearch(e.target.value);
-                  setHistoryPage(1);
+                  setHistoryVisibleCount(PAGE_SIZE);
                 }}
                 className="h-8 pl-8 text-xs bg-slate-50 border-slate-200"
               />
@@ -775,10 +799,10 @@ export default function BuyingPage() {
           </div>
         </div>
 
-        {/* Scrollable Table Content */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left min-w-[700px]">
-            <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+        {/* Scrollable Table Content with Sticky Header */}
+        <div className="overflow-x-auto max-h-[380px] overflow-y-auto relative scrollbar-thin">
+          <table className="w-full text-xs text-left min-w-[700px] border-collapse">
+            <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs text-slate-600 font-semibold border-b border-slate-200 shadow-2xs">
               <tr>
                 <th className="py-2.5 px-4">GRN # & Date</th>
                 <th className="py-2.5 px-4">Supplier</th>
@@ -831,36 +855,53 @@ export default function BuyingPage() {
           </table>
         </div>
 
-        {/* Table 2 Pagination */}
+        {/* Table 2 Pagination & Load More */}
         {filteredHistoryOrders.length > 0 && (
-          <div className="p-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-xs text-slate-500">
+          <div className="p-3 border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
             <div>
-              Showing {Math.min((historyPage - 1) * PAGE_SIZE + 1, filteredHistoryOrders.length)} to{" "}
-              {Math.min(historyPage * PAGE_SIZE, filteredHistoryOrders.length)} of {filteredHistoryOrders.length} orders
+              Showing {Math.min(historyVisibleCount, filteredHistoryOrders.length)} of {filteredHistoryOrders.length} orders
             </div>
 
-            <div className="flex items-center gap-1">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={historyPage === 1}
-                onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
-                className="h-7 px-2 text-xs border-slate-200"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </Button>
-              <span className="px-2 font-medium">
-                {historyPage} / {historyTotalPages}
-              </span>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={historyPage === historyTotalPages}
-                onClick={() => setHistoryPage((p) => Math.min(historyTotalPages, p + 1))}
-                className="h-7 px-2 text-xs border-slate-200"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </Button>
+            <div className="flex items-center gap-3">
+              {historyVisibleCount < filteredHistoryOrders.length ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setHistoryVisibleCount((prev) => prev + PAGE_SIZE)}
+                  className="h-7.5 px-3.5 text-xs font-semibold bg-white border-slate-300 text-slate-800 hover:bg-slate-100 shadow-2xs gap-1.5 rounded-lg"
+                >
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Load more</span>
+                </Button>
+              ) : (
+                <span className="text-[11px] text-slate-400 font-medium">All orders loaded</span>
+              )}
+
+              <div className="flex items-center gap-1 border-l border-slate-200 pl-3">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={historyVisibleCount <= PAGE_SIZE}
+                  onClick={() => setHistoryVisibleCount((prev) => Math.max(PAGE_SIZE, prev - PAGE_SIZE))}
+                  className="h-7 w-7 p-0 text-xs border-slate-200"
+                  title="Show fewer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </Button>
+                <span className="px-1.5 font-medium text-slate-600">
+                  {historyCurrentPage} / {historyTotalPages}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={historyVisibleCount >= filteredHistoryOrders.length}
+                  onClick={() => setHistoryVisibleCount((prev) => prev + PAGE_SIZE)}
+                  className="h-7 w-7 p-0 text-xs border-slate-200"
+                  title="Load next page"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </Button>
+              </div>
             </div>
           </div>
         )}

@@ -150,7 +150,7 @@ CREATE OR REPLACE VIEW core.v_items AS SELECT * FROM catalog.v_items;
 CREATE OR REPLACE VIEW core.v_price_history AS SELECT * FROM catalog.v_price_history;
 
 -- Step 7: Permissions & Grants
-GRANT USAGE, CREATE ON SCHEMA catalog TO svc_catalog, svc_core, svc_inventory, svc_monolith, svc_worker_core, cartpilot_app, cp_system, cp_migrator;
+GRANT USAGE ON SCHEMA catalog TO svc_catalog, svc_core, svc_inventory, svc_monolith, svc_worker_core, cartpilot_app, cp_system;
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA catalog TO svc_catalog, cartpilot_app, cp_system, cp_migrator;
 GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA catalog TO svc_catalog, cartpilot_app, cp_system, cp_migrator;
 

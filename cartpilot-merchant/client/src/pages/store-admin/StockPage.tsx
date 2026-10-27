@@ -30,6 +30,9 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  ShoppingCart,
+  ExternalLink,
+  MessageSquare,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -100,10 +103,26 @@ export default function StockPage() {
   // Item Panel Drawer
   const [selectedItem, setSelectedItem] = useState<any | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [panelTab, setPanelTab] = useState("details");
+  const [panelTab, setPanelTab] = useState<"prices" | "purchase">("prices");
   const [movements, setMovements] = useState<any[]>([]);
   const [batches, setBatches] = useState<any[]>([]);
   const [loadingMovements, setLoadingMovements] = useState(false);
+
+  // Suppliers & Direct Purchase Order Creation from Item Popup
+  const [suppliersList, setSuppliersList] = useState<any[]>([]);
+  const [loadingSuppliers, setLoadingSuppliers] = useState(false);
+  const [poSupplierId, setPoSupplierId] = useState("");
+  const [poQty, setPoQty] = useState("10");
+  const [poUnitCostRupees, setPoUnitCostRupees] = useState("");
+  const [poNotes, setPoNotes] = useState("");
+  const [submittingPo, setSubmittingPo] = useState(false);
+  const [poSuccessOrder, setPoSuccessOrder] = useState<any | null>(null);
+
+  // Quick inline supplier addition
+  const [showAddSupplierInline, setShowAddSupplierInline] = useState(false);
+  const [inlineSupName, setInlineSupName] = useState("");
+  const [inlineSupPhone, setInlineSupPhone] = useState("");
+  const [submittingInlineSup, setSubmittingInlineSup] = useState(false);
 
   // Fix Stock State
   const [fixMode, setFixMode] = useState<"counted" | "remove">("counted");
@@ -192,6 +211,28 @@ export default function StockPage() {
     loadStock();
   }, [loadStock]);
 
+  const loadSuppliers = useCallback(async () => {
+    if (!storeId) return;
+    setLoadingSuppliers(true);
+    try {
+      const res = await platformApi.getSuppliers(storeId);
+      const list = res?.suppliers || res || [];
+      const arr = Array.isArray(list) ? list : [];
+      setSuppliersList(arr);
+      if (arr.length > 0 && !poSupplierId) {
+        setPoSupplierId(arr[0].id);
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      setLoadingSuppliers(false);
+    }
+  }, [storeId, poSupplierId]);
+
+  useEffect(() => {
+    loadSuppliers();
+  }, [loadSuppliers]);
+
   // Reset page when filter or search changes
   useEffect(() => {
     setPage(1);
@@ -199,7 +240,7 @@ export default function StockPage() {
 
   const openItemPanel = async (item: any) => {
     setSelectedItem(item);
-    setPanelTab("details");
+    setPanelTab("prices");
     setFixQty("");
     setFixReason("Damaged");
     setEditPriceRupees(((item.price_paise || 0) / 100).toString());
@@ -217,6 +258,19 @@ export default function StockPage() {
       setEditMaxOnline(item.max_online_qty != null ? String(item.max_online_qty / f) : "");
     }
     setItemSkuInfo(null);
+    setPoSuccessOrder(null);
+    setShowAddSupplierInline(false);
+    setPoQty("10");
+    const defaultCost = item.cost_paise != null
+      ? ((item.cost_paise || 0) / 100).toFixed(2)
+      : item.price_paise
+      ? (((item.price_paise || 0) * 0.8) / 100).toFixed(2)
+      : "100.00";
+    setPoUnitCostRupees(defaultCost);
+    setPoNotes("");
+    if (suppliersList.length > 0 && !poSupplierId) {
+      setPoSupplierId(suppliersList[0].id);
+    }
     setPanelOpen(true);
 
     if (storeId) {
@@ -361,6 +415,113 @@ export default function StockPage() {
     }
   };
 
+  const handleCreatePurchaseOrder = async (sendWhatsApp: boolean = false) => {
+    if (!storeId || !selectedItem) return;
+    if (!poSupplierId) {
+      toast.error("Please choose a supplier to order from");
+      return;
+    }
+    const qty = parseFloat(poQty);
+    if (isNaN(qty) || qty <= 0) {
+      toast.error("Please enter a valid order quantity");
+      return;
+    }
+    const unitCost = parseFloat(poUnitCostRupees);
+    if (isNaN(unitCost) || unitCost < 0) {
+      toast.error("Please enter a valid unit purchase cost");
+      return;
+    }
+
+    setSubmittingPo(true);
+    try {
+      const supplier = suppliersList.find((s) => s.id === poSupplierId);
+      const unitCostPaise = Math.round(unitCost * 100);
+
+      // 1. Create Purchase Order in platform
+      const poRes = await platformApi.createPurchaseOrder(storeId, {
+        supplier_id: poSupplierId,
+        items: [
+          {
+            product_id: selectedItem.product_id,
+            order_qty: qty,
+            unit_cost_paise: unitCostPaise,
+          },
+        ],
+        notes: poNotes.trim() || `Restock order for ${selectedItem.name}`,
+      });
+
+      const poId = poRes?.po?.id || poRes?.id;
+      if (poId) {
+        try {
+          await platformApi.issuePurchaseOrder(storeId, poId);
+        } catch {
+          /* ignore */
+        }
+      }
+
+      const totalVal = Math.round(qty * unitCost);
+      toast.success(`Purchase order placed for ${formatQty(qty, selectedItem.unit)}`);
+      setPoSuccessOrder({
+        id: poId || `PO-${Date.now().toString().slice(-6)}`,
+        supplierName: supplier?.name || "Supplier",
+        qty,
+        unit: selectedItem.unit,
+        totalAmount: totalVal,
+      });
+
+      // 2. Open WhatsApp if requested
+      if (sendWhatsApp && supplier) {
+        const phoneClean = supplier.phone?.replace(/\D/g, "") || "";
+        const storeName = activeStore?.name || "Our Store";
+        const supplierName = supplier.name || "Supplier";
+        const itemLine = `• ${selectedItem.name}${selectedItem.sku ? ` (${selectedItem.sku})` : ""} – ${formatQty(qty, selectedItem.unit)} @ ₹${unitCost}`;
+        const msg = `Namaste ${supplierName},\nPlease send the following stock order for ${storeName}:\n\n${itemLine}\n\nTotal Estimated: ₹${totalVal}\nPlease confirm availability and delivery time.\n– ${storeName}`;
+
+        const url = phoneClean
+          ? `https://wa.me/${phoneClean.startsWith("91") ? phoneClean : "91" + phoneClean}?text=${encodeURIComponent(msg)}`
+          : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+        window.open(url, "_blank");
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Failed to create purchase order");
+    } finally {
+      setSubmittingPo(false);
+    }
+  };
+
+  const handleAddInlineSupplier = async () => {
+    if (!storeId) return;
+    if (!inlineSupName.trim()) {
+      toast.error("Supplier name is required");
+      return;
+    }
+    if (!inlineSupPhone.trim()) {
+      toast.error("Supplier phone number is required");
+      return;
+    }
+    setSubmittingInlineSup(true);
+    try {
+      const res = await platformApi.createSupplier(storeId, {
+        name: inlineSupName.trim(),
+        phone: inlineSupPhone.trim(),
+        active: true,
+      });
+      toast.success(`Supplier "${inlineSupName.trim()}" added`);
+      const newId = res?.id || res?.supplier?.id;
+      await loadSuppliers();
+      if (newId) {
+        setPoSupplierId(newId);
+      }
+      setShowAddSupplierInline(false);
+      setInlineSupName("");
+      setInlineSupPhone("");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to add supplier");
+    } finally {
+      setSubmittingInlineSup(false);
+    }
+  };
+
   const handleApplyFix = async () => {
     if (!storeId || !selectedItem) return;
     const qtyVal = parseFloat(fixQty);
@@ -440,33 +601,19 @@ export default function StockPage() {
             <Button
               size="sm"
               onClick={() => setAddItemOpen(true)}
-              className="h-9 text-xs font-bold gap-1 bg-emerald-600 hover:bg-emerald-700 text-white"
+              className="h-9 px-3.5 text-xs font-semibold gap-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-2xs transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
-              Add item
+              <span>Add item</span>
             </Button>
             <Button
               variant="outline"
               size="sm"
               onClick={() => setCsvImportOpen(true)}
-              className="h-9 text-xs font-bold gap-1"
+              className="h-9 px-3.5 text-xs font-semibold gap-1.5 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:text-slate-900 rounded-xl shadow-2xs transition-colors"
             >
-              <Upload className="w-3.5 h-3.5" />
-              Import Excel/CSV
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (selectedProductIds.length === 0) {
-                  setSelectedProductIds(items.map((i) => i.product_id));
-                }
-                setBulkPriceOpen(true);
-              }}
-              className="h-9 text-xs font-bold gap-1"
-            >
-              <DollarSign className="w-3.5 h-3.5" />
-              Change prices
+              <Upload className="w-3.5 h-3.5 text-slate-500" />
+              <span>Import Excel/CSV</span>
             </Button>
           </div>
         )}
@@ -647,7 +794,7 @@ export default function StockPage() {
           {/* Desktop Table View (Scrollable with Sticky Header) */}
           <div className="hidden md:block bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
             <div ref={tableContainerRef} className="overflow-x-auto max-h-[580px] overflow-y-auto relative scrollbar-thin">
-              <table className="w-full text-sm text-left border-collapse min-w-[850px]">
+              <table className="w-full text-sm text-left border-collapse min-w-[620px]">
                 <thead className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200 shadow-2xs">
                   <tr>
                     <th className="py-3 px-3 w-10 text-center">
@@ -659,31 +806,17 @@ export default function StockPage() {
                     </th>
                     <th className="py-3 px-4 font-semibold">Item & Brand</th>
                     <th className="py-3 px-3 font-semibold">SKU</th>
-                    <th className="py-3 px-3 font-semibold">Category</th>
                     <th className="py-3 px-3 font-semibold text-right">In Stock</th>
                     <th className="py-3 px-3 font-semibold text-right">Counter Price</th>
-                    <th className="py-3 px-3 font-semibold text-right">Online Price</th>
-                    {isOwnerOrManager && (
-                      <th className="py-3 px-3 font-semibold text-right">Cost Price</th>
-                    )}
                     <th className="py-3 px-3 font-semibold text-center">Online</th>
                     <th className="py-3 px-4 font-semibold text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {items.map((it) => {
-                    const isOutOfStock = it.on_hand <= 0;
-                    const isLow =
-                      it.availability_state === "few_left" ||
-                      (it.on_hand > 0 &&
-                        it.on_hand < (it.unit === "g" || it.unit === "ml" ? 5000 : 10));
                     const isSelected = selectedProductIds.includes(it.product_id);
                     const isLoose = it.unit === "g" || it.unit === "ml";
                     const unitLabel = isLoose ? (it.unit === "g" ? "kg" : "L") : "pc";
-                    const marginPct =
-                      it.price_paise && it.cost_paise != null
-                        ? Math.round(((it.price_paise - it.cost_paise) / it.price_paise) * 100)
-                        : null;
 
                     return (
                       <tr
@@ -726,68 +859,16 @@ export default function StockPage() {
                             <span className="text-slate-300 text-xs">—</span>
                           )}
                         </td>
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <Badge
-                            variant="outline"
-                            className="text-[11px] font-medium text-slate-600 bg-slate-50 border-slate-200"
-                          >
-                            {it.category_name || "General"}
-                          </Badge>
-                        </td>
                         <td className="py-3 px-3 text-right whitespace-nowrap">
                           <div className="font-extrabold font-mono text-sm text-slate-900">
                             {formatQty(it.on_hand, it.unit)}
-                          </div>
-                          <div className="flex items-center justify-end gap-1 mt-0.5">
-                            <span
-                              className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                isOutOfStock
-                                  ? "bg-rose-100 text-rose-800"
-                                  : isLow
-                                  ? "bg-amber-100 text-amber-900"
-                                  : "bg-emerald-50 text-emerald-800 border border-emerald-200/60"
-                              }`}
-                            >
-                              {isOutOfStock ? "Out of stock" : isLow ? "Running low" : "In stock"}
-                            </span>
-                            {it.nearest_expiry && (
-                              <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                                Exp: {String(it.nearest_expiry).slice(0, 10)}
-                              </span>
-                            )}
                           </div>
                         </td>
                         <td className="py-3 px-3 text-right whitespace-nowrap">
                           <div className="font-mono font-bold text-slate-900">
                             {rupees(it.price_paise)} / {unitLabel}
                           </div>
-                          {it.mrp_paise > 0 && (
-                            <div className="text-[11px] text-slate-400 line-through">
-                              MRP {rupees(it.mrp_paise)}
-                            </div>
-                          )}
                         </td>
-                        <td className="py-3 px-3 text-right whitespace-nowrap">
-                          {it.online_price_paise && it.online_price_paise !== it.price_paise ? (
-                            <span className="font-mono font-bold text-emerald-700">
-                              {rupees(it.online_price_paise)}
-                            </span>
-                          ) : (
-                            <span className="text-xs text-slate-400">Same as counter</span>
-                          )}
-                        </td>
-                        {isOwnerOrManager && (
-                          <td className="py-3 px-3 text-right whitespace-nowrap">
-                            <div className="font-mono text-slate-700 text-xs">
-                              {it.cost_paise != null ? rupees(it.cost_paise) : "—"}
-                            </div>
-                            {marginPct != null && (
-                              <span className="text-[10px] font-semibold text-emerald-600 block">
-                                {marginPct}% margin
-                              </span>
-                            )}
-                          </td>
-                        )}
                         <td className="py-3 px-3 text-center whitespace-nowrap">
                           <div
                             onClick={(e) => e.stopPropagation()}
@@ -864,17 +945,6 @@ export default function StockPage() {
                       <div className="text-sm font-extrabold font-mono text-slate-900">
                         {formatQty(it.on_hand, it.unit)}
                       </div>
-                      <span
-                        className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full mt-0.5 ${
-                          isOutOfStock
-                            ? "bg-rose-100 text-rose-800"
-                            : isLow
-                            ? "bg-amber-100 text-amber-900"
-                            : "bg-emerald-50 text-emerald-800"
-                        }`}
-                      >
-                        {isOutOfStock ? "Out of stock" : isLow ? "Running low" : "In stock"}
-                      </span>
                     </div>
                   </div>
 
@@ -885,11 +955,6 @@ export default function StockPage() {
                           ? `${rupees(it.price_paise)} / ${it.unit === "g" ? "kg" : "L"}`
                           : `${rupees(it.price_paise)} / pc`}
                       </span>
-                      {it.mrp_paise > 0 && (
-                        <span className="text-[11px] text-slate-400 line-through">
-                          MRP {rupees(it.mrp_paise)}
-                        </span>
-                      )}
                     </div>
 
                     <div
@@ -916,11 +981,6 @@ export default function StockPage() {
         /* Cards View (Scrollable) */
         <div className="bg-white border border-slate-200 rounded-2xl shadow-sm divide-y divide-slate-100 max-h-[580px] overflow-y-auto">
           {items.map((it) => {
-            const isOutOfStock = it.on_hand <= 0;
-            const isLow =
-              it.availability_state === "few_left" ||
-              (it.on_hand > 0 &&
-                it.on_hand < (it.unit === "g" || it.unit === "ml" ? 5000 : 10));
             return (
               <div
                 key={it.product_id}
@@ -949,16 +1009,6 @@ export default function StockPage() {
                         ? `${rupees(it.price_paise)} / ${it.unit === "g" ? "kg" : "L"}`
                         : `${rupees(it.price_paise)} / pc`}
                     </span>
-                    {it.mrp_paise > 0 && (
-                      <span className="text-[11px] text-slate-400 line-through">
-                        MRP {rupees(it.mrp_paise)}
-                      </span>
-                    )}
-                    {isOwnerOrManager && it.cost_paise != null && (
-                      <span className="text-[11px] text-slate-400">
-                        Cost: {rupees(it.cost_paise)}
-                      </span>
-                    )}
                   </div>
                 </div>
 
@@ -967,17 +1017,6 @@ export default function StockPage() {
                     <div className="text-sm font-extrabold font-mono text-slate-900">
                       {formatQty(it.on_hand, it.unit)}
                     </div>
-                    <span
-                      className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full mt-0.5 ${
-                        isOutOfStock
-                          ? "bg-rose-100 text-rose-800"
-                          : isLow
-                          ? "bg-amber-100 text-amber-900"
-                          : "bg-emerald-50 text-emerald-800"
-                      }`}
-                    >
-                      {isOutOfStock ? "Out of stock" : isLow ? "Running low" : "In stock"}
-                    </span>
                   </div>
 
                   <div
@@ -1175,87 +1214,134 @@ export default function StockPage() {
       {/* 9.1 (4) Item Panel Dialog Modal */}
       <Dialog open={panelOpen} onOpenChange={setPanelOpen}>
         <DialogContent className="w-full sm:max-w-2xl max-h-[88vh] p-0 flex flex-col overflow-hidden">
-          <DialogHeader className="p-4 border-b border-slate-100 bg-slate-50/50">
-            <DialogTitle className="text-base font-bold text-slate-900">
-              {selectedItem?.name}
-            </DialogTitle>
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {itemSkuInfo?.sku ? (
-                <>
-                  <span className="font-mono text-xs font-bold text-teal-900 bg-teal-50 border border-teal-200/80 px-2 py-0.5 rounded shadow-xs">
-                    {itemSkuInfo.sku}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 px-2 text-[11px] text-slate-600 hover:text-slate-900"
-                    onClick={() => {
-                      navigator.clipboard.writeText(itemSkuInfo.sku);
-                      toast.success("SKU copied to clipboard");
-                    }}
-                  >
-                    <Copy className="w-3 h-3 mr-1" />
-                    Copy
-                  </Button>
-                  {isOwnerOrManager && (
+          <DialogHeader className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/80 shrink-0">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pr-8">
+              <div className="min-w-0">
+                <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 truncate">
+                  {selectedItem?.name}
+                </DialogTitle>
+                <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-slate-500">
+                  {selectedItem?.brand && (
+                    <span className="font-semibold text-slate-700">{selectedItem.brand}</span>
+                  )}
+                  {selectedItem?.category_name && (
                     <>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-6 px-2 text-[11px]"
-                        onClick={() => {
-                          setNewSkuInput(itemSkuInfo.sku);
-                          setSkuEditReason("");
-                          setEditSkuOpen(true);
-                        }}
-                      >
-                        <Tag className="w-3 h-3 mr-1" />
-                        Edit SKU
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-6 px-2 text-[11px]"
-                        onClick={() => {
-                          setTargetFamilyInput(itemSkuInfo.family_id || itemSkuInfo.family_name || "");
-                          setMoveFamilyOpen(true);
-                        }}
-                      >
-                        <FolderInput className="w-3 h-3 mr-1" />
-                        Move Family
-                      </Button>
+                      <span>·</span>
+                      <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md font-semibold border border-slate-200">
+                        {selectedItem.category_name}
+                      </span>
                     </>
                   )}
-                </>
-              ) : (
-                <span className="text-[11px] text-slate-400 font-mono">No SKU assigned</span>
-              )}
+                  {selectedItem?.sku && (
+                    <>
+                      <span>·</span>
+                      <span className="font-mono text-teal-900 bg-teal-50 border border-teal-200/80 px-2 py-0.5 rounded font-bold">
+                        {selectedItem.sku}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
             </div>
-            <DialogDescription className="text-xs text-slate-500 pt-1">
-              Current stock: <strong>{selectedItem ? formatQty(selectedItem.on_hand, selectedItem.unit) : "—"}</strong>
-              {" · "}
-              Price: <strong>{selectedItem ? rupees(selectedItem.price_paise) : "—"}</strong>
-            </DialogDescription>
+
+            {/* Summary Highlights Strip (Category, In Stock & Expiry, Counter & MRP, Online Price, Cost Price) */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 border-t border-slate-200/80 mt-3 text-xs">
+              {/* Category */}
+              <div className="bg-white p-2.5 rounded-xl border border-slate-200">
+                <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Category</span>
+                <span className="font-bold text-slate-800 text-xs block truncate mt-0.5">
+                  {selectedItem?.category_name || "General"}
+                </span>
+                <span className="text-[10px] text-slate-400 font-medium block mt-0.5">
+                  {selectedItem?.brand || "Brand: —"}
+                </span>
+              </div>
+
+              {/* In Stock & Expiry */}
+              <div className="bg-white p-2.5 rounded-xl border border-slate-200">
+                <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">In Stock</span>
+                <div className="flex items-center gap-1.5 mt-0.5">
+                  <span className="font-extrabold font-mono text-slate-900 text-sm">
+                    {selectedItem ? formatQty(selectedItem.on_hand, selectedItem.unit) : "—"}
+                  </span>
+                  <span
+                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
+                      (selectedItem?.on_hand || 0) <= 0
+                        ? "bg-rose-100 text-rose-800"
+                        : (selectedItem?.on_hand || 0) < 10
+                        ? "bg-amber-100 text-amber-900"
+                        : "bg-emerald-100 text-emerald-800"
+                    }`}
+                  >
+                    {(selectedItem?.on_hand || 0) <= 0 ? "Out" : (selectedItem?.on_hand || 0) < 10 ? "Low" : "In stock"}
+                  </span>
+                </div>
+                {selectedItem?.nearest_expiry && (
+                  <span className="text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/70 px-1 py-0.2 rounded inline-block mt-1">
+                    Exp: {String(selectedItem.nearest_expiry).slice(0, 10)}
+                  </span>
+                )}
+              </div>
+
+              {/* Counter Price & MRP */}
+              <div className="bg-white p-2.5 rounded-xl border border-slate-200">
+                <span className="text-[10px] text-slate-400 font-bold uppercase block tracking-wider">Counter Price</span>
+                <span className="font-extrabold font-mono text-slate-900 text-sm block mt-0.5">
+                  {selectedItem ? rupees(selectedItem.price_paise) : "—"}
+                </span>
+                {selectedItem?.mrp_paise > 0 && (
+                  <span className="text-[10px] text-slate-400 line-through block mt-0.5">
+                    MRP {rupees(selectedItem.mrp_paise)}
+                  </span>
+                )}
+              </div>
+
+              {/* Online Price & Cost Price */}
+              <div className="bg-white p-2.5 rounded-xl border border-slate-200">
+                <span className="text-[10px] text-slate-400 font-bold uppercase block tracking-wider">Online & Cost</span>
+                <div className="flex items-center justify-between mt-0.5">
+                  <span className="text-[11px] text-slate-500">Online:</span>
+                  <span className="font-bold font-mono text-slate-900 text-xs">
+                    {selectedItem?.online_price_paise ? rupees(selectedItem.online_price_paise) : (selectedItem ? rupees(selectedItem.price_paise) : "—")}
+                  </span>
+                </div>
+                {isOwnerOrManager && (
+                  <div className="flex items-center justify-between mt-0.5">
+                    <span className="text-[11px] text-slate-500">Cost:</span>
+                    <span className="font-bold font-mono text-slate-700 text-xs">
+                      {selectedItem?.cost_paise != null ? rupees(selectedItem.cost_paise) : "—"}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
           </DialogHeader>
 
-          <Tabs value={panelTab} onValueChange={setPanelTab} className="flex-1 flex flex-col overflow-hidden">
-            <TabsList className="grid grid-cols-4 mx-4 mt-3 bg-slate-100 rounded-xl p-1">
-              <TabsTrigger value="details" className="text-xs font-bold">Details</TabsTrigger>
-              <TabsTrigger value="fix" className="text-xs font-bold">Fix stock</TabsTrigger>
-              <TabsTrigger value="history" className="text-xs font-bold">History</TabsTrigger>
-              <TabsTrigger value="batches" className="text-xs font-bold">Batches</TabsTrigger>
+          <Tabs value={panelTab} onValueChange={(v) => setPanelTab(v as any)} className="flex-1 flex flex-col overflow-hidden">
+            <TabsList className="grid grid-cols-2 mx-4 mt-3 bg-slate-100 rounded-xl p-1">
+              <TabsTrigger
+                value="prices"
+                className="text-xs font-bold gap-1.5 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs"
+              >
+                <Tag className="w-3.5 h-3.5 text-slate-500" />
+                <span>Change Prices</span>
+              </TabsTrigger>
+              <TabsTrigger
+                value="purchase"
+                className="text-xs font-bold gap-1.5 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs"
+              >
+                <ShoppingCart className="w-3.5 h-3.5 text-slate-500" />
+                <span>Create Purchase Order</span>
+              </TabsTrigger>
             </TabsList>
 
-            {/* TAB: Details */}
-            <TabsContent value="details" className="flex-1 overflow-y-auto p-4 space-y-4">
+            {/* TAB: Change Prices */}
+            <TabsContent value="prices" className="flex-1 overflow-y-auto p-4 space-y-4">
               {itemSkuInfo && (
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                      <Barcode className="w-3.5 h-3.5 text-teal-700" />
+                      <Barcode className="w-3.5 h-3.5 text-slate-700" />
                       Product Family & SKU
                     </span>
                     {itemSkuInfo.status && (
@@ -1276,18 +1362,6 @@ export default function StockPage() {
                       </span>
                     </div>
                   </div>
-                  {Array.isArray(itemSkuInfo.aliases) && itemSkuInfo.aliases.length > 0 && (
-                    <div className="pt-1.5 border-t border-slate-200/60 text-[11px]">
-                      <span className="text-[10px] text-slate-400 block mb-0.5">Scannable Aliases:</span>
-                      <div className="flex flex-wrap gap-1">
-                        {itemSkuInfo.aliases.map((al: any, idx: number) => (
-                          <span key={idx} className="font-mono text-[10px] bg-white border border-slate-200 px-1.5 py-0.5 rounded text-slate-600">
-                            {al.alias || al}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
 
@@ -1301,7 +1375,7 @@ export default function StockPage() {
                       disabled={!isOwnerOrManager}
                       value={editPriceRupees}
                       onChange={(e) => setEditPriceRupees(e.target.value)}
-                      className="text-xs font-mono"
+                      className="text-xs font-mono font-bold"
                     />
                   </div>
                   <div className="space-y-1">
@@ -1339,12 +1413,31 @@ export default function StockPage() {
                         step="0.01"
                         value={editCostRupees}
                         onChange={(e) => setEditCostRupees(e.target.value)}
-                        placeholder="Optional"
+                        placeholder="Wholesale cost"
                         className="text-xs font-mono"
                       />
                     </div>
                   )}
                 </div>
+
+                {/* Profit Margin Indicator */}
+                {(() => {
+                  const counter = parseFloat(editPriceRupees || "0");
+                  const cost = parseFloat(editCostRupees || "0");
+                  if (counter > 0 && cost > 0) {
+                    const marginAmt = counter - cost;
+                    const marginPct = ((marginAmt / counter) * 100).toFixed(1);
+                    return (
+                      <div className="flex items-center justify-between text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl">
+                        <span className="text-slate-500 font-medium">Estimated Gross Margin:</span>
+                        <span className={`font-mono font-bold ${marginAmt >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
+                          ₹{marginAmt.toFixed(2)} ({marginPct}%)
+                        </span>
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
 
                 <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl">
                   <div>
@@ -1355,7 +1448,7 @@ export default function StockPage() {
                     checked={editListed}
                     disabled={!isOwnerOrManager}
                     onCheckedChange={setEditListed}
-                    className="data-[state=checked]:bg-teal-700"
+                    className="data-[state=checked]:bg-slate-900"
                   />
                 </div>
 
@@ -1398,7 +1491,6 @@ export default function StockPage() {
                             onChange={(e) => setEditPacksKg(e.target.value)}
                             className="text-xs font-mono"
                           />
-                          <p className="text-[11px] text-slate-500">Loose items show online only after you add pack sizes.</p>
                         </div>
                         <div className="space-y-1">
                           <Label className="text-xs font-bold text-slate-700">Counter quick-weight buttons (kg)</Label>
@@ -1418,14 +1510,25 @@ export default function StockPage() {
                   <Button
                     onClick={handleSaveDetails}
                     disabled={savingDetails}
-                    className="w-full bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs h-9 mt-2"
+                    className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs h-9.5 mt-2 rounded-xl transition-colors"
                   >
                     Save Changes
                   </Button>
                 )}
 
+                {/* Quick Restock Link */}
+                <div className="pt-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setPanelTab("purchase")}
+                    className="text-xs text-slate-500 hover:text-slate-900 font-semibold underline underline-offset-4 transition-colors"
+                  >
+                    Need to restock this item? Create a Purchase Order →
+                  </button>
+                </div>
+
                 {isOwnerOrManager && selectedItem && (
-                  <div className="pt-4 border-t mt-4">
+                  <div className="pt-3 border-t mt-3">
                     {selectedItem.active === false ? (
                       <Button
                         type="button"
@@ -1440,7 +1543,7 @@ export default function StockPage() {
                             toast.error(err.message || "Failed to restore");
                           }
                         }}
-                        className="w-full text-xs font-semibold text-emerald-700 border-emerald-300 hover:bg-emerald-50"
+                        className="w-full text-xs font-semibold text-emerald-700 border-emerald-300 hover:bg-emerald-50 rounded-xl"
                       >
                         <RotateCcw className="w-3.5 h-3.5 mr-1.5" /> Restore to Active Stock
                       </Button>
@@ -1452,7 +1555,7 @@ export default function StockPage() {
                           setArchivingItem(selectedItem);
                           setArchiveDialogOpen(true);
                         }}
-                        className="w-full text-xs font-semibold text-rose-700 border-rose-200 hover:bg-rose-50"
+                        className="w-full text-xs font-semibold text-rose-700 border-rose-200 hover:bg-rose-50 rounded-xl"
                       >
                         <Archive className="w-3.5 h-3.5 mr-1.5" /> Stop selling (archive)
                       </Button>
@@ -1462,154 +1565,223 @@ export default function StockPage() {
               </div>
             </TabsContent>
 
-            {/* TAB: Fix Stock */}
-            <TabsContent value="fix" className="flex-1 overflow-y-auto p-4 space-y-4">
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => setFixMode("counted")}
-                    className={`py-2 text-xs font-bold rounded-lg transition-colors ${
-                      fixMode === "counted" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
-                    }`}
-                  >
-                    I counted stock
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFixMode("remove")}
-                    className={`py-2 text-xs font-bold rounded-lg transition-colors ${
-                      fixMode === "remove" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
-                    }`}
-                  >
-                    Remove stock
-                  </button>
+            {/* TAB: Create Purchase Order */}
+            <TabsContent value="purchase" className="flex-1 overflow-y-auto p-4 space-y-4">
+              {poSuccessOrder ? (
+                <div className="p-6 text-center space-y-3 bg-emerald-50/70 border border-emerald-200 rounded-2xl">
+                  <div className="w-12 h-12 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto shadow-xs">
+                    <CheckCircle2 className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-slate-900 text-base">Purchase Order Placed!</h4>
+                    <p className="text-xs text-slate-600 mt-1">
+                      Ordered <strong>{formatQty(poSuccessOrder.qty, poSuccessOrder.unit)}</strong> of{" "}
+                      <strong>{selectedItem?.name}</strong> from <strong>{poSuccessOrder.supplierName}</strong>.
+                    </p>
+                    <div className="inline-block mt-2 font-mono font-bold text-sm text-emerald-800 bg-emerald-100/60 px-3 py-1 rounded-lg">
+                      Total Order Value: {rupees(poSuccessOrder.totalAmount * 100)}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-center gap-2 pt-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setPoSuccessOrder(null)}
+                      className="text-xs font-semibold bg-white border-slate-200 rounded-xl"
+                    >
+                      Place Another Order
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setPanelOpen(false);
+                        window.location.href = "/store-admin/buying";
+                      }}
+                      className="text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white gap-1.5 rounded-xl"
+                    >
+                      <span>View in Buying & Orders</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </Button>
+                  </div>
                 </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* Item Restock Context Banner */}
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
+                    <div>
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
+                        Ordering Item
+                      </span>
+                      <span className="font-bold text-slate-900 text-sm block">
+                        {selectedItem?.name}
+                      </span>
+                      {selectedItem?.sku && (
+                        <span className="font-mono text-[10px] text-teal-800 bg-teal-50 border border-teal-200/60 px-1.5 py-0.2 rounded inline-block mt-0.5">
+                          {selectedItem.sku}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
+                        Current Stock
+                      </span>
+                      <span className="font-extrabold font-mono text-slate-900 text-sm">
+                        {selectedItem ? formatQty(selectedItem.on_hand, selectedItem.unit) : "—"}
+                      </span>
+                    </div>
+                  </div>
 
-                {fixMode === "counted" ? (
-                  <div className="space-y-2">
-                    <Label className="text-xs font-bold text-slate-700">
-                      Actual counted quantity ({selectedItem?.unit === "g" ? "kg" : selectedItem?.unit === "ml" ? "L" : "pcs"})
-                    </Label>
+                  {/* Choose Supplier */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs font-bold text-slate-700">Select Supplier</Label>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddSupplierInline((v) => !v)}
+                        className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline"
+                      >
+                        {showAddSupplierInline ? "Cancel Add Supplier" : "+ Add new supplier"}
+                      </button>
+                    </div>
+
+                    {showAddSupplierInline ? (
+                      <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                        <span className="text-[11px] font-bold text-slate-800 block">Quick Add Supplier</span>
+                        <div className="grid grid-cols-2 gap-2">
+                          <Input
+                            placeholder="Supplier / Agency Name"
+                            value={inlineSupName}
+                            onChange={(e) => setInlineSupName(e.target.value)}
+                            className="text-xs bg-white"
+                          />
+                          <Input
+                            placeholder="Phone (e.g. 9811234501)"
+                            value={inlineSupPhone}
+                            onChange={(e) => setInlineSupPhone(e.target.value)}
+                            className="text-xs bg-white"
+                          />
+                        </div>
+                        <Button
+                          size="sm"
+                          type="button"
+                          onClick={handleAddInlineSupplier}
+                          disabled={submittingInlineSup}
+                          className="h-8 text-xs bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg w-full"
+                        >
+                          Save & Select Supplier
+                        </Button>
+                      </div>
+                    ) : (
+                      <select
+                        value={poSupplierId}
+                        onChange={(e) => setPoSupplierId(e.target.value)}
+                        className="w-full h-9 rounded-xl border border-slate-200 px-3 text-xs bg-white font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-slate-400"
+                      >
+                        <option value="">-- Choose Supplier --</option>
+                        {suppliersList.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} {s.phone ? `(${s.phone})` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  {/* Quantity to Order */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs font-bold text-slate-700">
+                        Order Quantity ({selectedItem?.unit === "g" ? "kg" : selectedItem?.unit === "ml" ? "L" : "pcs"})
+                      </Label>
+                      <div className="flex items-center gap-1">
+                        {[10, 25, 50, 100].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setPoQty(String(preset))}
+                            className={`px-2 py-0.5 text-[10px] font-semibold rounded border transition-colors ${
+                              poQty === String(preset)
+                                ? "bg-slate-900 text-white border-slate-900"
+                                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                            }`}
+                          >
+                            +{preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <Input
                       type="number"
                       step="any"
-                      placeholder="e.g. 5"
-                      value={fixQty}
-                      onChange={(e) => setFixQty(e.target.value)}
-                      className="text-sm font-mono"
+                      value={poQty}
+                      onChange={(e) => setPoQty(e.target.value)}
+                      placeholder="e.g. 20"
+                      className="text-xs font-mono font-bold"
                     />
-                    <p className="text-[11px] text-slate-400">
-                      Will record an adjustment count movement and set stock to this exact level.
-                    </p>
                   </div>
-                ) : (
-                  <div className="space-y-3">
-                    <div className="space-y-1">
-                      <Label className="text-xs font-bold text-slate-700">
-                        Quantity to remove ({selectedItem?.unit === "g" ? "kg" : selectedItem?.unit === "ml" ? "L" : "pcs"})
-                      </Label>
-                      <Input
-                        type="number"
-                        step="any"
-                        placeholder="e.g. 1.5"
-                        value={fixQty}
-                        onChange={(e) => setFixQty(e.target.value)}
-                        className="text-sm font-mono"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs font-bold text-slate-700">Reason</Label>
-                      <select
-                        value={fixReason}
-                        onChange={(e) => setFixReason(e.target.value)}
-                        className="w-full h-9 rounded-md border border-slate-200 text-xs px-2.5 bg-white"
-                      >
-                        <option value="Damaged">Damaged / Leaked</option>
-                        <option value="Expired">Expired</option>
-                        <option value="Used in shop">Used in shop</option>
-                        <option value="Lost / Theft">Lost</option>
-                        <option value="Other">Other</option>
-                      </select>
-                    </div>
+
+                  {/* Unit Cost Price (₹) */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-bold text-slate-700">
+                      Agreed Unit Purchase Price (₹{selectedItem?.unit === "g" ? "/kg" : selectedItem?.unit === "ml" ? "/L" : "/pc"})
+                    </Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={poUnitCostRupees}
+                      onChange={(e) => setPoUnitCostRupees(e.target.value)}
+                      placeholder="e.g. 150"
+                      className="text-xs font-mono font-bold"
+                    />
                   </div>
-                )}
 
-                <Button
-                  onClick={handleApplyFix}
-                  disabled={submittingFix || !fixQty}
-                  className="w-full bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs h-9 mt-2"
-                >
-                  Confirm Stock Correction
-                </Button>
-              </div>
-            </TabsContent>
-
-            {/* TAB: History */}
-            <TabsContent value="history" className="flex-1 overflow-y-auto p-4">
-              {loadingMovements ? (
-                <div className="space-y-2 py-4">
-                  {[1, 2, 3].map((n) => (
-                    <div key={n} className="h-10 bg-slate-100 rounded-lg animate-pulse" />
-                  ))}
-                </div>
-              ) : movements.length === 0 ? (
-                <p className="text-xs text-slate-400 py-8 text-center">No recent stock movements.</p>
-              ) : (
-                <div className="space-y-2 text-xs">
-                  {movements.map((m: any, idx: number) => {
-                    const isPositive = m.qty_change > 0;
+                  {/* Order Total Highlight */}
+                  {(() => {
+                    const q = parseFloat(poQty || "0");
+                    const u = parseFloat(poUnitCostRupees || "0");
+                    const totalVal = q > 0 && u > 0 ? q * u : 0;
                     return (
-                      <div key={idx} className="p-2.5 rounded-lg border border-slate-100 bg-slate-50 flex items-center justify-between">
-                        <div>
-                          <span className="font-semibold text-slate-900 block">{m.summary}</span>
-                          <span className="text-[11px] text-slate-400">
-                            {new Date(m.created_at).toLocaleString([], {
-                              month: "short",
-                              day: "numeric",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </span>
-                        </div>
-                        <span
-                          className={`font-mono font-extrabold ${
-                            isPositive ? "text-emerald-700" : "text-slate-800"
-                          }`}
-                        >
-                          {isPositive ? "+" : ""}
-                          {formatQty(m.qty_change, selectedItem?.unit || "piece")}
+                      <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
+                        <span className="font-semibold text-slate-600">Total Purchase Value:</span>
+                        <span className="font-extrabold font-mono text-slate-900 text-sm">
+                          {rupees(Math.round(totalVal * 100))}
                         </span>
                       </div>
                     );
-                  })}
-                </div>
-              )}
-            </TabsContent>
+                  })()}
 
-            {/* TAB: Batches */}
-            <TabsContent value="batches" className="flex-1 overflow-y-auto p-4">
-              {batches.length === 0 ? (
-                <p className="text-xs text-slate-400 py-8 text-center">
-                  No batch or expiry tracking recorded for this item.
-                </p>
-              ) : (
-                <div className="space-y-2 text-xs">
-                  {batches.map((b: any, idx: number) => (
-                    <div key={idx} className="p-2.5 rounded-lg border border-slate-200 bg-white flex items-center justify-between">
-                      <div>
-                        <span className="font-bold text-slate-900 block font-mono">
-                          Batch #{b.batch_number || "Default"}
-                        </span>
-                        <span className="text-[11px] text-slate-500">
-                          Expires: {b.expiry_date || "—"}
-                        </span>
-                      </div>
-                      <span className="font-mono font-bold text-slate-800">
-                        {formatQty(b.qty, selectedItem?.unit || "piece")}
-                      </span>
-                    </div>
-                  ))}
+                  {/* Notes */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-bold text-slate-700">Notes / Remarks (Optional)</Label>
+                    <Input
+                      value={poNotes}
+                      onChange={(e) => setPoNotes(e.target.value)}
+                      placeholder="e.g. Urgent restock, deliver tomorrow morning"
+                      className="text-xs"
+                    />
+                  </div>
+
+                  {/* Action Buttons */}
+                  <div className="grid grid-cols-2 gap-2 pt-2">
+                    <Button
+                      type="button"
+                      onClick={() => handleCreatePurchaseOrder(false)}
+                      disabled={submittingPo || !poSupplierId}
+                      className="bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs h-9.5 rounded-xl transition-colors"
+                    >
+                      Create Purchase Order
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => handleCreatePurchaseOrder(true)}
+                      disabled={submittingPo || !poSupplierId}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white border-transparent font-bold text-xs h-9.5 rounded-xl gap-1.5 transition-colors"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>Order via WhatsApp</span>
+                    </Button>
+                  </div>
                 </div>
               )}
             </TabsContent>

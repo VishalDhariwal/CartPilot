@@ -105,9 +105,11 @@ def get_orders_inbox_summary(
 @router.get("")
 def list_store_orders(
     store_id: str = Path(...),
-    tab: Optional[str] = Query(None, description="Filter tab: active | new | packing | ready | done_today"),
+    tab: Optional[str] = Query(None, description="Filter tab: active | new | packing | ready | done_today | completed"),
     status: Optional[str] = Query(None, description="Direct status filter"),
     q: Optional[str] = Query(None, description="Search by short code, customer name or phone"),
+    page: Optional[int] = Query(None, ge=1, description="Page number"),
+    limit: Optional[int] = Query(None, ge=1, le=100, description="Items per page"),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
     """
@@ -132,6 +134,8 @@ def list_store_orders(
             conditions.append(
                 f"o.status IN ('COMPLETED', 'CANCELLED', 'EXPIRED') AND (COALESCE(o.updated_at, o.created_at) AT TIME ZONE '{store_tz}')::date = (now() AT TIME ZONE '{store_tz}')::date"
             )
+        elif t in ("completed", "done", "history"):
+            conditions.append("o.status IN ('COMPLETED', 'CANCELLED', 'EXPIRED')")
     elif status:
         conditions.append("o.status = %s")
         params.append(status.strip().upper())
@@ -144,8 +148,19 @@ def list_store_orders(
     where_sql = " AND ".join(conditions)
     now = datetime.now(timezone.utc)
 
+    limit_val = limit if limit is not None else 100
+    page_val = page if page is not None else 1
+    offset_val = (page_val - 1) * limit_val
+
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
+            cur.execute(
+                f"SELECT COUNT(*) AS total_count FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE {where_sql};",
+                tuple(params),
+            )
+            count_res = cur.fetchone()
+            total_count = (count_res.get("total_count") if isinstance(count_res, dict) else count_res[0]) or 0
+
             cur.execute(
                 f"""
                 SELECT
@@ -188,9 +203,9 @@ def list_store_orders(
                 LEFT JOIN customers c ON c.id = o.customer_id
                 WHERE {where_sql}
                 ORDER BY o.created_at DESC
-                LIMIT 100;
+                LIMIT %s OFFSET %s;
                 """,
-                tuple(params),
+                tuple(params + [limit_val, offset_val]),
             )
             raw_rows = [dict(r) for r in cur.fetchall()]
 
@@ -209,7 +224,13 @@ def list_store_orders(
         r["short_code"] = r["id"][-4:].upper()
         orders_out.append(r)
 
-    return {"orders": orders_out, "count": len(orders_out)}
+    return {
+        "orders": orders_out,
+        "count": len(orders_out),
+        "total": total_count,
+        "page": page_val,
+        "limit": limit_val,
+    }
 
 
 @router.get("/{order_id}")

@@ -290,5 +290,6 @@ def stock_ledger(
         "page": page,
         "limit": limit,
         "summary": summary,
+        "rows": decorated,
         "movements": decorated,
     }

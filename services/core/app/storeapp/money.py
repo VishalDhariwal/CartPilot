@@ -529,7 +529,9 @@ def get_sales_overview(
                     p.name,
                     p.unit,
                     SUM(psi.qty) AS total_qty,
-                    SUM(psi.line_total_paise - psi.discount_paise) AS total_revenue_paise
+                    SUM(psi.qty) AS qty,
+                    SUM(psi.line_total_paise - psi.discount_paise) AS total_revenue_paise,
+                    SUM(psi.line_total_paise - psi.discount_paise) AS revenue_paise
                 FROM pos_sale_items psi
                 JOIN pos_sales ps ON ps.id = psi.pos_sale_id
                 JOIN products p ON p.id = psi.product_id
