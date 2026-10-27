@@ -379,8 +379,8 @@ export default function ProcurementPage() {
                 <p className="text-xs">Goods received via GRN will appear here with expiry schedules.</p>
               </div>
             ) : (
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900 shadow-sm">
-                <table className="w-full text-left text-xs">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-x-auto bg-white dark:bg-slate-900 shadow-sm">
+                <table className="w-full text-left text-xs min-w-[550px]">
                   <thead className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 font-semibold text-slate-600">
                     <tr>
                       <th className="p-3">Batch Number</th>

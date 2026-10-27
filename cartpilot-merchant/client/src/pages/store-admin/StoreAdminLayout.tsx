@@ -15,6 +15,7 @@ import {
   ExternalLink,
   LogOut,
   Sparkles,
+  TrendingUp,
   Menu,
   ChevronsUpDown,
   Check,
@@ -75,6 +76,7 @@ export type NavItem = {
 export const MAIN_NAV_ITEMS: NavItem[] = [
   { label: "Today", path: "/store-admin", icon: CalendarCheck, exact: true, minRole: "staff" },
   { label: "Copilot", path: "/store-admin/ask", icon: Sparkles, minRole: "staff" },
+  { label: "Sales", path: "/store-admin/sales", icon: TrendingUp, minRole: "staff" },
   { label: "Billing", path: "/store-admin/pos", icon: ScanBarcode, minRole: "staff" },
   { label: "Orders", path: "/store-admin/orders", icon: ClipboardList, badgeKey: "newOrders", minRole: "staff" },
   { label: "Stock", path: "/store-admin/stock", icon: Package, badgeKey: "stockAlerts", minRole: "staff" },
@@ -520,7 +522,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
 
   return (
     <InsideAdminLayout.Provider value={true}>
-      <div className="min-h-screen bg-slate-50 pb-16 md:pb-0">
+      <div className={`bg-slate-50 ${isAskPage ? "h-[100dvh] overflow-hidden flex flex-col" : "min-h-screen pb-16 md:pb-0"}`}>
         {/* Desktop Sidebar (collapsible) */}
         <aside
           className={`hidden md:block fixed inset-y-0 left-0 border-r border-slate-200 z-30 transition-[width] duration-200 ${
@@ -530,9 +532,9 @@ function AdminShell({ children }: { children: React.ReactNode }) {
           {sidebar}
         </aside>
 
-        <div className={`transition-[padding] duration-200 ${collapsed ? "md:pl-16" : "md:pl-64"}`}>
+        <div className={`transition-[padding] duration-200 ${collapsed ? "md:pl-16" : "md:pl-64"} ${isAskPage ? "flex-1 min-h-0 flex flex-col h-full overflow-hidden" : ""}`}>
           {/* Top navbar (all screens) */}
-          <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur border-b border-slate-200 flex items-center gap-2 px-3 sm:px-4">
+          <header className="shrink-0 sticky top-0 z-20 h-14 bg-white/95 backdrop-blur border-b border-slate-200 flex items-center gap-2 px-3 sm:px-4">
             <span className="font-display font-bold text-slate-900 text-[15px] truncate flex-1 min-w-0">
               {currentNavLabel || activeStore?.name || "CartPilot"}
             </span>
@@ -628,13 +630,13 @@ function AdminShell({ children }: { children: React.ReactNode }) {
             </div>
           </header>
 
-          {/* Global sticky new order banner (POS page renders its own slim banner) */}
-          {!isPosPage && <NewOrderAlert />}
+          {/* Global sticky new order banner (POS and Ask pages render cleanly without it) */}
+          {!isPosPage && !isAskPage && <NewOrderAlert />}
 
-          {/* Page Content (Ask uses the full area) */}
-          <main>
+          {/* Page Content (Ask uses the full flex viewport area) */}
+          <main className={isAskPage ? "flex-1 min-h-0 flex flex-col overflow-hidden" : ""}>
             {isAskPage ? (
-              <div key={activeStoreId}>{children}</div>
+              <div key={activeStoreId} className="flex-1 min-h-0 flex flex-col overflow-hidden h-full">{children}</div>
             ) : (
               <div
                 key={location.startsWith("/store-admin/onboarding") ? "onboarding" : activeStoreId}

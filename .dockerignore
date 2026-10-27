@@ -16,7 +16,7 @@ tests/
 
 # Node / Merchant Console Frontend
 cartpilot-merchant/node_modules/
-cartpilot-merchant/dist/
+# cartpilot-merchant/dist/
 cartpilot-merchant/.vite/
 cartpilot-merchant/.manus-logs/
 frontend/node_modules/

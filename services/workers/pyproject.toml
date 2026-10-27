@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cartpilot-workers"
+version = "0.1.0"
+description = "CartPilot Event Pipeline, Outbox Dispatcher, Market Indexer, Notifier & Core Worker"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "cartpilot-common",
+    "psycopg2-binary>=2.9.9",
+    "redis>=5.0.0",
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
+]

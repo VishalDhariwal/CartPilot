@@ -42,3 +42,6 @@ langchain-core>=0.3.0
 # SQL Parsing & AST Validation (Ask CartPilot Text2SQL)
 sqlglot>=25.0.0
 
+# Cache & Distributed Event Streams
+redis>=5.0.0
+

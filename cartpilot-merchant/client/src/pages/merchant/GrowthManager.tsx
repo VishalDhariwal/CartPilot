@@ -267,7 +267,7 @@ export default function GrowthManager() {
 
           {opportunities.length > 0 ? (
             <div className="overflow-x-auto max-h-[550px] overflow-y-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-left text-xs min-w-[750px]">
                 <thead className="bg-[#f8f8fb] text-muted font-bold uppercase tracking-wider text-[10px] sticky top-0 border-b border-[#ebeaf0] z-10">
                   <tr>
                     <th className="p-3.5">Action Type</th>
@@ -388,7 +388,7 @@ export default function GrowthManager() {
 
           {recoveryOffers.length > 0 ? (
             <div className="overflow-x-auto max-h-[550px] overflow-y-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-left text-xs min-w-[750px]">
                 <thead className="bg-[#f8f8fb] text-muted font-bold uppercase tracking-wider text-[10px] sticky top-0 border-b border-[#ebeaf0] z-10">
                   <tr>
                     <th className="p-3.5">Coupon & Discount</th>
@@ -501,7 +501,7 @@ export default function GrowthManager() {
             </div>
           </div>
           <div className="overflow-x-auto max-h-[550px] overflow-y-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-xs min-w-[750px]">
               <thead className="bg-[#f8f8fb] text-muted font-bold uppercase tracking-wider text-[10px] sticky top-0 border-b border-[#ebeaf0] z-10">
                 <tr>
                   <th className="p-3.5">Log ID</th>

@@ -143,8 +143,8 @@ export default function CountSessionsPage() {
             </CardHeader>
 
             <CardContent className="p-0">
-              <div className="max-h-[500px] overflow-y-auto">
-                <table className="w-full text-sm text-left">
+              <div className="max-h-[500px] overflow-auto">
+                <table className="w-full text-sm text-left min-w-[550px]">
                   <thead className="bg-slate-50 dark:bg-slate-900/50 text-slate-500 text-xs font-semibold uppercase tracking-wider border-b">
                     <tr>
                       <th className="py-2.5 px-4">Product</th>

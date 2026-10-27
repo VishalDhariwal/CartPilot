@@ -1,0 +1,73 @@
+# =============================================================================
+# Gateway Middlewares Configuration (Spec 16 §7)
+# =============================================================================
+
+http:
+  middlewares:
+    # 1. Strip internal context and service headers sent by untrusted clients
+    strip-cp-headers:
+      headers:
+        customRequestHeaders:
+          X-CP-Ctx: ""
+          X-Forwarded-User: ""
+          X-CP-Service-Token: ""
+
+    # 2. CORS configuration for merchant and shopper frontend origins
+    cors-headers:
+      headers:
+        accessControlAllowMethods:
+          - "GET"
+          - "POST"
+          - "PUT"
+          - "PATCH"
+          - "DELETE"
+          - "OPTIONS"
+        accessControlAllowHeaders:
+          - "Authorization"
+          - "Content-Type"
+          - "X-Request-Id"
+          - "X-Active-Store-Id"
+          - "Accept"
+          - "Origin"
+        accessControlAllowOriginList:
+          - "*"
+        accessControlMaxAge: 3600
+        addVaryHeader: true
+
+    # 3. Rate Limiters
+    ratelimit-public:
+      rateLimit:
+        average: 120
+        period: "1m"
+        burst: 30
+
+    ratelimit-auth:
+      rateLimit:
+        average: 20
+        period: "1m"
+        burst: 10
+
+    ratelimit-store:
+      rateLimit:
+        average: 600
+        period: "1m"
+        burst: 100
+
+    # 4. Limit request body size to 10 MB (e.g. CSV catalogue imports)
+    max-body-size:
+      buffering:
+        maxRequestBodyBytes: 10485760
+
+    # 5. ForwardAuth via Identity Service (:8001) - Spec 16 §3.1 & §7
+    forward-auth:
+      forwardAuth:
+        address: "http://identity:8001/internal/authz"
+        authResponseHeaders:
+          - "X-CP-Ctx"
+        trustForwardHeader: false
+
+    # 6. Block external access to /internal/* endpoints (returns 404)
+    block-internal:
+      replacePathRegex:
+        regex: "^/internal/.*"
+        replacement: "/404-not-found"

@@ -1997,7 +1997,7 @@ function Overview() {
         </div>
 
         <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-xs min-w-[650px]">
             <thead className="bg-[#f8f8fb] text-muted font-bold uppercase tracking-wider text-[10px] sticky top-0 border-b border-[#ebeaf0] z-10">
               <tr>
                 <th className="p-3.5">Action Event / Type</th>
@@ -2479,7 +2479,7 @@ function CatalogView({ onOpenIngestModal }: { onOpenIngestModal?: () => void }) 
       {/* ── Clean, Human-Friendly Product Table ──────────────────────────────── */}
       <Card className="p-0 overflow-hidden shadow-sm">
         <div className="overflow-x-auto max-h-[580px] overflow-y-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-xs min-w-[700px]">
             <thead className="bg-[#f8f8fb] text-muted font-bold uppercase tracking-wider text-[10px] sticky top-0 border-b border-[#ebeaf0] z-10">
               <tr>
                 <th className="p-3.5">Product</th>
@@ -2738,7 +2738,7 @@ function ExperimentsView() {
 
       <Card className="p-0 overflow-hidden shadow-sm">
         <div className="overflow-x-auto max-h-[550px] overflow-y-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-xs min-w-[650px]">
             <thead className="bg-[#f8f8fb] text-muted font-bold uppercase tracking-wider text-[10px] sticky top-0 border-b border-[#ebeaf0] z-10">
               <tr>
                 <th className="p-3.5">Experiment & SKU</th>

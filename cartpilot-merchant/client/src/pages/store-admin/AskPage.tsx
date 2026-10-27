@@ -72,17 +72,28 @@ export default function AskPage() {
   }, [turns]);
 
   const loadConversations = async () => {
-    if (!storeId) return;
+    if (!storeId) return [];
     try {
-      setConversations((await platformApi.getCopilotConversations(storeId)) || []);
+      const data = (await platformApi.getCopilotConversations(storeId)) || [];
+      setConversations(data);
+      return data;
     } catch {
-      /* ignore */
+      return [];
     }
   };
 
   useEffect(() => {
     if (!storeId) return;
-    loadConversations();
+    loadConversations().then((convList) => {
+      try {
+        const savedId = sessionStorage.getItem("cp_ask_active_conv");
+        if (savedId && convList && convList.some((c: any) => c.id === savedId)) {
+          openConversation(savedId);
+        }
+      } catch {
+        /* ignore */
+      }
+    });
     platformApi.getCopilotStatus(storeId).then(setStatus).catch(() => setStatus(null));
     const q = new URLSearchParams(window.location.search).get("q");
     if (q?.trim()) {
@@ -95,6 +106,11 @@ export default function AskPage() {
   const openConversation = async (id: string) => {
     if (!storeId) return;
     setActiveId(id);
+    try {
+      sessionStorage.setItem("cp_ask_active_conv", id);
+    } catch {
+      /* ignore */
+    }
     if (window.innerWidth < 768) setHistoryCollapsed(true);
     try {
       const msgs = (await platformApi.getCopilotConversationMessages(storeId, id)) || [];
@@ -124,6 +140,11 @@ export default function AskPage() {
     setActiveId(null);
     setTurns([]);
     setText("");
+    try {
+      sessionStorage.removeItem("cp_ask_active_conv");
+    } catch {
+      /* ignore */
+    }
     inputRef.current?.focus();
   };
 
@@ -138,6 +159,19 @@ export default function AskPage() {
     }
   };
 
+  const clearAllChats = async () => {
+    if (!storeId || conversations.length === 0) return;
+    if (!window.confirm("Clear all chat history?")) return;
+    try {
+      await platformApi.clearAllCopilotConversations(storeId);
+      setConversations([]);
+      newChat();
+      toast.success("Chat history cleared");
+    } catch (err: any) {
+      toast.error(err.message || "Couldn't clear chat history");
+    }
+  };
+
   async function ask(question: string) {
     const q = question.trim();
     if (!q || !storeId || busy) return;
@@ -149,6 +183,11 @@ export default function AskPage() {
       const r = await platformApi.askCopilot(storeId, q, activeId || undefined);
       if (r.conversation_id && !activeId) {
         setActiveId(r.conversation_id);
+        try {
+          sessionStorage.setItem("cp_ask_active_conv", r.conversation_id);
+        } catch {
+          /* ignore */
+        }
         loadConversations();
       }
       setTurns((prev) =>
@@ -193,23 +232,36 @@ export default function AskPage() {
   );
 
   return (
-    <div className="relative flex h-[calc(100dvh-7rem)] md:h-[calc(100dvh-3.5rem)] bg-white overflow-hidden">
+    <div className="relative flex-1 min-h-0 h-full w-full flex bg-white overflow-hidden pb-14 md:pb-0">
       {/* Chat history (collapsible) */}
       <aside
-        className={`shrink-0 border-r border-slate-200 bg-slate-50/60 flex flex-col transition-[width] duration-200 ${
+        className={`shrink-0 h-full border-r border-slate-200 bg-slate-50/60 flex flex-col transition-[width] duration-200 ${
           historyCollapsed ? "w-14" : "w-64 absolute md:static inset-y-0 left-0 z-20 md:z-auto shadow-lg md:shadow-none"
         }`}
       >
         <div className={`h-12 flex items-center ${historyCollapsed ? "justify-center" : "justify-between px-2"}`}>
           <SidebarToggle collapsed={historyCollapsed} onClick={toggleHistory} />
           {!historyCollapsed && (
-            <button
-              type="button"
-              onClick={newChat}
-              className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-medium text-slate-700 hover:bg-slate-200/70"
-            >
-              <Plus className="w-4 h-4" /> New chat
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={newChat}
+                className="h-8 px-2 rounded-lg flex items-center gap-1 text-[13px] font-medium text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+                title="New chat"
+              >
+                <Plus className="w-4 h-4" /> New chat
+              </button>
+              {conversations.length > 0 && (
+                <button
+                  type="button"
+                  onClick={clearAllChats}
+                  className="h-8 w-8 rounded-lg grid place-items-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                  title="Clear all chat history"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           )}
         </div>
         {historyCollapsed ? (
@@ -217,7 +269,7 @@ export default function AskPage() {
             type="button"
             onClick={newChat}
             title="New chat"
-            className="mx-auto w-8 h-8 rounded-lg grid place-items-center text-slate-500 hover:bg-slate-200/70"
+            className="mx-auto w-8 h-8 rounded-lg grid place-items-center text-slate-500 hover:bg-slate-200/70 cursor-pointer"
           >
             <Plus className="w-[18px] h-[18px]" />
           </button>
@@ -234,7 +286,7 @@ export default function AskPage() {
                   <button
                     type="button"
                     onClick={() => openConversation(c.id)}
-                    className="flex-1 min-w-0 text-left px-2.5 py-2 text-[13px] text-slate-700 truncate"
+                    className="flex-1 min-w-0 text-left px-2.5 py-2 text-[13px] text-slate-700 truncate cursor-pointer"
                     title={c.title}
                   >
                     {c.title || "Chat"}
@@ -243,7 +295,7 @@ export default function AskPage() {
                     type="button"
                     onClick={() => deleteConversation(c.id)}
                     title="Delete chat"
-                    className="opacity-0 group-hover:opacity-100 w-7 h-7 mr-1 rounded-md grid place-items-center text-slate-400 hover:text-rose-600"
+                    className="opacity-0 group-hover:opacity-100 w-7 h-7 mr-1 rounded-md grid place-items-center text-slate-400 hover:text-rose-600 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -255,9 +307,9 @@ export default function AskPage() {
       </aside>
 
       {/* Chat */}
-      <section className="flex-1 min-w-0 flex flex-col">
+      <section className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
         {empty ? (
-          <div className="flex-1 flex flex-col items-center justify-center px-4 pb-16">
+          <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-4 pb-16 overflow-y-auto">
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 text-center">
               Ask anything about your store
             </h1>
@@ -265,8 +317,9 @@ export default function AskPage() {
             {aiOff && <AiOffNote status={status} storeId={storeId} onEnabled={setStatus} />}
           </div>
         ) : (
-          <>
-            <div className="flex-1 overflow-y-auto">
+          <div className="flex-1 min-h-0 flex flex-col h-full overflow-hidden">
+            {/* Only the chats we did scroll */}
+            <div className="flex-1 min-h-0 overflow-y-auto">
               <div className="max-w-3xl mx-auto px-4 py-6 space-y-8">
                 {turns.map((t) => (
                   <TurnView key={t.id} turn={t} storeId={storeId} canSeeSql={canSeeSql} onAsk={ask} />
@@ -274,10 +327,11 @@ export default function AskPage() {
                 <div ref={endRef} />
               </div>
             </div>
-            <div className="px-4 pb-4 pt-2">
+            {/* The querybox where we type query is strictly pinned/fixed at the bottom */}
+            <div className="shrink-0 border-t border-slate-100 bg-white/95 backdrop-blur px-4 pb-4 pt-2 shadow-xs">
               <div className="max-w-3xl mx-auto">{input}</div>
             </div>
-          </>
+          </div>
         )}
       </section>
     </div>

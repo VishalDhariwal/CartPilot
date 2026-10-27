@@ -1,0 +1,354 @@
+# =============================================================================
+# CartPilot Gateway Dynamic Routes (Spec 16 §2.2 & §11 Track 1)
+# Track 1: Identity Service (:8001) wired for Auth, Tenancy, Customers & Lifecycle.
+# Everything else falls back to the Monolith upstream (:8000).
+# =============================================================================
+
+http:
+  routers:
+    # 0. Block internal service-to-service endpoints from public gateway (Spec 16 §3.2)
+    internal-block-router:
+      rule: "PathPrefix(`/internal`)"
+      entryPoints:
+        - "web"
+      service: "identity-svc"
+      middlewares:
+        - "block-internal"
+      priority: 1000
+
+    # Gateway Health & Readiness Probes (Spec 16 §10)
+    gateway-health-router:
+      rule: "Path(`/healthz`) || Path(`/readyz`)"
+      entryPoints:
+        - "web"
+      service: "identity-svc"
+      priority: 999
+
+    # 1. Identity Service - Staff & Shopper Auth Routes
+    # Covers: /api/auth/login, signup, otp, change-password, logout-all, me
+    identity-auth-router:
+      rule: "PathPrefix(`/api/auth`)"
+      entryPoints:
+        - "web"
+      service: "identity-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "ratelimit-auth"
+        - "max-body-size"
+      priority: 100
+
+    # 2. Identity Service - Customer Profiles & Addresses
+    # Covers: /api/customers/me, /api/customers/{id}/addresses*
+    identity-customers-router:
+      rule: "PathPrefix(`/api/customers`)"
+      entryPoints:
+        - "web"
+      service: "identity-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "max-body-size"
+      priority: 100
+
+    # 3. Identity Service - Platform Administration
+    # Covers: /api/platform/tenants*
+    identity-platform-router:
+      rule: "PathPrefix(`/api/platform`)"
+      entryPoints:
+        - "web"
+      service: "identity-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "max-body-size"
+      priority: 100
+
+    # 4. Identity Service - Store Creation & Store Lifecycle Management (Spec 16 §2.2)
+    # Covers: POST /api/stores, GET/PATCH /api/stores/{id}, /members*, /go-live, /pause, /resume
+    identity-stores-mgmt-router:
+      rule: "(Method(`POST`) && Path(`/api/stores`)) || PathRegexp(`^/api/stores/[^/]+$`) || PathRegexp(`^/api/stores/[^/]+/(members|go-live|pause|resume)(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "identity-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "ratelimit-store"
+        - "max-body-size"
+      priority: 95
+
+    # 5. Copilot Microservice - Ask CartPilot Text-to-SQL Analytics (Spec 16 §2.4, Track 2)
+    # Covers: /api/stores/{store_id}/ask*
+    copilot-ask-router:
+      rule: "PathRegexp(`^/api/stores/[^/]+/ask(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "copilot-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "max-body-size"
+      priority: 95
+
+    # 6. Marketplace Service - Ratings & Reviews for orders (Spec 16 §2.2 & Track 3)
+    # Covers: /api/orders/{id}/rate, /api/orders/{id}/rating
+    market-ratings-router:
+      rule: "PathRegexp(`^/api/orders/[^/]+/rat(e|ing)$`)"
+      entryPoints:
+        - "web"
+      service: "market-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "max-body-size"
+      priority: 85
+
+    # 7. Marketplace Service - Public Search, Catalogs, Stores, Assistant, MCP, Discovery
+    # Covers: /api/market*, /mcp*, /.well-known/ucp, /llms.txt
+    market-public-router:
+      rule: "PathPrefix(`/api/market`) || PathPrefix(`/mcp`) || Path(`/.well-known/ucp`) || Path(`/llms.txt`)"
+      entryPoints:
+        - "web"
+      service: "market-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "ratelimit-public"
+        - "max-body-size"
+      priority: 70
+
+    # 7b. Inventory Microservice - Stock, Movements, Ledger, Counts (Spec 17 §5, Track C1)
+    # Covers: /api/stores/{id}/(inventory|stock/overview|stock/fix|stock/movements|stock/batches|stock/ledger|counts)
+    inventory-stock-router:
+      rule: "PathRegexp(`^/api/stores/[^/]+/(inventory|stock/overview|stock/fix|stock/movements|stock/batches|stock/ledger|counts)(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "inventory-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "ratelimit-store"
+        - "max-body-size"
+      priority: 85
+
+    # 7c. Catalog Microservice - Products, CSV Import, SKUs, Bulk Price (Spec 17 §5, Track C2)
+    # Covers: /api/stores/{id}/(products|import|stock/bulk-price|catalog/products/bulk-price|sku-categories|sku|product-families|settings/sku)
+    catalog-router:
+      rule: "PathRegexp(`^/api/stores/[^/]+/(products|import|stock/bulk-price|catalog/products/bulk-price|sku-categories|sku|product-families|settings/sku)(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "catalog-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "ratelimit-store"
+        - "max-body-size"
+      priority: 85
+
+    # 7d. Procurement Microservice - Buying, POs, Receipts, Suppliers, Dues, Payments (Spec 17 §5, Track C3)
+    # Covers: /api/stores/{id}/(procurement|buying|money/supplier-dues|money/supplier-payments)
+    procurement-router:
+      rule: "PathRegexp(`^/api/stores/[^/]+/(procurement|buying|money/supplier-dues|money/supplier-payments)(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "procurement-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "ratelimit-store"
+        - "max-body-size"
+      priority: 85
+
+    # 7e. Orders Microservice - Store Orders & Issues (Spec 17 §5, Track C4)
+    # Covers: /api/stores/{id}/(orders|issues)
+    orders-stores-router:
+      rule: "PathRegexp(`^/api/stores/[^/]+/(orders|issues)(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "orders-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "ratelimit-store"
+        - "max-body-size"
+      priority: 85
+    # 7f. POS Microservice - Counter Billing, Sync, Approvals (Spec 17 §5, Track C5)
+    # Covers: /api/stores/{id}/(pos|approvals/requests)
+    pos-router:
+      rule: "PathRegexp(`^/api/stores/[^/]+/(pos|approvals/requests)(/.*)?$`)"
+      entryPoints:
+        - "web"
+      service: "pos-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "ratelimit-store"
+        - "max-body-size"
+      priority: 85
+
+    # 8. Store Ops Microservice - Store Operations (Spec 17 §2.1 & Track C6)
+    # Covers: /api/stores/{store_id}/* (money, ops, staff, approvals, today, export)
+    storeops-stores-router:
+      rule: "PathRegexp(`^/api/stores/[^/]+/.*`)"
+      entryPoints:
+        - "web"
+      service: "storeops-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "ratelimit-store"
+        - "max-body-size"
+      priority: 80
+
+    # 9. Orders Microservice - Customer Orders (Spec 17 §2.1 & Track C4)
+    # Covers: /api/orders* (customer order creation, order tracking)
+    orders-customer-router:
+      rule: "PathPrefix(`/api/orders`)"
+      entryPoints:
+        - "web"
+      service: "orders-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "max-body-size"
+      priority: 80
+
+    # 10. Store Ops Microservice - Push Subscriptions (Spec 17 §2.1 & Track C6)
+    # Covers: /api/push*
+    storeops-push-router:
+      rule: "PathPrefix(`/api/push`)"
+      entryPoints:
+        - "web"
+      service: "storeops-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "max-body-size"
+      priority: 80
+
+    # 11. Orders Microservice - Payment Provider Webhooks (Spec 17 §2.1 & Track C4)
+    # Covers: /webhook*, /api/payments/webhook*
+    orders-webhook-router:
+      rule: "PathPrefix(`/webhook`) || PathPrefix(`/api/payments/webhook`)"
+      entryPoints:
+        - "web"
+      service: "orders-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "max-body-size"
+      priority: 60
+
+    # 12. Legacy Demo Single-Merchant Router (Spec 16 §2.1 & Track 6)
+    # Active only when running with --with-legacy
+    legacy-demo-router:
+      rule: "PathPrefix(`/checkout`) || PathPrefix(`/api/checkout`) || PathPrefix(`/resolution`) || PathPrefix(`/recovery`) || PathPrefix(`/api/console`) || PathPrefix(`/api/growth`) || PathPrefix(`/api/catalog`) || PathPrefix(`/catalog`) || PathPrefix(`/api/cart-status`) || PathPrefix(`/cart-status`) || PathPrefix(`/api/upsell-stats`) || PathPrefix(`/api/recommendations`) || PathPrefix(`/api/dashboard`) || PathPrefix(`/api/audit`) || PathPrefix(`/audit`) || PathPrefix(`/api/policy`) || PathPrefix(`/api/chat`)"
+      entryPoints:
+        - "web"
+      service: "legacy-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "max-body-size"
+      priority: 50
+
+    # 13. Frontend UI Router (Spec 16 §2.2)
+    # Serves the merchant console & public storefront
+    frontend-router:
+      rule: "PathPrefix(`/`)"
+      entryPoints:
+        - "web"
+      service: "frontend-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "ratelimit-public"
+        - "max-body-size"
+      priority: 10
+
+  services:
+    # Dedicated Identity Microservice (:8001)
+    identity-svc:
+      loadBalancer:
+        servers:
+          - url: "http://identity:8001"
+
+    # Dedicated Copilot Microservice (:8004)
+    copilot-svc:
+      loadBalancer:
+        servers:
+          - url: "http://copilot:8004"
+
+    # Dedicated Marketplace Microservice (:8003)
+    market-svc:
+      loadBalancer:
+        servers:
+          - url: "http://market:8003"
+
+    # Dedicated Store Ops Microservice (:8002)
+    storeops-svc:
+      loadBalancer:
+        servers:
+          - url: "http://storeops:8002"
+
+    # Dedicated Store Core Microservice (:8002 alias)
+    core-svc:
+      loadBalancer:
+        servers:
+          - url: "http://storeops:8002"
+
+    # Dedicated Inventory Microservice (:8006)
+    inventory-svc:
+      loadBalancer:
+        servers:
+          - url: "http://inventory:8006"
+
+    # Dedicated Catalog Microservice (:8005)
+    catalog-svc:
+      loadBalancer:
+        servers:
+          - url: "http://catalog:8005"
+
+    # Dedicated Procurement Microservice (:8009)
+    procurement-svc:
+      loadBalancer:
+        servers:
+          - url: "http://procurement:8009"
+
+    # Dedicated Orders Microservice (:8008)
+    orders-svc:
+      loadBalancer:
+        servers:
+          - url: "http://orders:8008"
+
+    # Dedicated POS Microservice (:8007)
+    pos-svc:
+      loadBalancer:
+        servers:
+          - url: "http://pos:8007"
+
+    # Legacy Demo API Service (:8000)
+    legacy-svc:
+      loadBalancer:
+        servers:
+          - url: "http://legacy:8000"
+
+    # Frontend Console & Storefront Service (:3000)
+    frontend-svc:
+      loadBalancer:
+        servers:
+          - url: "http://cartpilot-merchant:3000"

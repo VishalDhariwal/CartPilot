@@ -1,7 +1,58 @@
+# =============================================================================
+# CartPilot Platform Architecture - Docker Compose (Spec 16 §7, §10)
+# Phase 1: Foundation (Gateway + Redis + DB + Monolith + Worker)
+# =============================================================================
+
 services:
-  # =========================================================================
-  # Dedicated PostgreSQL Database Service
-  # =========================================================================
+  # ---------------------------------------------------------------------------
+  # 1. Traefik v3 API Gateway (Public Entrypoint :8000)
+  # ---------------------------------------------------------------------------
+  gateway:
+    image: traefik:v3.1
+    container_name: cartpilot-gateway
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./gateway/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./gateway/dynamic:/etc/traefik/dynamic:ro
+    networks:
+      - cartpilot_net
+    depends_on:
+      identity:
+        condition: service_healthy
+      copilot:
+        condition: service_healthy
+      market:
+        condition: service_healthy
+      storeops:
+        condition: service_healthy
+      cartpilot-merchant:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------------------
+  # 2. Redis 7 Cache & Distributed Lock Service (:6379)
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: cartpilot-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - cartpilot_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 3s
+
+  # ---------------------------------------------------------------------------
+  # 3. Dedicated PostgreSQL 16 Database Service (:5432)
+  # ---------------------------------------------------------------------------
   db:
     image: postgres:16-alpine
     container_name: cartpilot-db
@@ -15,6 +66,8 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./ops/migrations/001_initial_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    networks:
+      - cartpilot_net
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d cartpilot"]
       interval: 5s
@@ -22,56 +75,467 @@ services:
       retries: 5
       start_period: 5s
 
-  # =========================================================================
-  # CartPilot Unified Application Service (FastAPI + React Merchant Console)
-  # =========================================================================
-  cartpilot:
+  # ---------------------------------------------------------------------------
+  # 4. Identity Microservice (:8001) - Spec 16 §2.1, §6, §11 Track 1
+  # ---------------------------------------------------------------------------
+  identity:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: cartpilot-app
+    container_name: cartpilot-identity
     restart: unless-stopped
-    ports:
-      - "8000:8000"
+    expose:
+      - "8001"
     env_file:
       - .env
     environment:
+      - CP_SERVICE=identity
+      - PORT=8001
+      - DATABASE_URL=postgresql://svc_identity:svc_identity_secret_pass@db:5432/cartpilot
+      - DATABASE_IDENTITY_URL=postgresql://svc_identity:svc_identity_secret_pass@db:5432/cartpilot
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 5. Copilot Microservice (:8004) - Spec 16 §2.4, §6, §11 Track 2
+  # ---------------------------------------------------------------------------
+  copilot:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-copilot
+    restart: unless-stopped
+    expose:
+      - "8004"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=copilot
+      - PORT=8004
+      - CP_SERVICE_ROLE=svc_copilot
+      - DATABASE_URL=postgresql://svc_copilot:svc_copilot_secret_pass@db:5432/cartpilot
+      - DATABASE_COPILOT_URL=postgresql://svc_copilot:svc_copilot_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - COPILOT_DATABASE_URL=postgresql://cartpilot_copilot:cartpilot_copilot_secret_pass@db:5432/cartpilot
+      - CP_IDENTITY_URL=http://identity:8001
+      - CP_SERVICE_TOKEN=cartpilot_internal_service_secret_2026
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    volumes:
+      - ./services/copilot:/app/services/copilot
+      - ./packages/cartpilot_common:/app/packages/cartpilot_common
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8004/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 6. Marketplace Microservice (:8003) - Spec 16 §2.2, §6, §11 Track 3
+  # ---------------------------------------------------------------------------
+  market:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-market
+    restart: unless-stopped
+    expose:
+      - "8003"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=market
+      - PORT=8003
+      - CP_SERVICE_ROLE=svc_market
+      - DATABASE_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
+      - DATABASE_PUBLIC_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
+      - DATABASE_CUSTOMER_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
+      - CP_IDENTITY_URL=http://identity:8001
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 7. Store Ops Microservice (:8002) - Spec 17 §2.1, §6, §11 Track C6
+  # ---------------------------------------------------------------------------
+  storeops:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-storeops
+    restart: unless-stopped
+    expose:
+      - "8002"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=storeops
+      - PORT=8002
+      - CP_SERVICE_ROLE=svc_storeops
+      - DATABASE_URL=postgresql://svc_storeops:svc_storeops_secret_pass@db:5432/cartpilot
+      - DATABASE_STOREOPS_URL=postgresql://svc_storeops:svc_storeops_secret_pass@db:5432/cartpilot
+      - DATABASE_CUSTOMER_URL=postgresql://cp_customer:cp_customer_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - REDIS_URL=redis://redis:6379/0
+      - CP_IDENTITY_URL=http://identity:8001
+      - INVENTORY_CLIENT_MODE=remote
+      - INVENTORY_SERVICE_URL=http://inventory:8006
+      - CATALOG_CLIENT_MODE=remote
+      - CATALOG_SERVICE_URL=http://catalog:8005
+      - PROCUREMENT_CLIENT_MODE=remote
+      - PROCUREMENT_SERVICE_URL=http://procurement:8009
+      - POS_CLIENT_MODE=remote
+      - POS_SERVICE_URL=http://pos:8007
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      cartpilot_net:
+        aliases:
+          - storeops
+          - core
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+      catalog:
+        condition: service_healthy
+      inventory:
+        condition: service_healthy
+      procurement:
+        condition: service_healthy
+      orders:
+        condition: service_healthy
+      pos:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 7c. Catalog Microservice (:8005) - Spec 17 §2.1, §5, Track C2
+  # ---------------------------------------------------------------------------
+  catalog:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-catalog
+    restart: unless-stopped
+    expose:
+      - "8005"
+    ports:
+      - "8005:8005"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=catalog
+      - PORT=8005
+      - CP_SERVICE_ROLE=svc_catalog
+      - DATABASE_URL=postgresql://svc_catalog:svc_catalog_secret_pass@db:5432/cartpilot
+      - DATABASE_CATALOG_URL=postgresql://svc_catalog:svc_catalog_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - REDIS_URL=redis://redis:6379/0
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8005/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 7b. Inventory Microservice (:8006) - Spec 17 §2.1, §4.1, Track C1
+  # ---------------------------------------------------------------------------
+  inventory:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-inventory
+    restart: unless-stopped
+    expose:
+      - "8006"
+    ports:
+      - "8006:8006"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=inventory
+      - PORT=8006
+      - CP_SERVICE_ROLE=svc_inventory
+      - DATABASE_URL=postgresql://svc_inventory:svc_inventory_secret_pass@db:5432/cartpilot
+      - DATABASE_INVENTORY_URL=postgresql://svc_inventory:svc_inventory_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - REDIS_URL=redis://redis:6379/0
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8006/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 7d. Procurement Microservice (:8009) - Spec 17 §2.1, §5, Track C3
+  # ---------------------------------------------------------------------------
+  procurement:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-procurement
+    restart: unless-stopped
+    expose:
+      - "8009"
+    ports:
+      - "8009:8009"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=procurement
+      - PORT=8009
+      - CP_SERVICE_ROLE=svc_procurement
+      - DATABASE_URL=postgresql://svc_procurement:svc_procurement_secret_pass@db:5432/cartpilot
+      - DATABASE_PROCUREMENT_URL=postgresql://svc_procurement:svc_procurement_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - REDIS_URL=redis://redis:6379/0
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8009/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 7e. Orders Microservice (:8008) - Spec 17 §2.1, §5, Track C4
+  # ---------------------------------------------------------------------------
+  orders:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-orders
+    restart: unless-stopped
+    expose:
+      - "8008"
+    ports:
+      - "8008:8008"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=orders
+      - PORT=8008
+      - CP_SERVICE_ROLE=svc_orders
+      - DATABASE_URL=postgresql://svc_orders:svc_orders_secret_pass@db:5432/cartpilot
+      - DATABASE_ORDERS_URL=postgresql://svc_orders:svc_orders_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - REDIS_URL=redis://redis:6379/0
+      - INVENTORY_SERVICE_URL=http://inventory:8006
+      - CATALOG_SERVICE_URL=http://catalog:8005
+      - CP_IDENTITY_URL=http://identity:8001
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      inventory:
+        condition: service_healthy
+      catalog:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8008/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 7f. POS Microservice (:8007) - Spec 17 §2.1, §4.3, Track C5
+  # ---------------------------------------------------------------------------
+  pos:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-pos
+    restart: unless-stopped
+    expose:
+      - "8007"
+    ports:
+      - "8007:8007"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=pos
+      - PORT=8007
+      - CP_SERVICE_ROLE=svc_pos
+      - DATABASE_URL=postgresql://svc_pos:svc_pos_secret_pass@db:5432/cartpilot
+      - DATABASE_POS_URL=postgresql://svc_pos:svc_pos_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - REDIS_URL=redis://redis:6379/0
+      - INVENTORY_SERVICE_URL=http://inventory:8006
+      - CATALOG_SERVICE_URL=http://catalog:8005
+      - CP_IDENTITY_URL=http://identity:8001
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      inventory:
+        condition: service_healthy
+      catalog:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8007/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 8. Legacy Demo API Service (:8000) - Spec 16 §2.1 & Track 6
+  # Active only when booted with --with-legacy
+  # ---------------------------------------------------------------------------
+  legacy:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-legacy
+    restart: unless-stopped
+    profiles:
+      - with-legacy
+    expose:
+      - "8000"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=legacy
+      - ENABLE_LEGACY_API=true
       - PORT=8000
-      - DATABASE_URL=postgresql://cartpilot_app:cartpilot_app_secret_pass@db:5432/cartpilot
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=postgresql://svc_monolith:svc_monolith_secret_pass@db:5432/cartpilot
       - DATABASE_CUSTOMER_URL=postgresql://cp_customer:cp_customer_secret_pass@db:5432/cartpilot
       - DATABASE_PUBLIC_URL=postgresql://cp_public:cp_public_secret_pass@db:5432/cartpilot
       - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
       - DATABASE_ADMIN_URL=postgresql://cp_migrator:cp_migrator_secret_pass@db:5432/cartpilot
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
       - COPILOT_DATABASE_URL=postgresql://cartpilot_copilot:cartpilot_copilot_secret_pass@db:5432/cartpilot
+    networks:
+      - cartpilot_net
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/readyz"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/healthz"]
       interval: 20s
       timeout: 5s
       retries: 3
       start_period: 15s
 
-  # =========================================================================
-  # CartPilot Background Worker (Outbox, Reservation Expiry, Reconciliation)
-  # =========================================================================
+  # ---------------------------------------------------------------------------
+  # 6. CartPilot Background Worker (Outbox, Reservation Expiry, Reconciliation)
+  # ---------------------------------------------------------------------------
   worker:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
     build:
       context: .
       dockerfile: Dockerfile
     container_name: cartpilot-worker
     restart: unless-stopped
-    command: ["python", "-m", "backend.workers.run"]
     env_file:
       - .env
     environment:
-      - DATABASE_URL=postgresql://cartpilot_app:cartpilot_app_secret_pass@db:5432/cartpilot
+      - CP_SERVICE=worker
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=postgresql://svc_monolith:svc_monolith_secret_pass@db:5432/cartpilot
       - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - DATABASE_CORE_URL=postgresql://svc_worker_core:svc_worker_core_secret_pass@db:5432/cartpilot
+      - DATABASE_STOREOPS_URL=postgresql://svc_storeops:svc_storeops_secret_pass@db:5432/cartpilot
+      - DATABASE_INVENTORY_URL=postgresql://svc_inventory:svc_inventory_secret_pass@db:5432/cartpilot
+      - DATABASE_CATALOG_URL=postgresql://svc_catalog:svc_catalog_secret_pass@db:5432/cartpilot
+      - DATABASE_PROCUREMENT_URL=postgresql://svc_procurement:svc_procurement_secret_pass@db:5432/cartpilot
+      - DATABASE_ORDERS_URL=postgresql://svc_orders:svc_orders_secret_pass@db:5432/cartpilot
+      - DATABASE_POS_URL=postgresql://svc_pos:svc_pos_secret_pass@db:5432/cartpilot
+      - DATABASE_MARKET_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    networks:
+      - cartpilot_net
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import sys; from backend.core.db import system_transaction; conn=system_transaction().__enter__(); cur=conn.cursor(); cur.execute(\"SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM worker_heartbeats WHERE name='main'\"); r=cur.fetchone(); sys.exit(0 if r and r['age'] is not None and float(r['age']) < 90 else 1)"]
@@ -80,6 +544,39 @@ services:
       retries: 3
       start_period: 15s
 
+  # ---------------------------------------------------------------------------
+  # 10. Frontend Merchant Console & Storefront (:3000)
+  # ---------------------------------------------------------------------------
+  cartpilot-merchant:
+    image: cartpilot:${CP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-merchant
+    restart: unless-stopped
+    expose:
+      - "3000"
+    environment:
+      - CP_SERVICE=frontend
+      - PORT=3000
+    volumes:
+      - ./cartpilot-merchant/dist:/app/cartpilot-merchant/dist:ro
+    networks:
+      - cartpilot_net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
 volumes:
   postgres_data:
     name: cartpilot_postgres_data
+  redis_data:
+    name: cartpilot_redis_data
+
+networks:
+  cartpilot_net:
+    name: cartpilot_network
+    driver: bridge

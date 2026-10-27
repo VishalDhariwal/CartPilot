@@ -986,8 +986,8 @@ export default function MoneyPage() {
           </div>
 
           {gstData?.slabs && (
-            <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden text-xs">
-              <table className="w-full text-left">
+            <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-x-auto text-xs">
+              <table className="w-full text-left min-w-[540px]">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
                   <tr>
                     <th className="p-3">Tax Slab</th>

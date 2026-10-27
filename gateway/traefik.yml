@@ -1,0 +1,38 @@
+# =============================================================================
+# CartPilot Gateway Configuration (Traefik v3) - Spec 16 §7
+# Entry point: :8000 (HTTP)
+# =============================================================================
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+entryPoints:
+  web:
+    address: ":8000"
+    transport:
+      respondingTimeouts:
+        readTimeout: "15s"
+        writeTimeout: "30s"
+        idleTimeout: "60s"
+
+providers:
+  file:
+    directory: "/etc/traefik/dynamic"
+    watch: true
+
+log:
+  level: "INFO"
+  format: "json"
+
+accessLog:
+  format: "json"
+  fields:
+    defaultMode: keep
+    headers:
+      defaultMode: keep
+      names:
+        X-Request-Id: keep
+        X-CP-Ctx: drop
+        X-CP-Service-Token: drop
+        Authorization: drop

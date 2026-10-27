@@ -32,37 +32,7 @@ _tenant_cluster_cache: Dict[str, Tuple[str, float]] = {}
 TENANT_CLUSTER_CACHE_TTL = 60.0  # seconds
 
 
-def sign_context(
-    tenant_id: Optional[str] = None,
-    store_id: Optional[str] = None,
-    user_id: Optional[str] = None,
-    role: Optional[str] = None,
-    customer_id: Optional[str] = None,
-    exp_seconds: int = 300,
-    key_version: int = 1,
-) -> str:
-    """
-    Builds a tamper-proof HMAC-SHA256 signed context string for app.ctx.
-    Format:
-      v1|tenant=<t>|store=<s>|user=<u>|role=<r>|exp=<e>|sig=<hex>
-    or customer context:
-      v1|cust=<c>|exp=<e>|sig=<hex>
-    """
-    settings = get_settings()
-    exp_ts = int(time.time()) + exp_seconds
-
-    if customer_id:
-        payload = f"v{key_version}|cust={customer_id}|exp={exp_ts}"
-    else:
-        t = tenant_id or "-"
-        s = store_id or "-"
-        u = user_id or "-"
-        r = role or "-"
-        payload = f"v{key_version}|tenant={t}|store={s}|user={u}|role={r}|exp={exp_ts}"
-
-    secret_key = settings.context_hmac_key.encode("utf-8")
-    sig = hmac.new(secret_key, payload.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{payload}|sig={sig}"
+from cartpilot_common.db import sign_context
 
 
 def get_tenant_cluster(tenant_id: str) -> str:
@@ -103,8 +73,22 @@ def get_pool_for_role(role: str, cluster: str = "main") -> psycopg2.pool.Threade
     if pool is None or pool.closed:
         settings = get_settings()
         if cluster == "main":
-            if role == "cartpilot_app":
+            if role in ("svc_monolith", "cartpilot_app"):
                 dsn = settings.database_url
+            elif role == "svc_storeops":
+                dsn = os.getenv("DATABASE_STOREOPS_URL") or os.getenv("DATABASE_CORE_URL") or settings.database_url
+            elif role == "svc_core":
+                dsn = os.getenv("DATABASE_STOREOPS_URL") or os.getenv("DATABASE_CORE_URL") or settings.database_url
+            elif role == "svc_inventory":
+                dsn = os.getenv("DATABASE_INVENTORY_URL") or settings.database_url
+            elif role == "svc_catalog":
+                dsn = os.getenv("DATABASE_CATALOG_URL") or settings.database_url
+            elif role == "svc_procurement":
+                dsn = os.getenv("DATABASE_PROCUREMENT_URL") or settings.database_url
+            elif role == "svc_orders":
+                dsn = os.getenv("DATABASE_ORDERS_URL") or settings.database_url
+            elif role == "svc_pos":
+                dsn = os.getenv("DATABASE_POS_URL") or settings.database_url
             elif role == "cp_customer":
                 dsn = settings.database_customer_url
             elif role == "cp_public":
@@ -130,17 +114,36 @@ def get_pool_for_role(role: str, cluster: str = "main") -> psycopg2.pool.Threade
     return pool
 
 
+def _get_default_service_role() -> str:
+    svc = os.getenv("CP_SERVICE")
+    if svc == "storeops":
+        return "svc_storeops"
+    elif svc == "core":
+        return "svc_storeops" if os.getenv("DATABASE_STOREOPS_URL") else "svc_core"
+    elif svc == "inventory":
+        return "svc_inventory"
+    elif svc == "catalog":
+        return "svc_catalog"
+    elif svc == "procurement":
+        return "svc_procurement"
+    elif svc == "orders":
+        return "svc_orders"
+    elif svc == "pos":
+        return "svc_pos"
+    return "svc_monolith"
+
+
 def get_pool(database_url: Optional[str] = None) -> psycopg2.pool.ThreadedConnectionPool:
     """Legacy get_pool for backwards compatibility."""
-    if database_url:
-        return get_pool_for_role("cartpilot_app", "main")
-    return get_pool_for_role("cartpilot_app", "main")
+    role = os.getenv("CP_SERVICE_ROLE", _get_default_service_role())
+    return get_pool_for_role(role, "main")
 
 
 def get_tenant_pool(tenant_id: Optional[str] = None) -> psycopg2.pool.ThreadedConnectionPool:
-    """Returns the pool for cartpilot_app routed to the tenant's cluster."""
+    """Returns the pool for svc_core, svc_inventory or svc_monolith routed to the tenant's cluster."""
     cluster = get_tenant_cluster(tenant_id) if tenant_id else "main"
-    return get_pool_for_role("cartpilot_app", cluster)
+    role = os.getenv("CP_SERVICE_ROLE", _get_default_service_role())
+    return get_pool_for_role(role, cluster)
 
 
 def close_pool() -> None:

@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cartpilot-svc-storeops"
+version = "0.1.0"
+description = "CartPilot Store Ops Microservice (Spec 17 §4.4, §4.5, §4.6, Track C6)"
+authors = [{ name = "CartPilot Engineering" }]
+requires-python = ">=3.11"
+dependencies = [
+    "cartpilot_common>=0.1.0",
+    "fastapi>=0.110.0",
+    "uvicorn>=0.28.0",
+    "psycopg2-binary>=2.9.9",
+    "pydantic>=2.6.0",
+    "pydantic-settings>=2.2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "httpx>=0.27.0",
+]

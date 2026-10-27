@@ -20,6 +20,11 @@ import {
   History,
   AlertTriangle,
   Undo2,
+  Mic,
+  MicOff,
+  Volume2,
+  Radio,
+  ListPlus,
 } from "lucide-react";
 import QRCode from "qrcode";
 import { Link } from "wouter";
@@ -128,11 +133,17 @@ export default function PosScreen() {
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [searching, setSearching] = useState(false);
 
-  // Top Items Grid
-  const [topItems, setTopItems] = useState<any[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<string>("all");
-  const [categories, setCategories] = useState<{ id: string; name: string }[]>([]);
-  const [loadingItems, setLoadingItems] = useState<boolean>(true);
+  // Voice Recognition (Speech-to-Cart) State
+  const [isListening, setIsListening] = useState<boolean>(false);
+  const [speechTranscript, setSpeechTranscript] = useState<string>("");
+  const [interimTranscript, setInterimTranscript] = useState<string>("");
+  const [speechLanguage, setSpeechLanguage] = useState<"en-IN" | "hi-IN">("en-IN");
+  const [voiceParsedItems, setVoiceParsedItems] = useState<
+    Array<{ name: string; qty: number; unit?: string; priceRupees: number; timestamp: string }>
+  >([]);
+  const [voiceInputText, setVoiceInputText] = useState<string>("");
+  const [isProcessingVoice, setIsProcessingVoice] = useState<boolean>(false);
+  const recognitionRef = useRef<any>(null);
 
   // Bill
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -194,7 +205,6 @@ export default function PosScreen() {
     setStoreId(savedStoreId);
     if (savedStoreId) {
       loadStoreConfig(savedStoreId);
-      loadTopItems(savedStoreId);
       refreshFailed(savedStoreId);
       loadHeldBills(savedStoreId);
       if (new URLSearchParams(window.location.search).get("failed") === "1") setShowFailed(true);
@@ -307,23 +317,317 @@ export default function PosScreen() {
     }
   };
 
-  const loadTopItems = async (sId: string, catId?: string) => {
-    setLoadingItems(true);
-    try {
-      const params: any = { limit: 40 };
-      if (catId && catId !== "all") params.category_id = catId;
-      const res = await platformApi.posGetTopItems(sId, params);
-      const items = res.items || [];
-      setTopItems(items);
-      if (!catId || catId === "all") {
-        const catMap = new Map<string, string>();
-        items.forEach((it: any) => it.category_id && it.category_name && catMap.set(it.category_id, it.category_name));
-        setCategories(Array.from(catMap.entries()).map(([id, name]) => ({ id, name })));
+  // Clean up speech recognition on component unmount
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {}
       }
-    } catch {
-      /* grid stays empty; search still works */
-    } finally {
-      setLoadingItems(false);
+    };
+  }, []);
+
+  // Voice Billing - Process spoken phrase into cart items on the fly
+  const processSpokenPhrase = async (rawPhrase: string) => {
+    const text = rawPhrase.trim();
+    if (!text || !storeId) return;
+
+    setIsProcessingVoice(true);
+
+    // Normalize connectors into commas: "parle g 20 wale aur dettol sabun and 2 ltr amul taja milk"
+    const cleanedText = text
+      .replace(/\s+(?:aur|and|plus|phir|then|also)\s+/gi, ", ")
+      .replace(/[\n\r]+/g, ", ");
+
+    const rawSegments = cleanedText
+      .split(/[,;]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 1);
+
+    const addedItems: Array<{ name: string; qty: number; unit?: string; priceRupees: number; timestamp: string }> = [];
+
+    for (const segment of rawSegments) {
+      try {
+        // 1. Detect target price / variant (e.g. "20 wale", "10 wala", "50 rupaye ka")
+        let priceHint: number | null = null;
+        const priceMatch = segment.match(/(\d+)\s*(?:wale|wala|wali|rupaye|rs|ka|wali)/i);
+        if (priceMatch) {
+          priceHint = parseInt(priceMatch[1], 10);
+        }
+
+        // 2. Detect quantity and unit (e.g., "2 ltr", "500 g", "3 packet", "do packet", "ek")
+        let qty = 1;
+        let unitDetected: string | null = null;
+
+        const wordNumberMap: Record<string, number> = {
+          ek: 1,
+          one: 1,
+          do: 2,
+          two: 2,
+          teen: 3,
+          three: 3,
+          char: 4,
+          chaar: 4,
+          four: 4,
+          paanch: 5,
+          panch: 5,
+          five: 5,
+          che: 6,
+          chhah: 6,
+          six: 6,
+          saat: 7,
+          seven: 7,
+          aath: 8,
+          eight: 8,
+          nau: 9,
+          nine: 9,
+          das: 10,
+          ten: 10,
+          aadha: 0.5,
+          half: 0.5,
+        };
+
+        const qtyUnitRegex = /\b(\d+(?:\.\d+)?)\s*(kg|kilo|g|gram|gm|ltr|liter|litre|l|packet|pkt|pc|pcs|bottle|can|box|bar|pouch)\b/i;
+        const qtyUnitMatch = segment.match(qtyUnitRegex);
+
+        let strippedSegment = segment;
+
+        if (qtyUnitMatch) {
+          qty = parseFloat(qtyUnitMatch[1]);
+          unitDetected = qtyUnitMatch[2].toLowerCase();
+          strippedSegment = strippedSegment.replace(qtyUnitMatch[0], " ");
+        } else {
+          const numMatch = segment.match(/\b(\d+)\b/);
+          if (numMatch) {
+            const val = parseInt(numMatch[1], 10);
+            if (!priceHint || val !== priceHint) {
+              qty = val;
+              strippedSegment = strippedSegment.replace(numMatch[0], " ");
+            }
+          } else {
+            for (const [w, n] of Object.entries(wordNumberMap)) {
+              const r = new RegExp(`\\b${w}\\b`, "i");
+              if (r.test(strippedSegment)) {
+                qty = n;
+                strippedSegment = strippedSegment.replace(r, " ");
+                break;
+              }
+            }
+          }
+        }
+
+        // Clean up colloquial fillers
+        let queryTerm = strippedSegment
+          .replace(/\b(?:packet|pkt|wale|wala|wali|ka|de\s*do|chahiye|bhaiya|dena|lo|please|item)\b/gi, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+
+        // Common Indian grocery spoken normalizations
+        queryTerm = queryTerm
+          .replace(/\bbiscut\b/gi, "biscuit")
+          .replace(/\bsabun\b/gi, "soap")
+          .replace(/\bdoodh\b/gi, "milk")
+          .replace(/\btaja\b/gi, "taaza")
+          .replace(/\bcheeni\b/gi, "sugar")
+          .replace(/\bnamak\b/gi, "salt")
+          .replace(/\bchawal\b/gi, "rice")
+          .replace(/\bata\b/gi, "atta")
+          .replace(/\baloo\b/gi, "potato")
+          .replace(/\bpyaaz\b/gi, "onion")
+          .replace(/\btel\b/gi, "oil");
+
+        if (!queryTerm) continue;
+
+        // 3. Query catalog using existing posLookup
+        const res = await platformApi.posLookup(storeId, { q: queryTerm });
+        const results = res.results || [];
+
+        if (results.length > 0) {
+          let best = results[0];
+          if (priceHint != null) {
+            const targetPaise = priceHint * 100;
+            let closest = results[0];
+            let minDiff = Math.abs((closest.price_paise || closest.mrp_paise || 0) - targetPaise);
+            for (const p of results) {
+              const diff = Math.abs((p.price_paise || p.mrp_paise || 0) - targetPaise);
+              if (diff < minDiff) {
+                minDiff = diff;
+                closest = p;
+              }
+            }
+            best = closest;
+          }
+
+          // 4. Add product to cart
+          if (best.unit && best.unit !== "piece") {
+            // Loose goods
+            let weightGrams = qty * 1000;
+            if (unitDetected === "g" || unitDetected === "gm" || unitDetected === "gram") {
+              weightGrams = qty;
+            }
+            const price = best.price_paise;
+            const unitQty = best.price_unit_qty || 1000;
+            const lineTotalPaise = lineTotal(weightGrams, price, unitQty);
+
+            setCart((prev) => [
+              ...prev,
+              {
+                lineId: newLineId(),
+                productId: best.product_id,
+                name: best.name,
+                brand: best.brand,
+                ean: best.ean,
+                sku: best.store_sku || best.sku,
+                unit: best.unit || "g",
+                priceUnitQty: unitQty,
+                pricePaise: price,
+                qty: weightGrams,
+                lineTotalPaise,
+                enteredAs: "weight",
+                onHand: best.on_hand,
+              },
+            ]);
+
+            addedItems.push({
+              name: best.name,
+              qty: weightGrams,
+              unit: "g",
+              priceRupees: Math.round(lineTotalPaise / 100),
+              timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+            });
+          } else {
+            // Packaged item
+            const itemQty = Math.max(1, Math.round(qty));
+            setCart((prev) => {
+              const existing = prev.find((l) => l.productId === best.product_id && l.unit === "piece" && !l.priceOverridden);
+              if (existing) {
+                return prev.map((l) =>
+                  l.lineId === existing.lineId
+                    ? {
+                        ...l,
+                        qty: l.qty + itemQty,
+                        lineTotalPaise: lineTotal(l.qty + itemQty, l.pricePaise, 1),
+                      }
+                    : l
+                );
+              }
+              return [
+                ...prev,
+                {
+                  lineId: newLineId(),
+                  productId: best.product_id,
+                  name: best.name,
+                  brand: best.brand,
+                  ean: best.ean,
+                  sku: best.store_sku || best.sku,
+                  unit: "piece",
+                  priceUnitQty: 1,
+                  pricePaise: best.price_paise,
+                  qty: itemQty,
+                  lineTotalPaise: best.price_paise * itemQty,
+                  enteredAs: "qty",
+                  onHand: best.on_hand,
+                },
+              ];
+            });
+
+            addedItems.push({
+              name: best.name,
+              qty: itemQty,
+              unit: "pc",
+              priceRupees: Math.round((best.price_paise * itemQty) / 100),
+              timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+            });
+          }
+        } else {
+          toast.warning(`Could not find item matching: "${queryTerm}"`);
+        }
+      } catch (err: any) {
+        console.error("Voice recognition lookup error:", err);
+      }
+    }
+
+    if (addedItems.length > 0) {
+      setVoiceParsedItems((prev) => [...addedItems, ...prev].slice(0, 8));
+      toast.success(
+        `Added ${addedItems.length} item${addedItems.length > 1 ? "s" : ""} via voice to cart!`
+      );
+    }
+
+    setIsProcessingVoice(false);
+  };
+
+  // Toggle continuous speech recognition
+  const toggleListening = () => {
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      toast.error("Your browser does not support the Web Speech API. You can type/paste spoken items in the box below.");
+      return;
+    }
+
+    if (isListening) {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {}
+      }
+      setIsListening(false);
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRec();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = speechLanguage;
+
+      recognition.onstart = () => {
+        setIsListening(true);
+        setInterimTranscript("");
+        toast.info("Voice Billing active! Start speaking items freely...");
+      };
+
+      recognition.onresult = (event: any) => {
+        let interim = "";
+        let final = "";
+
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          const chunk = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            final += chunk;
+          } else {
+            interim += chunk;
+          }
+        }
+
+        setInterimTranscript(interim);
+
+        if (final.trim()) {
+          setSpeechTranscript((prev) => (prev ? `${prev}, ${final.trim()}` : final.trim()));
+          processSpokenPhrase(final.trim());
+          setInterimTranscript("");
+        }
+      };
+
+      recognition.onerror = (event: any) => {
+        console.warn("Speech recognition error:", event.error);
+        if (event.error === "not-allowed") {
+          toast.error("Microphone access denied. Please allow microphone permissions in your browser.");
+          setIsListening(false);
+        }
+      };
+
+      recognition.onend = () => {
+        setIsListening(false);
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch (err: any) {
+      console.error("Could not start speech recognition:", err);
+      toast.error("Could not activate microphone: " + (err.message || String(err)));
+      setIsListening(false);
     }
   };
 
@@ -763,13 +1067,228 @@ export default function PosScreen() {
       <div className="space-y-4 pb-12">
         <NewOrderAlert compact={true} />
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: scanner, search, quick grid */}
+        {/* Left: Voice Billing & Barcode/Manual Item Entry */}
         <div className="lg:col-span-7 space-y-4">
+          {/* 1. Continuous Voice Recognition System (Speech-to-Cart) */}
+          <Card className="border-emerald-200 dark:border-emerald-900 shadow-sm bg-gradient-to-b from-emerald-50/40 to-white dark:from-slate-900 dark:to-slate-900 overflow-hidden">
+            <CardHeader className="pb-3 border-b border-emerald-100 dark:border-slate-800">
+              <CardTitle className="text-base flex items-center justify-between">
+                <div className="flex items-center gap-2 font-extrabold text-slate-900 dark:text-slate-100">
+                  <div className="p-1.5 rounded-lg bg-emerald-600 text-white shadow-xs">
+                    <Mic className="h-4 w-4" />
+                  </div>
+                  <span>Voice Billing (Speech-to-Cart)</span>
+                  {isListening ? (
+                    <Badge className="bg-rose-500 hover:bg-rose-600 text-white animate-pulse text-[10px] font-bold uppercase tracking-wider px-2 py-0.5">
+                      ● Live Listening
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="text-emerald-700 dark:text-emerald-400 border-emerald-300 text-[10px] font-semibold">
+                      Ready to Speak
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 text-xs">
+                  <Button
+                    size="sm"
+                    variant={speechLanguage === "en-IN" ? "default" : "outline"}
+                    className={`h-7 px-2.5 text-[11px] font-bold rounded-lg ${
+                      speechLanguage === "en-IN" ? "bg-emerald-700 text-white" : "text-slate-600"
+                    }`}
+                    onClick={() => setSpeechLanguage("en-IN")}
+                  >
+                    Hinglish / English
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={speechLanguage === "hi-IN" ? "default" : "outline"}
+                    className={`h-7 px-2.5 text-[11px] font-bold rounded-lg ${
+                      speechLanguage === "hi-IN" ? "bg-emerald-700 text-white" : "text-slate-600"
+                    }`}
+                    onClick={() => setSpeechLanguage("hi-IN")}
+                  >
+                    हिन्दी (Hindi)
+                  </Button>
+                </div>
+              </CardTitle>
+            </CardHeader>
+
+            <CardContent className="pt-4 space-y-4">
+              {/* Mic Activation Studio Banner */}
+              <div
+                className={`p-4 rounded-2xl border transition-all flex flex-col sm:flex-row items-center justify-between gap-4 ${
+                  isListening
+                    ? "bg-rose-50/80 border-rose-300 dark:bg-rose-950/30 dark:border-rose-800 ring-2 ring-rose-400/40"
+                    : "bg-white border-slate-200 dark:bg-slate-800/60 dark:border-slate-700"
+                }`}
+              >
+                <div className="flex items-center gap-3.5">
+                  <button
+                    type="button"
+                    onClick={toggleListening}
+                    className={`relative w-14 h-14 rounded-2xl flex items-center justify-center transition-all shadow-md group ${
+                      isListening
+                        ? "bg-rose-600 text-white hover:bg-rose-700 scale-105 ring-4 ring-rose-400/30"
+                        : "bg-emerald-600 text-white hover:bg-emerald-700 hover:scale-105"
+                    }`}
+                  >
+                    {isListening ? (
+                      <MicOff className="w-6 h-6 animate-pulse" />
+                    ) : (
+                      <Mic className="w-6 h-6 group-hover:scale-110 transition-transform" />
+                    )}
+                    {isListening && (
+                      <span className="absolute -top-1 -right-1 flex h-3.5 w-3.5">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                        <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-rose-500"></span>
+                      </span>
+                    )}
+                  </button>
+
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
+                        {isListening ? "Listening Continuously..." : "Start Continuous Voice Billing"}
+                      </span>
+                      {isListening && (
+                        <div className="flex items-end gap-0.5 h-3">
+                          <span className="w-0.5 h-2 bg-rose-500 animate-bounce" style={{ animationDelay: "0ms" }} />
+                          <span className="w-0.5 h-3 bg-rose-500 animate-bounce" style={{ animationDelay: "150ms" }} />
+                          <span className="w-0.5 h-1.5 bg-rose-500 animate-bounce" style={{ animationDelay: "300ms" }} />
+                          <span className="w-0.5 h-2.5 bg-rose-500 animate-bounce" style={{ animationDelay: "75ms" }} />
+                        </div>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {isListening
+                        ? "Speak items freely. System matches and adds them to cart on the fly!"
+                        : "Tap microphone and speak items like 'Parle G 20 wale, Dettol sabun, 2 ltr Amul milk'"}
+                    </p>
+                  </div>
+                </div>
+
+                <Button
+                  onClick={toggleListening}
+                  size="sm"
+                  className={`font-bold text-xs h-9 px-4 rounded-xl shrink-0 transition-all ${
+                    isListening
+                      ? "bg-rose-600 hover:bg-rose-700 text-white shadow-xs"
+                      : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+                  }`}
+                >
+                  {isListening ? "Stop Listening" : "Tap to Speak"}
+                </Button>
+              </div>
+
+              {/* Real-time Speech Transcript Bubble */}
+              {(isListening || interimTranscript || isProcessingVoice) && (
+                <div className="p-3 bg-slate-900 text-white rounded-xl text-xs space-y-1.5 border border-slate-700 shadow-md">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400 font-bold uppercase tracking-wider">
+                    <span className="flex items-center gap-1.5">
+                      <Radio className="w-3.5 h-3.5 text-rose-400 animate-pulse" />
+                      Live Audio Stream
+                    </span>
+                    {isProcessingVoice && (
+                      <span className="text-emerald-400 font-mono text-[10px]">Processing items...</span>
+                    )}
+                  </div>
+                  <div className="font-mono text-emerald-300 text-sm italic">
+                    "{interimTranscript || "Listening... speak now..."}"
+                  </div>
+                </div>
+              )}
+
+              {/* Recently Parsed Voice Items Badges */}
+              {voiceParsedItems.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <span>Recognized from Speech</span>
+                    <button
+                      type="button"
+                      onClick={() => setVoiceParsedItems([])}
+                      className="text-[10px] text-slate-400 hover:text-slate-600"
+                    >
+                      Clear history
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {voiceParsedItems.map((item, idx) => (
+                      <Badge
+                        key={idx}
+                        className="bg-emerald-100 text-emerald-900 hover:bg-emerald-200 border border-emerald-300 text-xs px-2.5 py-1 font-semibold flex items-center gap-1.5"
+                      >
+                        <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>
+                          {item.qty} {item.unit || "pc"} {item.name} (₹{item.priceRupees})
+                        </span>
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Quick Spoken-Text Input / Paste */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (voiceInputText.trim()) {
+                    processSpokenPhrase(voiceInputText.trim());
+                    setVoiceInputText("");
+                  }
+                }}
+                className="flex gap-2 pt-1"
+              >
+                <div className="relative flex-1">
+                  <Volume2 className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <Input
+                    placeholder="Or type/paste items: e.g. parle g 20 wale, detol sabun, 2 ltr amul taja milk"
+                    value={voiceInputText}
+                    onChange={(e) => setVoiceInputText(e.target.value)}
+                    disabled={isProcessingVoice}
+                    className="pl-9 text-xs h-9 bg-slate-50/70 border-slate-200 rounded-xl"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={!voiceInputText.trim() || isProcessingVoice}
+                  className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold h-9 px-4 rounded-xl"
+                >
+                  <ListPlus className="w-3.5 h-3.5 mr-1" />
+                  Add to Cart
+                </Button>
+              </form>
+
+              {/* Example Prompts Pill Bar */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-slate-500 text-[11px]">
+                <span className="font-bold text-slate-400 shrink-0">Try saying:</span>
+                {[
+                  "parle g biscut packet 20 wale",
+                  "detol sabun",
+                  "2 ltr amul taja milk",
+                  "tata salt 1 kg",
+                  "sugar 5 kg",
+                ].map((sample, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => processSpokenPhrase(sample)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-100 hover:text-emerald-900 text-slate-700 whitespace-nowrap transition-colors font-medium border border-slate-200/80"
+                  >
+                    "{sample}"
+                  </button>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* 2. Barcode Scanner & Fast Manual Item Search Card */}
           <Card className="border-slate-200 dark:border-slate-800 shadow-sm bg-white dark:bg-slate-900">
             <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800/80">
               <CardTitle className="text-base flex items-center justify-between">
                 <span className="flex items-center gap-2 font-bold text-slate-800 dark:text-slate-100">
-                  <Scan className="h-5 w-5 text-emerald-600" /> Counter
+                  <Scan className="h-5 w-5 text-emerald-600" /> Barcode & Manual Search
                 </span>
                 <div className="flex items-center gap-2">
                   {failedSales.length > 0 && (
@@ -784,34 +1303,36 @@ export default function PosScreen() {
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-4 space-y-3">
+              {/* Barcode Form */}
               <form onSubmit={handleBarcodeScan} className="flex gap-2">
                 <div className="relative flex-1">
                   <Scan className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
                   <Input
                     ref={barcodeInputRef}
-                    placeholder="Scan barcode or type it"
+                    placeholder="Scan product barcode (or type EAN/SKU) and press Enter"
                     value={barcodeInput}
                     onChange={(e) => setBarcodeInput(e.target.value)}
-                    className="pl-9 font-mono text-sm h-10 border-slate-300 dark:border-slate-700"
+                    className="pl-9 font-mono text-sm h-10 border-slate-300 dark:border-slate-700 rounded-xl"
                     autoFocus
                   />
                 </div>
-                <Button type="submit" className="bg-emerald-600 hover:bg-emerald-700 h-10 px-5 text-white font-medium">
-                  Add
+                <Button type="submit" className="bg-emerald-600 hover:bg-emerald-700 h-10 px-5 text-white font-bold rounded-xl">
+                  Add Barcode
                 </Button>
               </form>
 
+              {/* Manual Search by Name */}
               <div className="relative">
                 <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
                 <Input
-                  placeholder="Search by name: atta, toor dal, Parle-G..."
+                  placeholder="Manual search: atta, toor dal, Parle-G, Amul..."
                   value={searchQuery}
                   onChange={(e) => handleSearch(e.target.value)}
-                  className="pl-9 h-10 text-sm"
+                  className="pl-9 h-10 text-sm rounded-xl border-slate-300 dark:border-slate-700"
                 />
                 {(searchResults.length > 0 || (searching && searchQuery)) && (
-                  <div className="absolute z-30 left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl max-h-72 overflow-y-auto">
-                    {searching && searchResults.length === 0 && <div className="px-4 py-3 text-xs text-slate-400">Searching…</div>}
+                  <div className="absolute z-30 left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl max-h-72 overflow-y-auto">
+                    {searching && searchResults.length === 0 && <div className="px-4 py-3 text-xs text-slate-400">Searching catalog…</div>}
                     {searchResults.map((item) => (
                       <div
                         key={item.product_id}
@@ -842,86 +1363,6 @@ export default function PosScreen() {
                   </div>
                 )}
               </div>
-            </CardContent>
-          </Card>
-
-          <Card className="border-slate-200 dark:border-slate-800 shadow-sm bg-white dark:bg-slate-900">
-            <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800 flex flex-row items-center justify-between gap-3">
-              <div>
-                <CardTitle className="text-base font-bold flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-amber-500" /> Most sold here
-                </CardTitle>
-                <p className="text-xs text-slate-500 mt-0.5">Based on this shop's bills from the last 30 days</p>
-              </div>
-              <div className="flex gap-1 overflow-x-auto max-w-[280px] pb-1 scrollbar-none">
-                <Button
-                  variant={selectedCategory === "all" ? "default" : "outline"}
-                  size="sm"
-                  className="text-xs h-7 px-2.5 rounded-full"
-                  onClick={() => {
-                    setSelectedCategory("all");
-                    if (storeId) loadTopItems(storeId, "all");
-                  }}
-                >
-                  All
-                </Button>
-                {categories.map((c) => (
-                  <Button
-                    key={c.id}
-                    variant={selectedCategory === c.id ? "default" : "outline"}
-                    size="sm"
-                    className="text-xs h-7 px-2.5 rounded-full whitespace-nowrap"
-                    onClick={() => {
-                      setSelectedCategory(c.id);
-                      if (storeId) loadTopItems(storeId, c.id);
-                    }}
-                  >
-                    {c.name.split("&")[0].trim()}
-                  </Button>
-                ))}
-              </div>
-            </CardHeader>
-            <CardContent className="pt-4">
-              {loadingItems ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                  {[...Array(8)].map((_, i) => (
-                    <div key={i} className="h-24 bg-slate-100 dark:bg-slate-800/50 rounded-xl animate-pulse" />
-                  ))}
-                </div>
-              ) : topItems.length === 0 ? (
-                <div className="py-12 text-center text-slate-400 text-sm">
-                  Nothing here yet. Your most-sold items show up after a few bills; use search meanwhile.
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 max-h-[460px] overflow-y-auto pr-1">
-                  {topItems.map((prod) => {
-                    const isLoose = prod.unit && prod.unit !== "piece";
-                    return (
-                      <div
-                        key={prod.product_id}
-                        onClick={() => handleProductSelection(prod)}
-                        className="p-3 rounded-xl border border-slate-200 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-800/30 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/20 hover:border-emerald-300 transition-all cursor-pointer flex flex-col justify-between group select-none"
-                      >
-                        <div>
-                          <div className="flex items-start justify-between gap-1 mb-1">
-                            <span className="text-[11px] font-medium text-slate-500 uppercase tracking-wider line-clamp-1">{prod.brand || "Loose"}</span>
-                            {isLoose && (
-                              <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 text-[9px] px-1 py-0 border-0 h-4">
-                                <Scale className="h-2 w-2 mr-0.5" /> Loose
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="font-semibold text-xs text-slate-900 dark:text-slate-100 line-clamp-2 leading-snug">{prod.name}</div>
-                        </div>
-                        <div className="mt-2.5 pt-2 border-t border-slate-200/60 dark:border-slate-700/50 flex items-baseline justify-between gap-1">
-                          <span className="font-extrabold text-sm text-emerald-600 dark:text-emerald-400">{priceLabel(prod)}</span>
-                          <span className={`text-[10px] ${prod.on_hand <= 0 ? "text-rose-500" : "text-slate-400"}`}>{stockLabel(prod)}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
             </CardContent>
           </Card>
         </div>

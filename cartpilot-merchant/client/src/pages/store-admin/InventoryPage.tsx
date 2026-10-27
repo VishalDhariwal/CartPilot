@@ -19,15 +19,9 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-} from "@/components/ui/sheet";
 import { toast } from "sonner";
 import StoreAdminLayout from "./StoreAdminLayout";
 import { platformApi } from "@/lib/api/platform";
@@ -158,7 +152,7 @@ export default function InventoryPage() {
           </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
+              <table className="w-full text-sm text-left min-w-[800px]">
                 <thead className="bg-slate-50 dark:bg-slate-900/50 text-slate-500 text-xs font-semibold uppercase tracking-wider border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-3 px-4">Product Name</th>
@@ -234,19 +228,19 @@ export default function InventoryPage() {
           </CardContent>
         </Card>
 
-        {/* Movement History Ledger Drawer */}
-        <Sheet open={Boolean(selectedProduct)} onOpenChange={() => setSelectedProduct(null)}>
-          <SheetContent className="sm:max-w-xl overflow-y-auto">
-            <SheetHeader className="pb-4 border-b">
-              <SheetTitle className="text-base font-bold flex items-center gap-2">
+        {/* Movement History Ledger Dialog */}
+        <Dialog open={Boolean(selectedProduct)} onOpenChange={() => setSelectedProduct(null)}>
+          <DialogContent className="sm:max-w-xl max-h-[85vh] flex flex-col p-0 overflow-hidden">
+            <DialogHeader className="p-4 border-b">
+              <DialogTitle className="text-base font-bold flex items-center gap-2">
                 <History className="h-4 w-4 text-emerald-600" /> Movement Audit Ledger
-              </SheetTitle>
-              <SheetDescription>
+              </DialogTitle>
+              <DialogDescription>
                 {selectedProduct?.name} (Current On Hand: {selectedProduct?.on_hand})
-              </SheetDescription>
-            </SheetHeader>
+              </DialogDescription>
+            </DialogHeader>
 
-            <div className="py-4 space-y-3">
+            <div className="p-4 space-y-3 overflow-y-auto flex-1">
               {loadingMovements ? (
                 <div className="py-12 text-center text-slate-400">Loading ledger chain...</div>
               ) : movements.length === 0 ? (
@@ -286,8 +280,8 @@ export default function InventoryPage() {
                 ))
               )}
             </div>
-          </SheetContent>
-        </Sheet>
+          </DialogContent>
+        </Dialog>
 
         {/* Manual Stock Adjustment Dialog */}
         {adjustingProduct && (

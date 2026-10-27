@@ -1,0 +1,25 @@
+Metadata-Version: 2.4
+Name: cartpilot-common
+Version: 0.1.0
+Summary: Shared infrastructure, utilities, and data contracts for CartPilot microservices
+Author: CartPilot Engineering
+Requires-Python: >=3.11
+Description-Content-Type: text/markdown
+Requires-Dist: psycopg2-binary>=2.9.9
+Requires-Dist: pydantic>=2.4.0
+Requires-Dist: fastapi>=0.103.0
+Provides-Extra: tracing
+Requires-Dist: opentelemetry-api>=1.20.0; extra == "tracing"
+Requires-Dist: opentelemetry-sdk>=1.20.0; extra == "tracing"
+Requires-Dist: opentelemetry-exporter-otlp>=1.20.0; extra == "tracing"
+
+# CartPilot Common (`cartpilot_common`)
+
+Version: `0.1.0`
+
+Shared package for CartPilot microservices and monolith transition (Spec 16 §6).
+
+### Rules
+1. Only infrastructure and pure functions.
+2. **No domain models, no SQL against service tables.**
+3. Pure single sources for pricing, ID generation, units, outbox emission, context handling, and logging.

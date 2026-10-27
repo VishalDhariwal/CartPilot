@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useLocation } from "wouter";
 import {
   Package,
@@ -28,6 +28,8 @@ import {
   LayoutGrid,
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,13 +39,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { AddItemSheet } from "@/components/store-admin/stock/AddItemSheet";
 import { CsvImportSheet } from "@/components/store-admin/stock/CsvImportSheet";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-} from "@/components/ui/sheet";
+
 import {
   Dialog,
   DialogContent,
@@ -99,6 +95,7 @@ export default function StockPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [totalItems, setTotalItems] = useState(0);
+  const tableContainerRef = useRef<HTMLDivElement>(null);
 
   // Item Panel Drawer
   const [selectedItem, setSelectedItem] = useState<any | null>(null);
@@ -647,11 +644,11 @@ export default function StockPage() {
         </div>
       ) : viewMode === "table" ? (
         <div className="space-y-3">
-          {/* Desktop Table View */}
+          {/* Desktop Table View (Scrollable with Sticky Header) */}
           <div className="hidden md:block bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left border-collapse">
-                <thead className="bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
+            <div ref={tableContainerRef} className="overflow-x-auto max-h-[580px] overflow-y-auto relative scrollbar-thin">
+              <table className="w-full text-sm text-left border-collapse min-w-[850px]">
+                <thead className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200 shadow-2xs">
                   <tr>
                     <th className="py-3 px-3 w-10 text-center">
                       <Checkbox
@@ -829,8 +826,8 @@ export default function StockPage() {
             </div>
           </div>
 
-          {/* Mobile Fallback Card Rows (visible on small screens) */}
-          <div className="md:hidden bg-white border border-slate-200 rounded-2xl shadow-sm divide-y divide-slate-100 overflow-hidden">
+          {/* Mobile Fallback Card Rows (Scrollable on small screens) */}
+          <div className="md:hidden bg-white border border-slate-200 rounded-2xl shadow-sm divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
             {items.map((it) => {
               const isOutOfStock = it.on_hand <= 0;
               const isLow =
@@ -916,8 +913,8 @@ export default function StockPage() {
           </div>
         </div>
       ) : (
-        /* Cards View */
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm divide-y divide-slate-100 overflow-hidden">
+        /* Cards View (Scrollable) */
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm divide-y divide-slate-100 max-h-[580px] overflow-y-auto">
           {items.map((it) => {
             const isOutOfStock = it.on_hand <= 0;
             const isLow =
@@ -1006,61 +1003,142 @@ export default function StockPage() {
       )}
 
       {/* Pagination & Count Controls */}
-      {!loading && totalItems > 0 && (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 bg-white border border-slate-200 rounded-2xl shadow-xs text-xs text-slate-600">
-          <div className="flex flex-wrap items-center gap-3">
-            <span>
-              Showing{" "}
-              <span className="font-semibold text-slate-900">
-                {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, totalItems)}
-              </span>{" "}
-              of <span className="font-semibold text-slate-900">{totalItems}</span> items
-            </span>
-            <div className="flex items-center gap-1.5 pl-3 border-l border-slate-200">
-              <span className="text-slate-400">Rows per page:</span>
-              <select
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setPage(1);
-                }}
-                className="h-7 rounded-md border border-slate-200 bg-white px-2 py-0 text-xs font-semibold text-slate-700 cursor-pointer hover:border-slate-300"
+      {!loading && totalItems > 0 && (() => {
+        const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+        const handlePageChange = (newPage: number) => {
+          const target = Math.max(1, Math.min(newPage, totalPages));
+          setPage(target);
+          tableContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+        };
+
+        const getPageNumbers = () => {
+          const pages: (number | string)[] = [];
+          if (totalPages <= 7) {
+            for (let i = 1; i <= totalPages; i++) pages.push(i);
+          } else {
+            pages.push(1);
+            if (page > 3) pages.push("...");
+            const start = Math.max(2, page - 1);
+            const end = Math.min(totalPages - 1, page + 1);
+            for (let i = start; i <= end; i++) {
+              if (!pages.includes(i)) pages.push(i);
+            }
+            if (page < totalPages - 2) pages.push("...");
+            if (!pages.includes(totalPages)) pages.push(totalPages);
+          }
+          return pages;
+        };
+
+        return (
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 bg-white border border-slate-200 rounded-2xl shadow-xs text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                Showing{" "}
+                <span className="font-bold text-slate-900">
+                  {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, totalItems)}
+                </span>{" "}
+                of <span className="font-bold text-slate-900">{totalItems}</span> items
+              </span>
+              <div className="flex items-center gap-1.5 pl-3 border-l border-slate-200">
+                <span className="text-slate-400">Rows:</span>
+                <select
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setPage(1);
+                    tableContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                  className="h-7 rounded-md border border-slate-200 bg-white px-2 py-0 text-xs font-semibold text-slate-700 cursor-pointer hover:border-slate-300"
+                >
+                  <option value={20}>20</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                  <option value={200}>200</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 w-8 p-0 text-xs font-semibold"
+                title="First Page"
+                disabled={page <= 1 || loading}
+                onClick={() => handlePageChange(1)}
               >
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-                <option value={200}>200</option>
-              </select>
+                <ChevronsLeft className="w-3.5 h-3.5" />
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 px-2 text-xs font-semibold gap-1"
+                disabled={page <= 1 || loading}
+                onClick={() => handlePageChange(page - 1)}
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                Prev
+              </Button>
+
+              <div className="hidden sm:flex items-center gap-1 mx-1">
+                {getPageNumbers().map((pNum, idx) => {
+                  if (pNum === "...") {
+                    return (
+                      <span key={`ellipsis-${idx}`} className="px-1 text-slate-400 font-bold">
+                        …
+                      </span>
+                    );
+                  }
+                  const num = pNum as number;
+                  const isActive = num === page;
+                  return (
+                    <Button
+                      key={num}
+                      variant={isActive ? "default" : "outline"}
+                      size="sm"
+                      onClick={() => handlePageChange(num)}
+                      className={`h-8 w-8 p-0 text-xs font-bold rounded-lg transition-all ${
+                        isActive
+                          ? "bg-slate-900 text-white shadow-xs"
+                          : "text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {num}
+                    </Button>
+                  );
+                })}
+              </div>
+
+              <span className="sm:hidden px-2 text-xs font-bold text-slate-700">
+                {page} / {totalPages}
+              </span>
+
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 px-2 text-xs font-semibold gap-1"
+                disabled={page >= totalPages || loading}
+                onClick={() => handlePageChange(page + 1)}
+              >
+                Next
+                <ChevronRight className="w-3.5 h-3.5" />
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 w-8 p-0 text-xs font-semibold"
+                title="Last Page"
+                disabled={page >= totalPages || loading}
+                onClick={() => handlePageChange(totalPages)}
+              >
+                <ChevronsRight className="w-3.5 h-3.5" />
+              </Button>
             </div>
           </div>
-
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 px-2.5 text-xs font-semibold gap-1"
-              disabled={page <= 1 || loading}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-              Previous
-            </Button>
-            <span className="px-2 text-xs font-semibold text-slate-700">
-              Page {page} of {Math.max(1, Math.ceil(totalItems / pageSize))}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 px-2.5 text-xs font-semibold gap-1"
-              disabled={page >= Math.ceil(totalItems / pageSize) || loading}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              Next
-              <ChevronRight className="w-3.5 h-3.5" />
-            </Button>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Floating Bulk Selection Action Bar */}
       {selectedProductIds.length > 0 && (
@@ -1094,13 +1172,13 @@ export default function StockPage() {
         </div>
       )}
 
-      {/* 9.1 (4) Item Panel Drawer */}
-      <Sheet open={panelOpen} onOpenChange={setPanelOpen}>
-        <SheetContent side="right" className="w-full sm:max-w-lg p-0 flex flex-col">
-          <SheetHeader className="p-4 border-b border-slate-100 bg-slate-50/50">
-            <SheetTitle className="text-base font-bold text-slate-900">
+      {/* 9.1 (4) Item Panel Dialog Modal */}
+      <Dialog open={panelOpen} onOpenChange={setPanelOpen}>
+        <DialogContent className="w-full sm:max-w-2xl max-h-[88vh] p-0 flex flex-col overflow-hidden">
+          <DialogHeader className="p-4 border-b border-slate-100 bg-slate-50/50">
+            <DialogTitle className="text-base font-bold text-slate-900">
               {selectedItem?.name}
-            </SheetTitle>
+            </DialogTitle>
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               {itemSkuInfo?.sku ? (
                 <>
@@ -1156,12 +1234,12 @@ export default function StockPage() {
                 <span className="text-[11px] text-slate-400 font-mono">No SKU assigned</span>
               )}
             </div>
-            <SheetDescription className="text-xs text-slate-500 pt-1">
+            <DialogDescription className="text-xs text-slate-500 pt-1">
               Current stock: <strong>{selectedItem ? formatQty(selectedItem.on_hand, selectedItem.unit) : "—"}</strong>
               {" · "}
               Price: <strong>{selectedItem ? rupees(selectedItem.price_paise) : "—"}</strong>
-            </SheetDescription>
-          </SheetHeader>
+            </DialogDescription>
+          </DialogHeader>
 
           <Tabs value={panelTab} onValueChange={setPanelTab} className="flex-1 flex flex-col overflow-hidden">
             <TabsList className="grid grid-cols-4 mx-4 mt-3 bg-slate-100 rounded-xl p-1">
@@ -1536,8 +1614,8 @@ export default function StockPage() {
               )}
             </TabsContent>
           </Tabs>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
       {/* Bulk Price Change Dialog */}
       <Dialog open={bulkPriceOpen} onOpenChange={setBulkPriceOpen}>

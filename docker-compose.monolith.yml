@@ -1,0 +1,87 @@
+# =============================================================================
+# CartPilot Monolith Compose Configuration (Spec 16 §10 --monolith fallback)
+# =============================================================================
+services:
+  # Dedicated PostgreSQL Database Service
+  db:
+    image: postgres:16-alpine
+    container_name: cartpilot-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cartpilot
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./ops/migrations/001_initial_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d cartpilot"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # CartPilot Unified Application Service (FastAPI + React Merchant Console)
+  cartpilot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-app
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - CP_SERVICE=monolith
+      - ENABLE_MONOLITH_IDENTITY_FALLBACK=1
+      - ENABLE_MONOLITH_COPILOT_FALLBACK=1
+      - ENABLE_MONOLITH_MARKET_FALLBACK=1
+      - ENABLE_MONOLITH_CORE_FALLBACK=1
+      - PORT=8000
+      - DATABASE_URL=postgresql://cartpilot_app:cartpilot_app_secret_pass@db:5432/cartpilot
+      - DATABASE_CUSTOMER_URL=postgresql://cp_customer:cp_customer_secret_pass@db:5432/cartpilot
+      - DATABASE_PUBLIC_URL=postgresql://cp_public:cp_public_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - DATABASE_ADMIN_URL=postgresql://cp_migrator:cp_migrator_secret_pass@db:5432/cartpilot
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+      - COPILOT_DATABASE_URL=postgresql://cartpilot_copilot:cartpilot_copilot_secret_pass@db:5432/cartpilot
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/readyz"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # CartPilot Background Worker (Outbox, Reservation Expiry, Reconciliation)
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cartpilot-worker
+    restart: unless-stopped
+    command: ["python", "-m", "backend.workers.run"]
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql://cartpilot_app:cartpilot_app_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
+      - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; from backend.core.db import system_transaction; conn=system_transaction().__enter__(); cur=conn.cursor(); cur.execute(\"SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM worker_heartbeats WHERE name='main'\"); r=cur.fetchone(); sys.exit(0 if r and r['age'] is not None and float(r['age']) < 90 else 1)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  postgres_data:
+    name: cartpilot_postgres_data

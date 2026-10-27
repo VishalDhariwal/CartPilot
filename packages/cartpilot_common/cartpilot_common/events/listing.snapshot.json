@@ -1,0 +1,91 @@
+{
+  "": "http://json-schema.org/draft-07/schema#",
+  "title": "listing.snapshot",
+  "type": "object",
+  "required": [
+    "event_id",
+    "event_type",
+    "event_version",
+    "occurred_at",
+    "tenant_id",
+    "store_id",
+    "key",
+    "product_id",
+    "store_product_id",
+    "price_paise",
+    "is_available"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string"
+    },
+    "event_type": {
+      "type": "string",
+      "const": "listing.snapshot"
+    },
+    "event_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "occurred_at": {
+      "type": "string"
+    },
+    "tenant_id": {
+      "type": "string"
+    },
+    "store_id": {
+      "type": "string"
+    },
+    "key": {
+      "type": "string"
+    },
+    "product_id": {
+      "type": "string"
+    },
+    "store_product_id": {
+      "type": "string"
+    },
+    "sku": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "brand": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "category_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "price_paise": {
+      "type": "integer"
+    },
+    "mrp_paise": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "unit": {
+      "type": "string"
+    },
+    "price_unit_qty": {
+      "type": "integer"
+    },
+    "is_available": {
+      "type": "boolean"
+    },
+    "available_qty": {
+      "type": "integer"
+    },
+    "is_active": {
+      "type": "boolean"
+    }
+  }
+}

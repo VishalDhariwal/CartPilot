@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cartpilot-market"
+version = "0.1.0"
+description = "CartPilot Marketplace & Discovery Microservice"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "cartpilot-common",
+    "fastapi>=0.110.0",
+    "uvicorn[standard]>=0.28.0",
+    "pydantic>=2.6.0",
+    "pydantic-settings>=2.2.0",
+    "psycopg2-binary>=2.9.9",
+    "redis>=5.0.0",
+    "fastmcp>=0.1.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]

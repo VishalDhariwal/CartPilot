@@ -53,7 +53,6 @@ export default function TodayPage() {
   const [pauseDialogOpen, setPauseDialogOpen] = useState(false);
   const [pauseNote, setPauseNote] = useState("");
   const [pausing, setPausing] = useState(false);
-  const [expandedWhy, setExpandedWhy] = useState<Record<number, boolean>>({});
 
   const loadTodayData = useCallback(async () => {
     if (!storeId) return;
@@ -416,65 +415,6 @@ export default function TodayPage() {
                       </Link>
                     ) : null}
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* 5.1 (4) TodayBrief (Max 3 lines, with expandable "Why?") */}
-      {data?.brief && data.brief.length > 0 && (
-        <div className="bg-slate-900 text-white rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-teal-400 text-base">✦</span>
-              <h3 className="font-extrabold text-sm text-slate-200 uppercase tracking-wider">
-                Store Pulse
-              </h3>
-            </div>
-            <span className="text-[11px] text-slate-400">Rule-based insights</span>
-          </div>
-
-          <div className="space-y-2.5">
-            {data.brief.map((b: any, idx: number) => {
-              const isWhyOpen = Boolean(expandedWhy[idx]);
-              return (
-                <div key={idx} className="bg-slate-800/80 rounded-xl p-3 border border-slate-700">
-                  <div className="flex items-start justify-between gap-3">
-                    <p className="text-xs sm:text-sm text-slate-100 font-medium leading-relaxed">
-                      {b.text}
-                    </p>
-                    {b.why && Object.keys(b.why).length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedWhy((prev) => ({ ...prev, [idx]: !prev[idx] }))
-                        }
-                        className="text-[11px] font-bold text-teal-400 hover:text-teal-300 shrink-0 inline-flex items-center gap-0.5"
-                      >
-                        <span>Why?</span>
-                        {isWhyOpen ? (
-                          <ChevronDown className="w-3 h-3" />
-                        ) : (
-                          <ChevronRight className="w-3 h-3" />
-                        )}
-                      </button>
-                    )}
-                  </div>
-
-                  {isWhyOpen && b.why && (
-                    <div className="mt-2 pt-2 border-t border-slate-700/80 text-[11px] text-slate-300 grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {Object.entries(b.why).map(([k, v]) => (
-                        <div key={k} className="bg-slate-900/60 p-2 rounded-lg">
-                          <span className="text-slate-400 capitalize block text-[10px]">
-                            {k.replace(/_/g, " ")}
-                          </span>
-                          <span className="font-bold text-slate-200">{String(v)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
               );
             })}

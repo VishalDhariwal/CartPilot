@@ -46,11 +46,11 @@ def refresh_listing(conn, store_id: str, product_id: str) -> Optional[Dict[str, 
                 sp.price_unit_qty,
                 COALESCE(sl.on_hand, 0) as on_hand,
                 COALESCE(sl.reserved, 0) as reserved
-            FROM store_products sp
-            JOIN stores s ON s.id = sp.store_id
-            JOIN products p ON p.id = sp.product_id
-            JOIN categories c ON c.id = p.category_id
-            LEFT JOIN stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
+            FROM catalog.store_products sp
+            JOIN identity.stores s ON s.id = sp.store_id
+            JOIN catalog.products p ON p.id = sp.product_id
+            JOIN catalog.categories c ON c.id = p.category_id
+            LEFT JOIN inventory.stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
             WHERE sp.store_id = %s AND sp.product_id = %s;
             """,
             (store_id, product_id),
@@ -60,7 +60,7 @@ def refresh_listing(conn, store_id: str, product_id: str) -> Optional[Dict[str, 
         if not row:
             # If product is no longer linked to store, remove from search index
             cur.execute(
-                "DELETE FROM listing_search WHERE store_id = %s AND product_id = %s;",
+                "DELETE FROM market.listing_search WHERE store_id = %s AND product_id = %s;",
                 (store_id, product_id),
             )
             return None
@@ -97,7 +97,7 @@ def refresh_listing(conn, store_id: str, product_id: str) -> Optional[Dict[str, 
         # Upsert listing_search
         cur.execute(
             """
-            INSERT INTO listing_search (
+            INSERT INTO market.listing_search (
                 store_id, product_id, tenant_id, store_slug, store_name,
                 store_lat, store_lng, store_status, product_name, brand,
                 category_id, category_name, image_url, price_paise, mrp_paise,
@@ -170,7 +170,7 @@ def refresh_listing(conn, store_id: str, product_id: str) -> Optional[Dict[str, 
 def refresh_store_listings(conn, store_id: str) -> int:
     """Refreshes all listings for a given store."""
     with conn.cursor() as cur:
-        cur.execute("SELECT product_id FROM store_products WHERE store_id = %s;", (store_id,))
+        cur.execute("SELECT product_id FROM catalog.store_products WHERE store_id = %s;", (store_id,))
         products = [r["product_id"] for r in cur.fetchall()]
 
     for pid in products:
@@ -185,9 +185,9 @@ def rebuild_index(store_id: Optional[str] = None) -> int:
     with system_transaction() as conn:
         with conn.cursor() as cur:
             if store_id:
-                cur.execute("SELECT DISTINCT store_id, product_id FROM store_products WHERE store_id = %s;", (store_id,))
+                cur.execute("SELECT DISTINCT store_id, product_id FROM catalog.store_products WHERE store_id = %s;", (store_id,))
             else:
-                cur.execute("SELECT DISTINCT store_id, product_id FROM store_products;")
+                cur.execute("SELECT DISTINCT store_id, product_id FROM catalog.store_products;")
             pairs = cur.fetchall()
 
         for p in pairs:
