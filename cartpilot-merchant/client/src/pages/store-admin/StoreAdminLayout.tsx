@@ -15,6 +15,7 @@ import {
   ExternalLink,
   LogOut,
   Sparkles,
+  TrendingUp,
   Menu,
   ChevronsUpDown,
   Check,
@@ -75,6 +76,7 @@ export type NavItem = {
 export const MAIN_NAV_ITEMS: NavItem[] = [
   { label: "Today", path: "/store-admin", icon: CalendarCheck, exact: true, minRole: "staff" },
   { label: "Copilot", path: "/store-admin/ask", icon: Sparkles, minRole: "staff" },
+  { label: "Sales", path: "/store-admin/sales", icon: TrendingUp, minRole: "staff" },
   { label: "Billing", path: "/store-admin/pos", icon: ScanBarcode, minRole: "staff" },
   { label: "Orders", path: "/store-admin/orders", icon: ClipboardList, badgeKey: "newOrders", minRole: "staff" },
   { label: "Stock", path: "/store-admin/stock", icon: Package, badgeKey: "stockAlerts", minRole: "staff" },
