@@ -12,9 +12,9 @@ entryPoints:
     address: ":8000"
     transport:
       respondingTimeouts:
-        readTimeout: "15s"
-        writeTimeout: "30s"
-        idleTimeout: "60s"
+        readTimeout: "120s"
+        writeTimeout: "180s"
+        idleTimeout: "180s"
 
 providers:
   file:

@@ -28,7 +28,7 @@ OLLAMA_DEFAULT_MODEL = os.getenv("OLLAMA_MODEL", "gemma3")
 MAX_STRUCTURED_RETRIES = 1
 # Per model call. Was effectively unlimited before (the timeout never fired), so keep it generous.
 LLM_CALL_TIMEOUT_SECONDS = float(os.getenv("LLM_CALL_TIMEOUT_SECONDS", "20"))
-OLLAMA_TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "60"))
+OLLAMA_TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "90"))
 
 _gemini_client = None
 
@@ -149,7 +149,7 @@ def _call_ollama_structured(
     target_model = resolve_ollama_model(host, model)
     timeout = timeout_seconds or OLLAMA_TIMEOUT_SECONDS
     schema_json = schema.model_json_schema()
-    predict_tokens = max_tokens or (150 if getattr(schema, "__name__", "") == "AnswerOutput" else 768)
+    predict_tokens = max_tokens or (512 if getattr(schema, "__name__", "") == "AnswerOutput" else 2048)
     current_prompt = prompt
     last_err = None
 

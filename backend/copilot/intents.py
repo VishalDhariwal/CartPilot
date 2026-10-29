@@ -59,6 +59,19 @@ def try_match_fast_path(
     q = question.strip().lower()
     start_time = time.monotonic()
 
+    # If the question is analytical, multi-metric, or has complex time windows,
+    # NEVER hijack it with naive rules: let the actual LLM (Ollama Gemma 3) generate real SQL!
+    complex_analytical_triggers = (
+        "profit", "munafa", "margin", "expense", "expenses", "kharcha",
+        "summary", "compare", "breakdown", "decreasing", "increasing",
+        "latest", "din", "days", "30", "7", "14", "15", "60", "90", "pichle", "last",
+        "dead stock", "fastest", "slow", "pairs", "ratio", "why", "kaunse",
+        "gross", "net", "loss", "cheapest", "mehnga", "rate", "basket", "bracket",
+        "hour", "hours", "hourly", "cashier", "who", "whom", "channel", "growth"
+    )
+    if any(term in q for term in complex_analytical_triggers):
+        return None
+
     # Time period resolution
     if any(w in q for w in ("yesterday", "kal", "beeta kal")):
         start_d, end_d, period_label = yesterday, yesterday, "yesterday"

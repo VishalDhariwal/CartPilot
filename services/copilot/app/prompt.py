@@ -138,6 +138,26 @@ FEW_SHOTS: List[Dict[str, str]] = [
         "sql": "SELECT status, count(*) AS orders_count, round(sum(order_total_rupees), 2) AS value_rupees FROM copilot.online_orders WHERE status IN ('New', 'Packing', 'Ready', 'On the way') GROUP BY status ORDER BY orders_count DESC",
         "lang": "hi-latn",
     },
+    {
+        "q": "give me the latest order",
+        "sql": "SELECT order_code, placed_at, customer_first_name, pickup_or_delivery, order_total_rupees, status FROM copilot.online_orders ORDER BY placed_at DESC LIMIT 1",
+        "lang": "en",
+    },
+    {
+        "q": "give me 10 orders with decreasing price",
+        "sql": "SELECT order_code, order_date, customer_first_name, pickup_or_delivery, order_total_rupees, status FROM copilot.online_orders ORDER BY order_total_rupees DESC LIMIT 10",
+        "lang": "en",
+    },
+    {
+        "q": "last 5 bills",
+        "sql": "SELECT bill_code, sold_at, cashier_name, payment_mode, bill_total_rupees FROM copilot.counter_bills ORDER BY sold_at DESC LIMIT 5",
+        "lang": "en",
+    },
+    {
+        "q": "10 bills with decreasing price",
+        "sql": "SELECT bill_code, sold_at, cashier_name, payment_mode, bill_total_rupees FROM copilot.counter_bills ORDER BY bill_total_rupees DESC LIMIT 10",
+        "lang": "en",
+    },
 ]
 
 
