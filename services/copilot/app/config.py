@@ -18,6 +18,9 @@ class Settings(BaseModel):
     context_hmac_key: str = os.getenv("CONTEXT_HMAC_KEY", "c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01")
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
+    ollama_host: str = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
+    ollama_model: str = os.getenv("OLLAMA_MODEL", "gemma3")
+    llm_provider: str = os.getenv("LLM_PROVIDER", "ollama")
 
 
 @lru_cache()

@@ -36,6 +36,8 @@ COPILOT_SCHEMA: Dict[str, Dict[str, Any]] = {
             {"name": "is_out_of_stock", "type": "bool", "description": "True when nothing is left (khatam)."},
             {"name": "preferred_supplier", "type": "text", "description": "Supplier this item is usually ordered from."},
             {"name": "reserved_for_orders_qty", "type": "numeric", "unit": "kg/L/pcs", "description": "Quantity held for online orders that are not packed/collected yet."},
+            {"name": "margin_pct", "type": "numeric", "unit": "%", "money": True, "description": "Gross profit margin percentage: 100 * (counter_price - cost_price) / counter_price. Use for margin questions (e.g. margin_pct > 25)."},
+            {"name": "margin_rupees", "type": "numeric", "unit": "INR", "money": True, "description": "Gross profit in rupees per unit (counter_price - cost_price)."},
         ],
         "sample_questions": [
             "Which items haven't sold in 30 days?",

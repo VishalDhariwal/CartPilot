@@ -11,6 +11,12 @@ import {
   X,
   Search,
   PanelLeftClose,
+  Check,
+  ShieldCheck,
+  Lock,
+  Tag,
+  PackageSearch,
+  ArrowRight,
 } from "lucide-react";
 import { toast } from "sonner";
 import { platformApi } from "@/lib/api/platform";
@@ -26,16 +32,59 @@ interface Conversation {
   last_at: string;
 }
 
+export interface CandidateProduct {
+  product_id: string;
+  name: string;
+  brand?: string;
+  unit?: string;
+  current_price_paise?: number;
+  current_price_rupees?: number;
+  mrp_paise?: number;
+  mrp_rupees?: number | null;
+}
+
+export interface TurnAction {
+  type: string;
+  status: "pending_approval" | "disambiguation_required" | "price_needed" | "executed" | "declined" | string;
+  query?: string;
+  target_price_rupees?: number | null;
+  product_id?: string;
+  product_name?: string;
+  current_price_paise?: number;
+  current_price_rupees?: number;
+  new_price_paise?: number;
+  new_price_rupees?: number;
+  mrp_paise?: number;
+  mrp_rupees?: number | null;
+  unit?: string;
+  products?: CandidateProduct[];
+}
+
 interface Turn {
   id: string;
   question: string;
   answer?: { text?: string; big_value?: string | null; note?: string | null };
+  action?: TurnAction | null;
   table?: { columns: TableColumn[]; rows: Record<string, any>[] } | null;
   chart?: { type: string; x: string; y: string } | null;
   clarify?: { question: string; options: string[]; rephrase?: string[] } | null;
   how?: { plan?: string; row_count?: number; duration_ms?: number; source?: string; sql?: string | null };
+  suggestions?: string[];
   helpful?: boolean | null;
   pending?: boolean;
+}
+
+function formatChatDate(dateStr?: string | null): string {
+  if (!dateStr) return "";
+  try {
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return "";
+    const day = d.getDate();
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    return `${day}/${month}`;
+  } catch {
+    return "";
+  }
 }
 
 export default function AskPage() {
@@ -186,10 +235,12 @@ export default function AskPage() {
                 id: r.message_id || tempId,
                 question: q,
                 answer: r.answer,
+                action: r.action,
                 table: r.table,
                 chart: r.chart,
                 clarify: r.clarify,
                 how: r.how,
+                suggestions: r.suggestions,
               }
             : t
         )
@@ -205,6 +256,25 @@ export default function AskPage() {
       inputRef.current?.focus();
     }
   }
+
+  const handleActionExecuted = (turnId: string, updatedAction: TurnAction, note?: string) => {
+    setTurns((prev) =>
+      prev.map((t) => {
+        if (t.id === turnId) {
+          return {
+            ...t,
+            action: updatedAction,
+            answer: {
+              ...t.answer,
+              text: note || t.answer?.text,
+              big_value: `₹${updatedAction.new_price_rupees.toFixed(2)}`,
+            },
+          };
+        }
+        return t;
+      })
+    );
+  };
 
   const empty = turns.length === 0;
   const aiOff = status && !status.ai_enabled;
@@ -300,10 +370,17 @@ export default function AskPage() {
                     <button
                       type="button"
                       onClick={() => openConversation(c.id)}
-                      className="flex-1 min-w-0 text-left px-2 py-1.5 text-xs truncate cursor-pointer"
+                      className="flex-1 min-w-0 text-left px-2 py-1.5 cursor-pointer"
                       title={c.title}
                     >
-                      {c.title || "Chat"}
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-xs truncate">{c.title || "Chat"}</span>
+                        {(c.last_at || c.created_at) && (
+                          <span className="text-[10px] text-slate-400 shrink-0 font-normal">
+                            {formatChatDate(c.last_at || c.created_at)}
+                          </span>
+                        )}
+                      </div>
                     </button>
                     <button
                       type="button"
@@ -371,8 +448,13 @@ export default function AskPage() {
                     key={t.id}
                     turn={t}
                     storeId={storeId!}
+                    role={role}
                     canSeeSql={canSeeSql}
+                    conversationId={activeId || undefined}
                     onAsk={ask}
+                    onActionExecuted={(updatedAction, note) =>
+                      handleActionExecuted(t.id, updatedAction, note)
+                    }
                   />
                 ))}
                 <div ref={endRef} />
@@ -483,16 +565,392 @@ function AskInput({
   );
 }
 
+function ProductDisambiguationCard({
+  action,
+  onSelectProduct,
+}: {
+  action: TurnAction;
+  onSelectProduct: (productName: string, targetPrice?: number | null) => void;
+}) {
+  const products = action.products || [];
+  const targetPrice = action.target_price_rupees;
+
+  if (products.length === 0) return null;
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-lg bg-teal-50 text-teal-700 grid place-items-center shrink-0">
+            <PackageSearch className="w-4 h-4" />
+          </div>
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              Select Product to Update
+            </h4>
+            <p className="text-[11px] text-slate-500">
+              Found {products.length} matching items in store stock
+            </p>
+          </div>
+        </div>
+        {targetPrice && (
+          <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200/60 font-mono">
+            Target: ₹{targetPrice.toFixed(2)}
+          </span>
+        )}
+      </div>
+
+      {/* Product List */}
+      <div className="divide-y divide-slate-100">
+        {products.map((p) => {
+          const curr = p.current_price_rupees ?? (p.current_price_paise ? p.current_price_paise / 100 : 0);
+          const mrp = p.mrp_rupees ?? (p.mrp_paise ? p.mrp_paise / 100 : null);
+
+          return (
+            <div
+              key={p.product_id}
+              className="py-2.5 flex items-center justify-between gap-3 group hover:bg-slate-50/80 px-2 rounded-xl transition-colors cursor-pointer"
+              onClick={() => onSelectProduct(p.name, targetPrice)}
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {p.brand && (
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
+                      {p.brand}
+                    </span>
+                  )}
+                  <span className="text-sm font-semibold text-slate-900 group-hover:text-teal-900 transition-colors">
+                    {p.name}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-xs text-slate-500 mt-1">
+                  <span>
+                    Current: <strong className="text-slate-700">₹{curr.toFixed(2)}</strong>
+                  </span>
+                  {mrp && (
+                    <>
+                      <span>·</span>
+                      <span>MRP ₹{mrp.toFixed(2)}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectProduct(p.name, targetPrice);
+                }}
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-teal-50 group-hover:bg-teal-700 text-teal-800 group-hover:text-white border border-teal-200 group-hover:border-teal-700 transition-all cursor-pointer"
+              >
+                {targetPrice ? (
+                  <>
+                    <span>Set to ₹{targetPrice}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </>
+                ) : (
+                  <>
+                    <span>Select</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </>
+                )}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function RequestPriceCard({
+  action,
+  onSetPrice,
+}: {
+  action: TurnAction;
+  onSetPrice: (productName: string, price: number) => void;
+}) {
+  const [val, setVal] = useState("");
+  const curr = action.current_price_rupees ?? 0;
+  const mrp = action.mrp_rupees;
+
+  const handleSubmit = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const num = parseFloat(val);
+    if (!isNaN(num) && num > 0 && action.product_name) {
+      onSetPrice(action.product_name, num);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+        <div className="flex items-center gap-2">
+          <div className="w-7 h-7 rounded-lg bg-teal-50 text-teal-700 grid place-items-center">
+            <Tag className="w-4 h-4" />
+          </div>
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">Set Selling Price</h4>
+            <p className="text-sm font-bold text-slate-900 mt-0.5">{action.product_name}</p>
+          </div>
+        </div>
+        <div className="text-right text-xs text-slate-500">
+          <div>Current: <strong className="text-slate-800">₹{curr.toFixed(2)}</strong></div>
+          {mrp && <div>MRP: ₹{mrp.toFixed(2)}</div>}
+        </div>
+      </div>
+
+      {/* Quick Price Buttons */}
+      <div className="flex items-center gap-2 flex-wrap pt-1">
+        <span className="text-[11px] text-slate-400 font-medium">Quick suggestions:</span>
+        {curr > 5 && (
+          <button
+            type="button"
+            onClick={() => onSetPrice(action.product_name!, curr - 5)}
+            className="text-xs font-medium px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-teal-50 hover:border-teal-300 hover:text-teal-800 transition-colors cursor-pointer"
+          >
+            ₹{(curr - 5).toFixed(2)} (-₹5)
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => onSetPrice(action.product_name!, curr + 5)}
+          className="text-xs font-medium px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-teal-50 hover:border-teal-300 hover:text-teal-800 transition-colors cursor-pointer"
+        >
+          ₹{(curr + 5).toFixed(2)} (+₹5)
+        </button>
+        {mrp && mrp > curr && (
+          <button
+            type="button"
+            onClick={() => onSetPrice(action.product_name!, mrp)}
+            className="text-xs font-medium px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-teal-50 hover:border-teal-300 hover:text-teal-800 transition-colors cursor-pointer"
+          >
+            MRP ₹{mrp.toFixed(2)}
+          </button>
+        )}
+      </div>
+
+      {/* Manual Input Form */}
+      <form onSubmit={handleSubmit} className="flex items-center gap-2 pt-1">
+        <div className="relative flex-1">
+          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm font-semibold">₹</span>
+          <input
+            type="number"
+            step="any"
+            value={val}
+            onChange={(e) => setVal(e.target.value)}
+            placeholder="Enter new price…"
+            className="w-full pl-7 pr-3 py-1.5 rounded-lg border border-slate-200 text-sm focus:border-teal-600 focus:outline-hidden"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={!val || isNaN(parseFloat(val)) || parseFloat(val) <= 0}
+          className="px-4 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 transition-colors cursor-pointer"
+        >
+          Propose
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function ActionProposalCard({
+  action,
+  storeId,
+  role,
+  conversationId,
+  onActionExecuted,
+}: {
+  action: TurnAction;
+  storeId: string;
+  role: string;
+  conversationId?: string;
+  onActionExecuted: (updatedAction: TurnAction, note?: string) => void;
+}) {
+  const [loading, setLoading] = useState(false);
+  const isOwner = role === "owner";
+
+  const handleApprove = async () => {
+    if (!isOwner) {
+      toast.error("Permission Denied: Only the store Owner can approve price updates.");
+      return;
+    }
+    if (!action.product_id || !action.new_price_paise) {
+      toast.error("Missing product details to update");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await platformApi.approveCopilotPriceChange(storeId, {
+        product_id: action.product_id,
+        new_price_paise: action.new_price_paise,
+        conversation_id: conversationId,
+      });
+      toast.success(res.message || `Price updated to ₹${action.new_price_rupees?.toFixed(2)}!`);
+      onActionExecuted(
+        {
+          ...action,
+          status: "executed",
+        },
+        `✅ Confirmed and updated to ₹${action.new_price_rupees?.toFixed(2)} by Store Owner`
+      );
+    } catch (err: any) {
+      toast.error(err.message || "Failed to approve price change");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDecline = () => {
+    onActionExecuted(
+      {
+        ...action,
+        status: "declined",
+      },
+      "Price change was declined."
+    );
+    toast.info("Price change declined.");
+  };
+
+  const curr = action.current_price_rupees ?? 0;
+  const newPr = action.new_price_rupees ?? 0;
+  const diff = newPr - curr;
+  const mrp = action.mrp_rupees;
+
+  return (
+    <div className="rounded-2xl border border-teal-200 bg-white shadow-xs overflow-hidden space-y-0">
+      {/* Top Banner */}
+      <div className="bg-gradient-to-r from-teal-50 to-emerald-50/60 px-4 py-2.5 border-b border-teal-100 flex items-center justify-between">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-teal-900">
+          <ShieldCheck className="w-4 h-4 text-teal-700" />
+          <span>Price Update Confirmation</span>
+          <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-teal-100 text-teal-800 ml-1">
+            Owner Approval
+          </span>
+        </div>
+
+        {action.status === "executed" && (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono">
+            <Check className="w-3 h-3" /> APPLIED
+          </span>
+        )}
+        {action.status === "declined" && (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200 font-mono">
+            <X className="w-3 h-3" /> CANCELLED
+          </span>
+        )}
+      </div>
+
+      <div className="p-4 space-y-4">
+        {/* Product Title */}
+        <div>
+          <h4 className="text-[15px] font-bold text-slate-900 leading-snug">{action.product_name}</h4>
+          <p className="text-xs text-slate-500 mt-0.5">Stock unit: {action.unit || "piece"}</p>
+        </div>
+
+        {/* Clean Price Visual Strip */}
+        <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200/70">
+          <div className="space-y-0.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Current Price</span>
+            <span className="text-sm font-semibold text-slate-400 line-through">
+              ₹{curr.toFixed(2)}
+            </span>
+          </div>
+
+          <div className="text-slate-300 text-lg font-light">→</div>
+
+          <div className="space-y-0.5 text-center">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-teal-800 block">Proposed Price</span>
+            <div className="flex items-baseline justify-center gap-1.5">
+              <span className="text-xl font-extrabold text-teal-800 tabular-nums">
+                ₹{newPr.toFixed(2)}
+              </span>
+              <span
+                className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${
+                  diff > 0
+                    ? "bg-emerald-100 text-emerald-800"
+                    : diff < 0
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-slate-100 text-slate-600"
+                }`}
+              >
+                {diff > 0 ? `+₹${diff.toFixed(2)}` : diff < 0 ? `-₹${Math.abs(diff).toFixed(2)}` : "No change"}
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-0.5 text-right">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">MRP</span>
+            <span className="text-sm font-semibold text-slate-700">
+              {mrp ? `₹${mrp.toFixed(2)}` : "—"}
+            </span>
+          </div>
+        </div>
+
+        {/* Buttons / Result state */}
+        {action.status === "pending_approval" && (
+          <div>
+            {isOwner ? (
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleApprove}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 active:bg-teal-900 text-white text-xs font-bold shadow-xs disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <Check className="w-4 h-4" />
+                  {loading ? "Updating Price..." : "Approve & Update Price"}
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleDecline}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 active:bg-slate-100 text-slate-600 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+                <Lock className="w-4 h-4 shrink-0 text-amber-600" />
+                <span>
+                  <strong>Owner Approval Required:</strong> You are signed in as <strong>{role}</strong>. Only the store Owner can approve price updates.
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {action.status === "executed" && (
+          <div className="flex items-center gap-2 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 rounded-xl">
+            <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>Price updated to <strong>₹{newPr.toFixed(2)}</strong> across Catalog, POS & Market.</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function TurnView({
   turn,
   storeId,
+  role,
   canSeeSql,
+  conversationId,
   onAsk,
+  onActionExecuted,
 }: {
   turn: Turn;
   storeId: string;
+  role: string;
   canSeeSql: boolean;
+  conversationId?: string;
   onAsk: (q: string) => void;
+  onActionExecuted: (updatedAction: TurnAction, note?: string) => void;
 }) {
   const [showDetails, setShowDetails] = useState(false);
   const [helpful, setHelpful] = useState<boolean | null>(turn.helpful ?? null);
@@ -532,10 +990,44 @@ function TurnView({
             </div>
           )}
           {turn.answer?.text && (
-            <p className="text-[15px] leading-relaxed text-slate-800">{turn.answer.text}</p>
+            <p className="text-[15px] leading-relaxed text-slate-800 whitespace-pre-line">{turn.answer.text}</p>
           )}
           {turn.answer?.note && (
             <p className="text-xs text-slate-500">{turn.answer.note}</p>
+          )}
+
+          {/* Interactive Action Proposal Card */}
+          {turn.action && turn.action.type === "update_price" && (
+            <ActionProposalCard
+              action={turn.action}
+              storeId={storeId}
+              role={role}
+              conversationId={conversationId}
+              onActionExecuted={onActionExecuted}
+            />
+          )}
+
+          {/* Interactive Product Disambiguation Card */}
+          {turn.action && turn.action.type === "disambiguate_product" && (
+            <ProductDisambiguationCard
+              action={turn.action}
+              onSelectProduct={(name, targetPrice) => {
+                const query = targetPrice
+                  ? `Change price of ${name} to ${targetPrice}`
+                  : `Change price of ${name}`;
+                onAsk(query);
+              }}
+            />
+          )}
+
+          {/* Interactive Request Price Card */}
+          {turn.action && turn.action.type === "request_price" && (
+            <RequestPriceCard
+              action={turn.action}
+              onSetPrice={(name, price) => {
+                onAsk(`Change price of ${name} to ${price}`);
+              }}
+            />
           )}
 
           {turn.clarify?.options?.length ? (
@@ -553,10 +1045,26 @@ function TurnView({
             </div>
           ) : null}
 
+          {/* Quick suggestions pills (only shown for non-action turns) */}
+          {turn.suggestions?.length && !turn.action ? (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {turn.suggestions.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => onAsk(s)}
+                  className="h-7 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[12px] font-medium text-slate-700 hover:bg-teal-50 hover:border-teal-300 hover:text-teal-800 transition-colors cursor-pointer"
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
           {turn.chart && hasTable && turn.chart.type !== "none" && (
             <ResultChart chart={turn.chart} rows={turn.table!.rows} />
           )}
-          {hasTable && !(showBig && turn.table!.rows.length === 1) && (
+          {hasTable && !turn.action && !(showBig && turn.table!.rows.length === 1) && (
             <ResultTable columns={turn.table!.columns} rows={turn.table!.rows} />
           )}
 

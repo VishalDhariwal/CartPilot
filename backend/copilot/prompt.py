@@ -18,7 +18,7 @@ class ChartHint(BaseModel):
 
 
 class CopilotLLMOutput(BaseModel):
-    sql: Optional[str] = Field(default=None, description="PostgreSQL SELECT query over copilot.* views, or null if clarify is needed")
+    sql: str = Field(default="", description="PostgreSQL SELECT query over copilot.* views, or empty string '' if clarify/chat is needed")
     plan: str = Field(..., description="One short plain-language sentence describing what data was looked up")
     chart: ChartHint = Field(default_factory=ChartHint, description="Suggested visualization hint")
     clarify: Optional[str] = Field(default=None, description="Clarification question if user intent is ambiguous or missing information")
@@ -124,6 +124,17 @@ FROM bill_profits;""",
         "chart_type": "none",
         "lang": "en",
     },
+    {
+        "question": "Which products have margin above 25% but haven't sold in 10 days?",
+        "sql": """SELECT item_name, category, margin_pct, days_since_last_sale, in_stock_qty, unit_label
+FROM copilot.items
+WHERE is_active = true AND margin_pct > 25.0 AND (days_since_last_sale >= 10 OR days_since_last_sale IS NULL)
+ORDER BY margin_pct DESC
+LIMIT 25;""",
+        "plan": "Filtering active catalog items with margin above 25% that haven't sold in at least 10 days.",
+        "chart_type": "none",
+        "lang": "en",
+    },
 ]
 
 
@@ -138,20 +149,16 @@ def render_copilot_system_prompt(
 
     views_doc = []
     for view_name, meta in sorted(allowed_schema.items()):
-        cols_doc = []
+        col_list = []
         for c in meta["columns"]:
-            c_str = f"    - {c['name']} ({c['type']}"
-            if c.get("enum"):
-                c_str += f", enum: {c['enum']}"
-            if c.get("unit"):
-                c_str += f", unit: {c['unit']}"
-            c_str += f"): {c.get('description', '')}"
-            cols_doc.append(c_str)
-        views_doc.append(
-            f"View `{view_name}` ({meta.get('grain', '')}):\n"
-            f"  Description: {meta.get('description', '')}\n"
-            f"  Columns:\n" + "\n".join(cols_doc)
-        )
+            desc = c.get("description", "")
+            note = ""
+            if any(k in desc.lower() for k in ("margin", "days since", "filter", "formula", "reorder", "primary", "use")):
+                note = f" [{desc[:50]}]"
+            elif c.get("unit"):
+                note = f" ({c['unit']})"
+            col_list.append(f"{c['name']}{note}")
+        views_doc.append(f"• {view_name} ({meta.get('description', '')}):\n  Columns: {', '.join(col_list)}")
 
     rendered_views = "\n\n".join(views_doc)
 

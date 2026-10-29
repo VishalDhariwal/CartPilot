@@ -13,6 +13,8 @@ Ask CartPilot pipeline.
 8. Every turn is logged per store (rows are never stored).
 """
 
+import os
+import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -22,16 +24,18 @@ from zoneinfo import ZoneInfo
 from backend.engine.llm import generate_structured
 from cartpilot_common.db import transaction
 
+from .actions import try_match_action_intent
 from .answer import build_answer
 from .executor import execute_copilot_query, run_copilot_self_test
 from .fuzzy import rewrite_names
 from .grounding import ground_question, mentions_names
+from .intents import try_match_fast_path
 from .metadata import get_view_friendly_names
 from .prompt import CopilotLLMOutput, render_copilot_system_prompt, render_user_prompt
 from .validator import CopilotValidationError, ValidatedQuery, validate_query
 
 CACHE_TTL_SECONDS = 60.0
-MAX_ATTEMPTS = 3
+MAX_ATTEMPTS = 2
 _copilot_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 
@@ -179,6 +183,103 @@ def process_ask_question(
 
     message_id = f"msg_{uuid.uuid4().hex[:16]}"
 
+    # 0a. Action Intent Check: Price change proposals and owner approval execution (strictly RBAC enforced)
+    action_match = try_match_action_intent(
+        question=clean_q,
+        store_id=store_id,
+        tenant_id=tenant_id,
+        role=role,
+        conversation_id=conversation_id,
+        user_id=user_id,
+    )
+    if action_match:
+        action_match["conversation_id"] = conversation_id
+        action_match["message_id"] = message_id
+        if is_new_conv:
+            title = clean_q[:40] + ("..." if len(clean_q) > 40 else "")
+            with transaction(tenant_id=tenant_id, store_id=store_id) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO copilot_conversations (id, tenant_id, store_id, user_id, title, created_at, last_at)
+                        VALUES (%s, %s, %s, %s, %s, now(), now()) ON CONFLICT (id) DO NOTHING;
+                        """,
+                        (conversation_id, tenant_id, store_id, user_id, title),
+                    )
+        _save_message_log(
+            message_id=message_id,
+            conversation_id=conversation_id,
+            tenant_id=tenant_id,
+            store_id=store_id,
+            user_id=user_id,
+            question=clean_q,
+            language=action_match["answer"].get("language", "en"),
+            source="rules",
+            sql_generated=action_match.get("how", {}).get("sql"),
+            sql_executed=action_match.get("how", {}).get("sql"),
+            views_used=action_match.get("how", {}).get("views_used", []),
+            row_count=action_match.get("how", {}).get("row_count", 0),
+            truncated=False,
+            duration_ms=action_match.get("how", {}).get("duration_ms", int((time.monotonic() - started) * 1000)),
+            llm_ms=0,
+            status="ok",
+            error=None,
+            repaired=False,
+            summary_rejected=False,
+            provider="copilot_action",
+            model="rbac_owner_action",
+        )
+        return action_match
+
+    # 0b. Instant Fast-Path & Chitchat Check (< 2ms, zero external AI calls, zero SQL for greetings)
+    fast_match = try_match_fast_path(
+        question=clean_q,
+        store_id=store_id,
+        tenant_id=tenant_id,
+        role=role,
+        staff_can_see_money=staff_can_see_money,
+        timezone_name=timezone_name,
+    )
+    if fast_match:
+        fast_match["conversation_id"] = conversation_id
+        fast_match["message_id"] = message_id
+        if is_new_conv:
+            title = clean_q[:40] + ("..." if len(clean_q) > 40 else "")
+            with transaction(tenant_id=tenant_id, store_id=store_id) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO copilot_conversations (id, tenant_id, store_id, user_id, title, created_at, last_at)
+                        VALUES (%s, %s, %s, %s, %s, now(), now()) ON CONFLICT (id) DO NOTHING;
+                        """,
+                        (conversation_id, tenant_id, store_id, user_id, title),
+                    )
+        _save_message_log(
+            message_id=message_id,
+            conversation_id=conversation_id,
+            tenant_id=tenant_id,
+            store_id=store_id,
+            user_id=user_id,
+            question=clean_q,
+            language=fast_match["answer"].get("language", "en"),
+            source=fast_match.get("how", {}).get("source", "rules"),
+            sql_generated=fast_match.get("how", {}).get("sql"),
+            sql_executed=fast_match.get("how", {}).get("sql"),
+            views_used=fast_match.get("how", {}).get("views_used", []),
+            row_count=fast_match.get("how", {}).get("row_count", 0),
+            truncated=False,
+            duration_ms=fast_match.get("how", {}).get("duration_ms", int((time.monotonic() - started) * 1000)),
+            llm_ms=0,
+            status="ok",
+            error=None,
+            repaired=False,
+            summary_rejected=False,
+            provider="fast_path",
+            model="rules",
+        )
+        _copilot_cache[cache_key] = (time.monotonic(), fast_match)
+        return fast_match
+
     if not settings.get("ask_ai_enabled", False):
         return _simple_reply(
             conversation_id, message_id,
@@ -227,6 +328,8 @@ def process_ask_question(
             user_id=user_id, question=clean_q, language="en", source="ai", sql_generated=None, sql_executed=None,
             views_used=[], row_count=0, truncated=False, duration_ms=int((time.monotonic() - started) * 1000),
             llm_ms=llm_ms, status="ok", error=None, repaired=attempt > 1, summary_rejected=False,
+            provider=os.getenv("LLM_PROVIDER", "ollama"),
+            model=os.getenv("OLLAMA_MODEL", "gemma3") if os.getenv("LLM_PROVIDER", "ollama") == "ollama" else None,
         )
         base.update(kw)
         _save_message_log(**base)
@@ -259,6 +362,19 @@ def process_ask_question(
             )
         llm_ms += int((time.monotonic() - t0) * 1000)
 
+        chat_reply = getattr(out, "chat_reply", None)
+        if chat_reply and (not out.sql or not out.sql.strip()):
+            log(status="chat", language=out.language, source="ai_chat")
+            reply = _simple_reply(
+                conversation_id, message_id,
+                chat_reply, out.plan, out.language,
+                suggestions=out.follow_ups or [
+                    "Kitna becha aaj?", "Konsa item kam hai?", "Supplier ka kitna baki hai?"
+                ],
+                duration_ms=llm_ms,
+            )
+            return reply
+
         if out.clarify and not out.sql:
             log(status="clarify", language=out.language)
             options = [o for o in (out.clarify_options or []) if isinstance(o, str) and o.strip()][:4]
@@ -267,12 +383,37 @@ def process_ask_question(
             reply["clarify"] = {"question": out.clarify, "options": options}
             return reply
 
+        # Rescue if model placed SQL into plan
+        if (not out.sql or not out.sql.strip()) and out.plan and "SELECT" in out.plan.upper():
+            out.sql = out.plan.strip()
+            out.plan = f"Looked up information for '{clean_q}'."
+
         try:
             validated = validate_query(out.sql or "", role=role, staff_can_see_money=staff_can_see_money)
         except CopilotValidationError as ve:
             last_error = f"validation: {ve.message}"
             feedback = f"SQL:\n{out.sql}\nProblem: it was rejected by the safety checker: {ve.message}"
             continue
+
+        # Intercept dummy literal queries with no views (e.g. SELECT 'hii' AS response_text)
+        if not validated.views_used:
+            chat_text = out.plan
+            match = re.search(r"SELECT\s+['\"](.*?)['\"]", out.sql or "", re.IGNORECASE)
+            if match:
+                val = match.group(1).strip()
+                if len(val) > 1 and val.lower() != "select":
+                    chat_text = val
+            if not chat_text or "SELECT" in chat_text.upper():
+                chat_text = "Namaste! Main aapka CartPilot Assistant hoon. Dukan ki sales, stock ya orders ke baare mein poochiye."
+            log(status="chat", language=out.language, source="ai_chat")
+            return _simple_reply(
+                conversation_id, message_id,
+                chat_text, "Conversational chat.", out.language,
+                suggestions=out.follow_ups or [
+                    "Kitna becha aaj?", "Konsa item kam hai?", "Supplier ka kitna baki hai?"
+                ],
+                duration_ms=llm_ms,
+            )
 
         exec_result = execute_copilot_query(sql=validated.sql, store_id=store_id, tenant_id=tenant_id, tz_name=timezone_name)
         if exec_result.error:
@@ -314,15 +455,6 @@ def process_ask_question(
                         ],
                     }
                     return reply
-            if attempt < MAX_ATTEMPTS and not empty_retry_done:
-                empty_retry_done = True
-                feedback = (
-                    f"SQL:\n{validated.sql}\nProblem: it returned no rows. Check the name filters against THIS SHOP'S "
-                    "REAL NAMES above (exact spelling) or use the category. If no rows is truly the right answer "
-                    "(e.g. nothing sold in that period), return the same SQL."
-                )
-                last_error = None
-                continue
         break
 
     if not out or not validated or exec_result is None or exec_result.error:

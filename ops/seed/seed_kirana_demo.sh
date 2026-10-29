@@ -45,7 +45,16 @@ else
         psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-cartpilot}" -v ON_ERROR_STOP=1 -q -f - < "$SQL"
 fi
 
+# Automatically refresh read models and flush Redis cache so app dashboards show today's data immediately
+if [ -f "$ROOT/ops/scripts/rebuild_read_models.py" ]; then
+    echo "Refreshing marketplace read models and flushing stale cache..."
+    PYTHON_EXEC="python3"
+    if [ -x "$ROOT/venv/bin/python" ]; then
+        PYTHON_EXEC="$ROOT/venv/bin/python"
+    fi
+    "$PYTHON_EXEC" "$ROOT/ops/scripts/rebuild_read_models.py" || true
+fi
+
 echo
 echo "Done. Store app login: owner@sharmakirana.in / Kirana@123"
 echo "Other logins: manager@, raju@, pooja@sharmakirana.in (same password)"
-echo "If search or the store directory look stale, run: ./bootstrap.sh rebuild-read-models"

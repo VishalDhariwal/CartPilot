@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { rupees, formatQty } from "@/lib/pricing";
+import { formatAddress, getOrderCoordinates } from "@/lib/address";
 import { toast } from "sonner";
 import { STAGE, type StoreOrder } from "./OrderCard";
 
@@ -147,7 +148,7 @@ export function OrderDetailsDialog({
           <div class="sub">Order #${order.short_code} · ${(order.fulfillment_type || (order as any).fulfillment || "").toUpperCase()}</div>
           <p><strong>Customer:</strong> ${order.customer_name || "Customer"}<br/>
              <strong>Phone:</strong> ${order.customer_phone || "—"}<br/>
-             ${order.delivery_address ? `<strong>Address:</strong> ${order.delivery_address}<br/>` : ""}
+             ${formatAddress(order.delivery_address) ? `<strong>Address:</strong> ${formatAddress(order.delivery_address)}<br/>` : ""}
              <strong>Time:</strong> ${new Date(order.created_at).toLocaleString()}</p>
           <hr style="border: none; border-top: 1px dashed #000;"/>
           <table>
@@ -341,28 +342,31 @@ export function OrderDetailsDialog({
                 )}
               </div>
 
-              {isDelivery && order.delivery_address && (
-                <div className="pt-2.5 border-t border-slate-200 text-xs text-slate-700 flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-1.5 min-w-0">
-                    <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                    <div className="break-words">
-                      <span className="font-semibold text-slate-800">Delivery Address: </span>
-                      {order.delivery_address}
+              {isDelivery && Boolean(formatAddress(order.delivery_address)) && (() => {
+                const coords = getOrderCoordinates(order);
+                return (
+                  <div className="pt-2.5 border-t border-slate-200 text-xs text-slate-700 flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-1.5 min-w-0">
+                      <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                      <div className="break-words">
+                        <span className="font-semibold text-slate-800">Delivery Address: </span>
+                        {formatAddress(order.delivery_address)}
+                      </div>
                     </div>
+                    {coords.lat != null && coords.lng != null && (
+                      <a
+                        href={`https://maps.google.com/?q=${coords.lat},${coords.lng}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-slate-700 hover:text-slate-900 underline font-semibold shrink-0 text-xs inline-flex items-center gap-1"
+                      >
+                        <span>Maps</span>
+                        <ExternalLink className="w-3 h-3 text-slate-400" />
+                      </a>
+                    )}
                   </div>
-                  {order.delivery_lat != null && order.delivery_lng != null && (
-                    <a
-                      href={`https://maps.google.com/?q=${order.delivery_lat},${order.delivery_lng}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-slate-700 hover:text-slate-900 underline font-semibold shrink-0 text-xs inline-flex items-center gap-1"
-                    >
-                      <span>Maps</span>
-                      <ExternalLink className="w-3 h-3 text-slate-400" />
-                    </a>
-                  )}
-                </div>
-              )}
+                );
+              })()}
 
               {order.slot_start && (
                 <div className="text-xs font-medium text-slate-600 pt-1 border-t border-slate-200">

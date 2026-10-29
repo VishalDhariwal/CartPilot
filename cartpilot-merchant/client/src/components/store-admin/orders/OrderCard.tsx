@@ -33,6 +33,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { rupees, formatQty } from "@/lib/pricing";
+import { formatAddress, getOrderCoordinates } from "@/lib/address";
+export { formatAddress, getOrderCoordinates };
 import { toast } from "sonner";
 
 export interface OrderItemData {
@@ -59,7 +61,7 @@ export interface StoreOrder {
   total_paise: number;
   payment_status: string;
   payment_method?: string | null;
-  delivery_address?: string | null;
+  delivery_address?: string | Record<string, any> | null;
   delivery_lat?: number | null;
   delivery_lng?: number | null;
   slot_start?: string | null;
@@ -219,8 +221,8 @@ export function OrderCard({
           <p><strong>Customer:</strong> ${order.customer_name || "Customer"}<br/>
              <strong>Phone:</strong> ${order.customer_phone || "—"}<br/>
              ${
-               order.delivery_address
-                 ? `<strong>Address:</strong> ${order.delivery_address}<br/>`
+               formatAddress(order.delivery_address)
+                 ? `<strong>Address:</strong> ${formatAddress(order.delivery_address)}<br/>`
                  : ""
              }
              <strong>Time:</strong> ${new Date(order.created_at).toLocaleString()}</p>
@@ -456,24 +458,27 @@ export function OrderCard({
             )}
           </div>
 
-          {order.fulfillment_type === "delivery" && order.delivery_address && (
-            <div className="text-xs text-slate-600 flex items-start justify-between gap-2 pt-1 border-t border-slate-200/60">
-              <span className="truncate flex-1">
-                <MapPin className="w-3 h-3 inline mr-1 text-slate-400" />
-                {order.delivery_address}
-              </span>
-              {order.delivery_lat != null && order.delivery_lng != null && (
-                <a
-                  href={`https://maps.google.com/?q=${order.delivery_lat},${order.delivery_lng}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-teal-700 hover:underline font-bold shrink-0 text-[11px]"
-                >
-                  Map ↗
-                </a>
-              )}
-            </div>
-          )}
+          {order.fulfillment_type === "delivery" && Boolean(formatAddress(order.delivery_address)) && (() => {
+            const coords = getOrderCoordinates(order);
+            return (
+              <div className="text-xs text-slate-600 flex items-start justify-between gap-2 pt-1 border-t border-slate-200/60">
+                <span className="truncate flex-1" title={formatAddress(order.delivery_address)}>
+                  <MapPin className="w-3 h-3 inline mr-1 text-slate-400" />
+                  {formatAddress(order.delivery_address)}
+                </span>
+                {coords.lat != null && coords.lng != null && (
+                  <a
+                    href={`https://maps.google.com/?q=${coords.lat},${coords.lng}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-teal-700 hover:underline font-bold shrink-0 text-[11px]"
+                  >
+                    Map ↗
+                  </a>
+                )}
+              </div>
+            );
+          })()}
 
           {order.slot_start && (
             <div className="text-[11px] font-semibold text-slate-500">

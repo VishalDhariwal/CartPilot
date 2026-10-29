@@ -244,22 +244,25 @@ def build_answer(
     summary_rejected = False
     text: Optional[str] = None
     headline_col: Optional[str] = None
-    for attempt in range(2):
-        try:
-            out: AnswerOutput = generate_structured(prompt=prompt, schema=AnswerOutput, system_prompt=ANSWER_SYSTEM_PROMPT)
-        except Exception:
-            break
-        bad = unsupported_numbers(out.text or "", allowed)
-        if out.text and not bad:
-            text, headline_col = out.text.strip(), out.headline_column
-            break
-        summary_rejected = True
-        prompt += (
-            f"\n\nYour last answer used numbers that are not in DATA: {', '.join(bad)}. "
-            "Rewrite it using only numbers exactly as they appear in DATA."
-        )
-    if not text:
+    if not sample:
         text = _fallback_text(formatted, cols, plan, language, len(rows))
+    else:
+        for attempt in range(2):
+            try:
+                out: AnswerOutput = generate_structured(prompt=prompt, schema=AnswerOutput, system_prompt=ANSWER_SYSTEM_PROMPT)
+            except Exception:
+                break
+            bad = unsupported_numbers(out.text or "", allowed)
+            if out.text and not bad:
+                text, headline_col = out.text.strip(), out.headline_column
+                break
+            summary_rejected = True
+            prompt += (
+                f"\n\nYour last answer used numbers that are not in DATA: {', '.join(bad)}. "
+                "Rewrite it using only numbers exactly as they appear in DATA."
+            )
+        if not text:
+            text = _fallback_text(formatted, cols, plan, language, len(rows))
 
     # ---- headline value for single-row answers
     big_value = None

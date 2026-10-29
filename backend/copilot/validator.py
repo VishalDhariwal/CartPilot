@@ -300,6 +300,25 @@ def validate_query(
     if depth > 4:
         raise CopilotValidationError("Query exceeds maximum allowed nesting depth (4).")
 
+    # 9. Clean up invalid ORDER BY on ungrouped scalar aggregate queries
+    for sel in ast.find_all(exp.Select):
+        if sel.args.get("order") and not sel.args.get("group"):
+            if any(e.find(exp.AggFunc) for e in sel.expressions):
+                sel.set("order", None)
+
+    # 10. Fix invalid SELECT column aliases referenced in WHERE clause
+    for sel in ast.find_all(exp.Select):
+        aliases = {}
+        for e in sel.expressions:
+            if isinstance(e, exp.Alias) and e.alias:
+                aliases[e.alias.lower()] = e.this
+        where = sel.args.get("where")
+        if where and aliases:
+            for col in list(where.find_all(exp.Column)):
+                cname = col.name.lower()
+                if cname in aliases and not col.table:
+                    col.replace(aliases[cname].copy())
+
     # Generate normalized SQL (Postgres dialect)
     normalized_sql = ast.sql("postgres")
 

@@ -17,6 +17,7 @@ import hashlib
 import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
+from backend.copilot.actions import try_match_action_intent
 from backend.copilot.answer import build_answer
 from backend.copilot.executor import (
     execute_copilot_query,
@@ -183,6 +184,41 @@ def process_ask_question(
                 )
 
     message_id = f"msg_{uuid.uuid4().hex[:16]}"
+
+    # 2.5 Action Intent Check (Price change proposal / approval with strict Owner RBAC)
+    action_match = try_match_action_intent(
+        question=clean_q,
+        store_id=store_id,
+        tenant_id=tenant_id,
+        role=role,
+        conversation_id=conversation_id,
+        user_id=user_id,
+    )
+    if action_match:
+        action_match["conversation_id"] = conversation_id
+        action_match["message_id"] = message_id
+        _save_message_log(
+            message_id=message_id,
+            conversation_id=conversation_id,
+            tenant_id=tenant_id,
+            store_id=store_id,
+            user_id=user_id,
+            question=clean_q,
+            language=action_match["answer"].get("language", "en"),
+            source="rules",
+            sql_generated=action_match.get("how", {}).get("sql"),
+            sql_executed=action_match.get("how", {}).get("sql"),
+            views_used=action_match.get("how", {}).get("views_used", []),
+            row_count=action_match.get("how", {}).get("row_count", 0),
+            truncated=False,
+            duration_ms=action_match.get("how", {}).get("duration_ms", 5),
+            llm_ms=0,
+            status="ok",
+            error=None,
+            repaired=False,
+            summary_rejected=False,
+        )
+        return action_match
 
     # 3. Fast-path intent matching
     fast_path_result = try_match_fast_path(

@@ -658,6 +658,15 @@ export const platformApi = {
       body: JSON.stringify({ enabled }),
     });
   },
+  async approveCopilotPriceChange(
+    storeId: string,
+    data: { product_id: string; new_price_paise: number; conversation_id?: string }
+  ) {
+    return apiRequest(`/api/stores/${storeId}/ask/actions/approve-price-change`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
 
   // Products Add / Lookup / Archive / Restore (Spec 13 §1 & §2)
   async lookupProducts(storeId: string, params: { ean?: string; q?: string }) {

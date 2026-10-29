@@ -33,8 +33,18 @@ class CopilotLLMOutput(BaseModel):
         description="Think first, briefly: what is being asked, the date range, which views/columns, "
         "which exact shop names to filter on, and any assumption you are making.",
     )
-    sql: Optional[str] = Field(default=None, description="One PostgreSQL SELECT over copilot.* views, or null when clarifying")
-    plan: str = Field(..., description="One short plain sentence for the shop owner on what was looked up (mention assumptions)")
+    chat_reply: Optional[str] = Field(
+        default=None,
+        description="Friendly conversational reply when user is simply chatting or greeting. Leave null for data questions.",
+    )
+    sql: str = Field(
+        ...,
+        description="The PostgreSQL SELECT query over copilot.* views (write a valid SELECT query over copilot views)",
+    )
+    plan: str = Field(
+        ...,
+        description="One short human sentence explaining what was looked up or answered (NEVER put SQL code here)",
+    )
     columns: List[ColumnSpec] = Field(default_factory=list, description="How to show each output column, in SELECT order")
     chart: ChartHint = Field(default_factory=ChartHint, description="Chart suggestion; 'none' for single values")
     clarify: Optional[str] = Field(default=None, description="Ask back ONLY if the question truly cannot be answered without it")
@@ -109,6 +119,11 @@ FEW_SHOTS: List[Dict[str, str]] = [
         "lang": "en",
     },
     {
+        "q": "Which products have margin above 25% but haven't sold in 10 days?",
+        "sql": "SELECT item_name, category, margin_pct, days_since_last_sale, in_stock_qty, unit_label FROM copilot.items WHERE is_active = true AND margin_pct > 25.0 AND (days_since_last_sale >= 10 OR days_since_last_sale IS NULL) ORDER BY margin_pct DESC LIMIT 25",
+        "lang": "en",
+    },
+    {
         "q": "profit by category this month",
         "sql": "WITH lines AS (SELECT category, net_rupees AS rupees, profit_rupees FROM copilot.counter_bill_lines WHERE sale_date >= date_trunc('month', current_date) UNION ALL SELECT category, line_total_rupees, profit_rupees FROM copilot.online_order_lines WHERE order_date >= date_trunc('month', current_date)) SELECT category, round(sum(rupees), 2) AS sales_rupees, round(sum(profit_rupees), 2) AS profit_rupees, round(100.0 * sum(profit_rupees) / nullif(sum(rupees) FILTER (WHERE profit_rupees IS NOT NULL), 0), 1) AS margin_pct FROM lines GROUP BY category ORDER BY profit_rupees DESC NULLS LAST",
         "lang": "en",
@@ -132,15 +147,16 @@ def render_copilot_system_prompt(role: str = "owner", staff_can_see_money: bool 
 
     views_doc = []
     for view_name, meta in sorted(allowed.items()):
-        cols = []
+        col_list = []
         for c in meta["columns"]:
-            extra = []
-            if c.get("enum"):
-                extra.append("values: " + ", ".join(map(str, c["enum"])))
-            if c.get("unit"):
-                extra.append(f"unit: {c['unit']}")
-            cols.append(f"    - {c['name']} ({c['type']}{'; ' + '; '.join(extra) if extra else ''}): {c.get('description', '')}")
-        views_doc.append(f"{view_name} — {meta.get('description', '')} Grain: {meta.get('grain', '')}.\n" + "\n".join(cols))
+            desc = c.get("description", "")
+            note = ""
+            if any(k in desc.lower() for k in ("margin", "days since", "filter", "formula", "reorder", "primary", "use")):
+                note = f" [{desc[:50]}]"
+            elif c.get("unit"):
+                note = f" ({c['unit']})"
+            col_list.append(f"{c['name']}{note}")
+        views_doc.append(f"• {view_name} ({meta.get('description', '')}):\n  Columns: {', '.join(col_list)}")
 
     shots = "\n".join(f"Q: {s['q']}\nSQL: {s['sql']}\nlanguage: {s['lang']}\n" for s in FEW_SHOTS)
 
@@ -195,8 +211,18 @@ and shop slang. Work out what they mean and answer it. Prefer answering with a s
 === BUSINESS WORDS ===
 {GLOSSARY}
 
+=== CHAT VS DATA QUERIES ===
+You are an intelligent store copilot. Not every message requires a database query!
+1. If the message is a greeting (e.g. "hi", "hello"), polite remark ("thanks", "how are you"), or general assistance question:
+   - Fill `chat_reply` with a friendly, natural answer in the user's language.
+   - Set `sql` to null.
+   - NEVER generate dummy SQL queries like SELECT 'hi' or SELECT 1!
+2. If the user asks about store data (sales, items, stock, bills, suppliers, dues, expenses):
+   - Leave `chat_reply` null.
+   - Write ONE safe PostgreSQL SELECT query over copilot.* views in `sql`.
+
 === OUTPUT ===
-Fill `reasoning` first, then `sql`, `plan` (one plain sentence for the owner, no SQL words), `columns`
+Fill `reasoning` first, then `chat_reply` (if pure chat) OR `sql` (if store data query), `plan` (one plain sentence for the owner, no SQL words), `columns`
 (kind for every output column: money for rupees, qty for quantities, number for counts/days/hours,
 percent for _pct, date, text), `chart` (bar for rankings/categories with 3+ rows, line for days/hours trends,
 else none), `language` (match the user's language), `follow_ups` (2-3 short questions in that language).

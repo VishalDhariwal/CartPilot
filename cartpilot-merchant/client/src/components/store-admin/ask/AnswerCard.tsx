@@ -37,6 +37,7 @@ export interface MessageTurn {
     source: "rules" | "ai" | string;
     sql?: string | null;
   };
+  action?: any;
   suggestions?: string[];
   helpful?: boolean | null;
   timestamp?: string;

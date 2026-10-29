@@ -30,6 +30,8 @@ COPILOT_SCHEMA: Dict[str, Dict[str, Any]] = {
             {"name": "last_sold_at", "type": "timestamptz", "description": "Shop local timestamp when this item was last sold."},
             {"name": "days_since_last_sale", "type": "int", "unit": "days", "description": "Number of days elapsed since the item was last sold."},
             {"name": "nearest_expiry_date", "type": "date", "description": "Earliest expiry date among in-stock batches of this item."},
+            {"name": "margin_pct", "type": "numeric", "unit": "%", "money": True, "description": "Gross profit margin percentage: 100 * (counter_price - cost_price) / counter_price. Use for margin questions (e.g. margin_pct > 25)."},
+            {"name": "margin_rupees", "type": "numeric", "unit": "INR", "money": True, "description": "Gross profit in rupees per unit (counter_price - cost_price)."},
         ],
         "sample_questions": [
             "Which items haven't sold in 30 days?",

@@ -21,6 +21,7 @@ import {
 import { getOrderDetails, cancelOrder } from "../api/orders";
 import type { CustomerOrder } from "../api/types";
 import { formatINR, formatDate } from "../lib/format";
+import { formatAddress } from "@/lib/address";
 import { platformApi } from "@/lib/api/platform";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -569,12 +570,12 @@ export function OrderTrackingPage() {
             </div>
           )}
 
-          {order.delivery_address && (
+          {Boolean(formatAddress(order.delivery_address)) && (
             <div className="flex items-start gap-3 text-xs pt-2 border-t border-slate-100">
               <MapPin className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
               <div>
                 <span className="font-bold text-slate-900 block">Delivery Address</span>
-                <span className="text-slate-600 leading-relaxed">{order.delivery_address}</span>
+                <span className="text-slate-600 leading-relaxed">{formatAddress(order.delivery_address)}</span>
               </div>
             </div>
           )}
