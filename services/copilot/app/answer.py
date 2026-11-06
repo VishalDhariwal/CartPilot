@@ -20,7 +20,7 @@ from .metadata import get_column_kind
 from .prompt import ANSWER_SYSTEM_PROMPT, AnswerOutput, ChartHint, ColumnSpec
 
 VALID_KINDS = {"money", "qty", "number", "percent", "date", "text", "bool"}
-MAX_ROWS_FOR_ANSWER = 40
+MAX_ROWS_FOR_ANSWER = 10
 
 
 # --------------------------------------------------------------------------- formatting
@@ -192,6 +192,12 @@ def _fallback_text(rows: List[Dict[str, str]], cols: List[Dict[str, Any]], plan:
 
 def build_follow_up_suggestions(views_used: List[str]) -> List[str]:
     v = " ".join(views_used).lower()
+    if "suppliers" in v and "items" in v:
+        return [
+            "Order 25 packets of Amul Taaza 1L and 20 of Mother Dairy Cow Milk",
+            "Order 30 packets of Amul Taaza 1L",
+            "Check supplier dues",
+        ]
     if "daily_sales" in v or "counter_bills" in v:
         return ["Sales by hour today", "Top 10 items this week", "Compare with last week"]
     if "items" in v or "bill_lines" in v or "order_lines" in v:
@@ -268,10 +274,12 @@ def build_answer(
     big_value = None
     if len(rows) == 1 and cols:
         names = [c["name"] for c in cols]
-        if headline_col not in names:
+        col_by_name = {c["name"]: c for c in cols}
+        # Headline KPI should prioritize money, qty, number, percent over arbitrary date or text
+        if not headline_col or headline_col not in names or col_by_name.get(headline_col, {}).get("kind") in ("date", "text"):
             headline_col = next((c["name"] for c in cols if c["kind"] == "money"), None) or next(
                 (c["name"] for c in cols if c["kind"] in ("qty", "number", "percent")), None
-            )
+            ) or headline_col
         if headline_col and formatted[0].get(headline_col) not in (None, "—"):
             big_value = formatted[0][headline_col]
 

@@ -17,6 +17,8 @@ import {
   Tag,
   PackageSearch,
   ArrowRight,
+  SquarePen,
+  Truck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { platformApi } from "@/lib/api/platform";
@@ -39,13 +41,29 @@ export interface CandidateProduct {
   unit?: string;
   current_price_paise?: number;
   current_price_rupees?: number;
+  cost_paise?: number;
+  cost_rupees?: number;
+  in_stock_qty?: number;
+  default_qty?: number;
   mrp_paise?: number;
   mrp_rupees?: number | null;
 }
 
+export interface POItemLine {
+  product_id: string;
+  product_name: string;
+  brand?: string;
+  unit?: string;
+  order_qty: number;
+  unit_cost_paise: number;
+  unit_cost_rupees: number;
+  line_cost_paise: number;
+  line_cost_rupees: number;
+}
+
 export interface TurnAction {
   type: string;
-  status: "pending_approval" | "disambiguation_required" | "price_needed" | "executed" | "declined" | string;
+  status: "pending_approval" | "disambiguation_required" | "price_needed" | "selection_required" | "executed" | "declined" | string;
   query?: string;
   target_price_rupees?: number | null;
   product_id?: string;
@@ -58,6 +76,15 @@ export interface TurnAction {
   mrp_rupees?: number | null;
   unit?: string;
   products?: CandidateProduct[];
+  supplier_id?: string;
+  supplier_name?: string;
+  supplier_note?: string;
+  po_id?: string;
+  po_number?: string;
+  total_cost_paise?: number;
+  total_cost_rupees?: number;
+  items?: POItemLine[];
+  notes?: string;
 }
 
 interface Turn {
@@ -300,15 +327,15 @@ export default function AskPage() {
       {/* OVERLAY HISTORY DRAWER (SLIDES OVER CURRENT CHAT)             */}
       {/* ------------------------------------------------------------- */}
       {historyOpen && (
-        <div className="fixed inset-0 z-50 flex">
-          {/* Dark backdrop scrim */}
+        <div className="absolute inset-0 z-30 flex">
+          {/* Dark backdrop scrim - covers chatting interface, not the app sidebar */}
           <div
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
+            className="absolute inset-0 bg-slate-900/25 backdrop-blur-[2px] transition-opacity animate-in fade-in duration-200"
             onClick={() => setHistoryOpen(false)}
           />
 
           {/* Overlapping slide-over panel */}
-          <aside className="relative w-80 max-w-[85vw] h-full bg-white flex flex-col shadow-2xl z-10 border-r border-slate-200 animate-in slide-in-from-left duration-200">
+          <aside className="relative w-80 max-w-[85%] h-full bg-white flex flex-col shadow-2xl z-10 border-r border-slate-200 animate-in slide-in-from-left duration-200">
             {/* Drawer Header */}
             <div className="h-13 px-4 border-b border-slate-200 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
@@ -412,9 +439,9 @@ export default function AskPage() {
       )}
 
       {/* ------------------------------------------------------------- */}
-      {/* TOP BAR: ONLY THE BOOK ICON ON THE LEFT SIDE                  */}
+      {/* TOP BAR: HISTORY ON THE LEFT, NEW CHAT ON THE RIGHT           */}
       {/* ------------------------------------------------------------- */}
-      <div className="shrink-0 h-11 flex items-center px-3 sm:px-4">
+      <div className="shrink-0 h-11 flex items-center justify-between px-3 sm:px-4 border-b border-slate-100">
         <button
           type="button"
           onClick={() => setHistoryOpen(true)}
@@ -423,6 +450,17 @@ export default function AskPage() {
           className="w-9 h-9 rounded-lg grid place-items-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
         >
           <PanelLeftClose className="w-5 h-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={newChat}
+          title="New chat"
+          aria-label="New chat"
+          className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer shadow-2xs"
+        >
+          <SquarePen className="w-3.5 h-3.5 text-slate-600" />
+          <span>New chat</span>
         </button>
       </div>
 
@@ -935,6 +973,499 @@ function ActionProposalCard({
   );
 }
 
+function PurchaseOrderProposalCard({
+  action,
+  storeId,
+  role,
+  conversationId,
+  onActionExecuted,
+}: {
+  action: TurnAction;
+  storeId: string;
+  role: string;
+  conversationId?: string;
+  onActionExecuted: (updatedAction: TurnAction, note?: string) => void;
+}) {
+  const [loading, setLoading] = useState(false);
+  const canApprove = role === "owner" || role === "manager";
+
+  const handleApprove = async () => {
+    if (!canApprove) {
+      toast.error("Permission Denied: Only the store Owner or Manager can create purchase orders.");
+      return;
+    }
+    if (!action.supplier_id || !action.items?.length) {
+      toast.error("Missing purchase order items or supplier details");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await platformApi.approveCopilotPurchaseOrder(storeId, {
+        supplier_id: action.supplier_id,
+        items: action.items.map((it) => ({
+          product_id: it.product_id,
+          order_qty: it.order_qty,
+          unit_cost_paise: it.unit_cost_paise,
+        })),
+        notes: action.notes,
+        conversation_id: conversationId,
+      });
+      toast.success(res.message || `Purchase Order ${res.po_number} created!`);
+      onActionExecuted(
+        {
+          ...action,
+          status: "executed",
+          po_number: res.po_number,
+          po_id: res.po_id,
+        },
+        `✅ Confirmed! Draft Purchase Order ${res.po_number} created for ${action.supplier_name}.`
+      );
+    } catch (err: any) {
+      toast.error(err.message || "Failed to approve purchase order");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDecline = () => {
+    onActionExecuted(
+      {
+        ...action,
+        status: "declined",
+      },
+      "Purchase order request was cancelled."
+    );
+    toast.info("Purchase order proposal cancelled.");
+  };
+
+  const totalCost = action.total_cost_rupees ?? 0;
+  const items = action.items ?? [];
+
+  return (
+    <div className="rounded-2xl border border-indigo-200 bg-white shadow-xs overflow-hidden space-y-0">
+      {/* Top Banner */}
+      <div className="bg-gradient-to-r from-indigo-50 to-blue-50/60 px-4 py-2.5 border-b border-indigo-100 flex items-center justify-between">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-900">
+          <Truck className="w-4 h-4 text-indigo-700" />
+          <span>Draft Purchase Order Proposal</span>
+          <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 ml-1">
+            Human Guardrail
+          </span>
+        </div>
+
+        {action.status === "executed" && (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono">
+            <Check className="w-3 h-3" /> {action.po_number || "CREATED"}
+          </span>
+        )}
+        {action.status === "declined" && (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200 font-mono">
+            <X className="w-3 h-3" /> CANCELLED
+          </span>
+        )}
+      </div>
+
+      <div className="p-4 space-y-4">
+        {/* Supplier Header */}
+        <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Supplier
+            </div>
+            <div className="text-base font-bold text-slate-900 flex items-center gap-2 mt-0.5">
+              <span>{action.supplier_name || "Supplier"}</span>
+              <span className="text-[11px] font-normal px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                Draft PO
+              </span>
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Total Order Value
+            </div>
+            <div className="text-lg font-extrabold text-indigo-900 tabular-nums mt-0.5">
+              ₹{totalCost.toFixed(2)}
+            </div>
+          </div>
+        </div>
+
+        {/* Items Table */}
+        <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+              <tr>
+                <th className="px-3 py-2">Item</th>
+                <th className="px-3 py-2 text-right">Order Qty</th>
+                <th className="px-3 py-2 text-right">Cost Price</th>
+                <th className="px-3 py-2 text-right">Line Total</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {items.map((it, idx) => (
+                <tr key={idx} className="hover:bg-slate-50/60">
+                  <td className="px-3 py-2 font-medium text-slate-800">
+                    <div>{it.product_name}</div>
+                    {it.brand && <div className="text-[10px] text-slate-400">{it.brand}</div>}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums text-slate-700 font-semibold">
+                    {it.order_qty} {it.unit || "pcs"}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums text-slate-600">
+                    ₹{it.unit_cost_rupees.toFixed(2)}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums font-bold text-slate-900">
+                    ₹{it.line_cost_rupees.toFixed(2)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Human Guardrail Notice */}
+        <div className="rounded-xl p-3 bg-amber-50/70 border border-amber-200/80 text-amber-900 flex items-start gap-2.5 text-xs">
+          <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div className="leading-relaxed">
+            <span className="font-semibold">Human Guardrail: </span>
+            This order will be created as a <strong>Draft PO</strong>. No inventory movement or supplier debt occurs until goods are received (GRN).
+          </div>
+        </div>
+
+        {/* Bottom Actions */}
+        {action.status === "pending_approval" && (
+          <div className="pt-2 flex flex-col sm:flex-row gap-2">
+            <button
+              type="button"
+              onClick={handleApprove}
+              disabled={loading}
+              className="flex-1 h-10 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-medium text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm disabled:opacity-50"
+            >
+              <Check className="w-4 h-4" />
+              <span>{loading ? "Creating Purchase Order..." : "Approve & Create Draft PO"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDecline}
+              disabled={loading}
+              className="h-10 px-4 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-medium transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {action.status === "executed" && (
+          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between text-xs">
+            <span className="text-emerald-900 font-medium">
+              ✅ Draft Purchase Order <strong>{action.po_number}</strong> created!
+            </span>
+            <a
+              href="/store-admin/buying"
+              className="font-semibold text-emerald-800 hover:text-emerald-950 underline inline-flex items-center gap-1"
+            >
+              View in Buying <ArrowRight className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        )}
+
+        {action.status === "declined" && (
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-500">
+            Purchase order proposal was cancelled.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PurchaseItemSelectionCard({
+  action,
+  storeId,
+  role,
+  conversationId,
+  onActionExecuted,
+}: {
+  action: TurnAction;
+  storeId: string;
+  role: string;
+  conversationId?: string;
+  onActionExecuted: (updatedAction: TurnAction, note?: string) => void;
+}) {
+  const products = action.products || [];
+  const supplierName = action.supplier_name || "Supplier";
+  const supplierId = action.supplier_id;
+  const isOwnerOrManager = role === "owner" || role === "manager";
+
+  // Initial state for quantities: map product_id -> quantity
+  const [quantities, setQuantities] = useState<Record<string, number>>(() => {
+    const initial: Record<string, number> = {};
+    for (const p of products) {
+      if (p.default_qty && p.default_qty > 0) {
+        initial[p.product_id] = p.default_qty;
+      }
+    }
+    if (action.items) {
+      for (const it of action.items) {
+        if (it.order_qty > 0) {
+          initial[it.product_id] = it.order_qty;
+        }
+      }
+    }
+    return initial;
+  });
+
+  const [loading, setLoading] = useState(false);
+
+  const handleQtyChange = (productId: string, val: string) => {
+    const num = parseInt(val, 10);
+    setQuantities((prev) => {
+      const copy = { ...prev };
+      if (isNaN(num) || num <= 0) {
+        delete copy[productId];
+      } else {
+        copy[productId] = Math.min(10000, num);
+      }
+      return copy;
+    });
+  };
+
+  const incrementQty = (productId: string, step: number = 5) => {
+    setQuantities((prev) => {
+      const current = prev[productId] || 0;
+      const next = Math.max(0, current + step);
+      const copy = { ...prev };
+      if (next === 0) {
+        delete copy[productId];
+      } else {
+        copy[productId] = next;
+      }
+      return copy;
+    });
+  };
+
+  // Calculate live selected lines & total
+  const selectedLines: POItemLine[] = [];
+  let totalCostRupees = 0;
+  let totalCostPaise = 0;
+
+  for (const p of products) {
+    const qty = quantities[p.product_id] || 0;
+    if (qty > 0) {
+      const unitCostRupees = p.cost_rupees ?? ((p.cost_paise ?? 0) / 100);
+      const unitCostPaise = p.cost_paise ?? Math.round(unitCostRupees * 100);
+      const lineCostRupees = qty * unitCostRupees;
+      const lineCostPaise = qty * unitCostPaise;
+      totalCostRupees += lineCostRupees;
+      totalCostPaise += lineCostPaise;
+
+      selectedLines.push({
+        product_id: p.product_id,
+        product_name: p.name,
+        brand: p.brand,
+        unit: p.unit || "piece",
+        order_qty: qty,
+        unit_cost_paise: unitCostPaise,
+        unit_cost_rupees: unitCostRupees,
+        line_cost_paise: lineCostPaise,
+        line_cost_rupees: lineCostRupees,
+      });
+    }
+  }
+
+  const handleCreatePO = async () => {
+    if (!isOwnerOrManager) {
+      toast.error("Permission Denied: Only the store Owner or Manager can create purchase orders.");
+      return;
+    }
+    if (!supplierId || selectedLines.length === 0) {
+      toast.error("Please enter a quantity for at least one product.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await platformApi.approveCopilotPurchaseOrder(storeId, {
+        supplier_id: supplierId,
+        items: selectedLines.map((it) => ({
+          product_id: it.product_id,
+          order_qty: it.order_qty,
+          unit_cost_paise: it.unit_cost_paise,
+        })),
+        notes: `Created via Copilot for ${supplierName}`,
+        conversation_id: conversationId,
+      });
+      toast.success(res.message || `Purchase Order ${res.po_number} created!`);
+      onActionExecuted(
+        {
+          ...action,
+          status: "executed",
+          po_number: res.po_number,
+          po_id: res.po_id,
+          total_cost_rupees: totalCostRupees,
+          items: selectedLines,
+        },
+        `✅ Confirmed! Draft Purchase Order ${res.po_number} created for ${supplierName}.`
+      );
+    } catch (err: any) {
+      toast.error(err.message || "Failed to create purchase order");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (action.status === "executed") {
+    return (
+      <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-xs space-y-3">
+        <div className="flex items-center gap-2 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 rounded-xl justify-between">
+          <div className="flex items-center gap-2">
+            <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>Draft Purchase Order <strong>{action.po_number}</strong> created for <strong>{supplierName}</strong>!</span>
+          </div>
+          <a
+            href="/store-admin/buying"
+            className="font-semibold text-emerald-800 hover:text-emerald-950 underline inline-flex items-center gap-1"
+          >
+            View in Buying <ArrowRight className="w-3.5 h-3.5" />
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-2xl border border-indigo-200 bg-white shadow-xs overflow-hidden space-y-0">
+      {/* Top Banner */}
+      <div className="bg-gradient-to-r from-indigo-50 to-blue-50/60 px-4 py-2.5 border-b border-indigo-100 flex items-center justify-between">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-900">
+          <Truck className="w-4 h-4 text-indigo-700" />
+          <span>Select Items to Order: <strong>{supplierName}</strong></span>
+        </div>
+        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">
+          Enter Quantity
+        </span>
+      </div>
+
+      <div className="p-4 space-y-3">
+        {/* Supplier Note if mismatch */}
+        {action.supplier_note && (
+          <div className="rounded-xl p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
+            <span className="font-bold text-amber-700">Notice:</span>
+            <span>{action.supplier_note}</span>
+          </div>
+        )}
+
+        <div className="text-xs text-slate-500 font-medium">
+          Select which products you want to buy, then enter the quantity to order:
+        </div>
+
+        {/* Product Items Table / Rows */}
+        <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
+          {products.map((p) => {
+            const qty = quantities[p.product_id] || 0;
+            const cost = p.cost_rupees ?? ((p.cost_paise ?? 0) / 100);
+            const lineTotal = qty * cost;
+            const isSelected = qty > 0;
+
+            return (
+              <div
+                key={p.product_id}
+                className={`p-3 flex items-center justify-between gap-3 transition-colors ${
+                  isSelected ? "bg-indigo-50/30" : "hover:bg-slate-50/60"
+                }`}
+              >
+                {/* Product Info */}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {p.brand && (
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
+                        {p.brand}
+                      </span>
+                    )}
+                    <span className="text-xs font-bold text-slate-900">{p.name}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-1">
+                    <span>In stock: <strong className="text-slate-700">{p.in_stock_qty ?? "—"} {p.unit || "pcs"}</strong></span>
+                    <span>·</span>
+                    <span>Cost: <strong className="text-slate-800">₹{cost.toFixed(2)}</strong></span>
+                  </div>
+                </div>
+
+                {/* Quantity Controls & Line Total */}
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex items-center border border-slate-200 rounded-lg bg-white overflow-hidden shadow-xs">
+                    <button
+                      type="button"
+                      onClick={() => incrementQty(p.product_id, -5)}
+                      className="w-7 h-7 grid place-items-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors text-xs font-bold cursor-pointer"
+                    >
+                      -
+                    </button>
+                    <input
+                      type="number"
+                      min="0"
+                      max="10000"
+                      value={qty > 0 ? qty : ""}
+                      placeholder="0"
+                      onChange={(e) => handleQtyChange(p.product_id, e.target.value)}
+                      className="w-12 h-7 text-center text-xs font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => incrementQty(p.product_id, 5)}
+                      className="w-7 h-7 grid place-items-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors text-xs font-bold cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+
+                  <div className="w-20 text-right">
+                    <span className="text-xs font-extrabold text-slate-900 tabular-nums">
+                      ₹{lineTotal.toFixed(2)}
+                    </span>
+                    <span className="text-[10px] text-slate-400 block">{p.unit || "pcs"}</span>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Total Cost & Action Strip */}
+        <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Total Estimated Cost</span>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-xl font-extrabold text-indigo-900 tabular-nums">
+                ₹{totalCostRupees.toFixed(2)}
+              </span>
+              <span className="text-xs text-slate-500 font-medium">
+                ({selectedLines.length} item{selectedLines.length === 1 ? "" : "s"} selected)
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={loading || selectedLines.length === 0}
+            onClick={handleCreatePO}
+            className="h-10 px-4 rounded-xl bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-900 text-white text-xs font-bold shadow-xs disabled:opacity-40 transition-colors cursor-pointer inline-flex items-center gap-1.5"
+          >
+            <Check className="w-4 h-4" />
+            <span>{loading ? "Creating Draft PO..." : `Create Draft PO (₹${totalCostRupees.toFixed(2)})`}</span>
+          </button>
+        </div>
+
+        {/* Human Guardrail note */}
+        <div className="rounded-xl p-2.5 bg-amber-50/70 border border-amber-200/80 text-amber-900 flex items-start gap-2 text-xs">
+          <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+          <span>
+            <strong>Human Guardrail:</strong> PO will be created in <strong>Draft</strong> status. Requires Owner/Manager approval before ordering.
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function TurnView({
   turn,
   storeId,
@@ -999,6 +1530,28 @@ function TurnView({
           {/* Interactive Action Proposal Card */}
           {turn.action && turn.action.type === "update_price" && (
             <ActionProposalCard
+              action={turn.action}
+              storeId={storeId}
+              role={role}
+              conversationId={conversationId}
+              onActionExecuted={onActionExecuted}
+            />
+          )}
+
+          {/* Interactive Purchase Order Proposal Card */}
+          {turn.action && turn.action.type === "create_purchase_order" && (
+            <PurchaseOrderProposalCard
+              action={turn.action}
+              storeId={storeId}
+              role={role}
+              conversationId={conversationId}
+              onActionExecuted={onActionExecuted}
+            />
+          )}
+
+          {/* Interactive Purchase Item Selection Card (Select which one you want to buy, then enter amount) */}
+          {turn.action && turn.action.type === "select_purchase_items" && (
+            <PurchaseItemSelectionCard
               action={turn.action}
               storeId={storeId}
               role={role}

@@ -6,7 +6,7 @@ with explicit confirmation and approval workflow.
 
 import re
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import psycopg2.extras
 from psycopg2.extras import Json
 
@@ -121,7 +121,7 @@ RE_PRICE_NO_PRICE = [
 ]
 
 RE_APPROVAL = re.compile(
-    r"^(?:yes|approve|confirm|proceed|ok|okay|ha|haan|kardo|ha\s*kardo|kar\s*do|update\s*it|do\s*it|theek\s*hai|approve\s*price\s*change)\b",
+    r"^(?:yes|approve|confirm|proceed|ok|okay|ha|haan|kardo|ha\s*kardo|kar\s*do|update\s*it|do\s*it|theek\s*hai|approve\s*price\s*change|approve\s*purchase\s*order|approve\s*po)\b",
     re.IGNORECASE,
 )
 
@@ -129,6 +129,22 @@ RE_DECLINE = re.compile(
     r"^(?:no|cancel|decline|reject|na|mat\s*karo|nahi|don't\s*do\s*it|leave\s*it)\b",
     re.IGNORECASE,
 )
+
+RE_PURCHASE_ORDER = [
+    re.compile(
+        r"^(?:please\s+)?(?:i\s+want\s+to\s+)?(?:create|make|generate|draft|place|raise|banao|bana\s*do)\s+(?:a\s+)?(?:new\s+)?(?:purchase\s+order|po)\b(?P<rest>.*)$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:purchase\s+order|po)\b(?P<rest>.*)\s+(?:bana\s*do|banao|create\s*kardo|generate\s*kardo|raise\s*kardo|kardo)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:please\s+)?(?:order|reorder)\s+(?P<product>.+?)\s+(?:from|se)\s+(?P<supplier>.+)$",
+        re.IGNORECASE,
+    ),
+]
+
 
 
 def normalize_search_token(word: str) -> str:
@@ -337,6 +353,471 @@ def execute_price_update(
     }
 
 
+def execute_po_creation(
+    store_id: str,
+    tenant_id: str,
+    supplier_id: str,
+    items: List[Dict[str, Any]],
+    notes: Optional[str] = None,
+    actor_user_id: str = "usr_unknown",
+    actor_name: str = "Store Admin",
+    role: str = "owner",
+) -> Dict[str, Any]:
+    """
+    Executes creation of a draft purchase order with human approval.
+    Enforces RBAC: Only store Owner or Manager can create purchase orders.
+    """
+    if role not in ("owner", "manager"):
+        raise ForbiddenError(
+            f"Permission Denied (RBAC): Only the store Owner or Manager can create purchase orders. Current role: '{role}'."
+        )
+
+    from services.procurement.app.service import create_purchase_order
+
+    po_items_req = [
+        {
+            "product_id": it["product_id"],
+            "order_qty": int(it["order_qty"]),
+            "unit_cost_paise": int(it["unit_cost_paise"]),
+        }
+        for it in items
+    ]
+
+    with system_transaction(tenant_id=tenant_id, store_id=store_id) as conn:
+        po_res = create_purchase_order(
+            conn,
+            tenant_id=tenant_id,
+            store_id=store_id,
+            supplier_id=supplier_id,
+            items=po_items_req,
+            created_by_user_id=actor_user_id,
+            notes=notes or "Created via CartPilot Copilot with human approval",
+        )
+        po_id = po_res["id"]
+        po_number = po_res["po_number"]
+        total_paise = po_res.get("total_cost_paise", 0)
+
+        # Audit log in storeops.store_activity
+        act_id = f"act_{uuid.uuid4().hex[:24]}"
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO storeops.store_activity (
+                    id, tenant_id, store_id, actor_user_id, actor_name, actor_role, action,
+                    entity_type, entity_id, summary, amount_paise, details, created_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, 'po_created', 'purchase_order', %s, %s, %s, %s, now());
+                """,
+                (
+                    act_id,
+                    tenant_id,
+                    store_id,
+                    actor_user_id,
+                    actor_name,
+                    role,
+                    po_id,
+                    f"Created Purchase Order {po_number} (₹{total_paise/100:.2f}) via Copilot",
+                    total_paise,
+                    Json({"po_number": po_number, "source": "copilot_approval"}),
+                ),
+            )
+
+    return {
+        "ok": True,
+        "success": True,
+        "po_id": po_id,
+        "po_number": po_number,
+        "status": "draft",
+        "total_cost_paise": total_paise,
+        "total_cost_rupees": total_paise / 100.0,
+        "message": f"Successfully created Purchase Order {po_number} (₹{total_paise/100:.2f}) in draft status.",
+    }
+
+
+def extract_items_and_qtys(text: str, products: List[Dict[str, Any]]) -> List[Tuple[Dict[str, Any], int]]:
+    """
+    Extracts (product, quantity) pairs from user input when the user explicitly provides order quantities.
+    If no quantity is specified, returns [] (allowing LLM to reason and ask for quantity).
+    """
+    if not re.search(r"\d+", text):
+        return []
+
+    parts = re.split(r"\b(?:and|aur|plus|&|,)\b", text, flags=re.IGNORECASE)
+    matched_lines = []
+    seen_products = set()
+
+    for part in parts:
+        part_clean = part.strip()
+        m_qty = re.search(r"\b(?P<qty>\d+)\s*(?:pcs|packets|pkt|units|dabba|bottles|boxes|packs|bori)?\b", part_clean)
+        if not m_qty:
+            continue
+        try:
+            qty_val = int(m_qty.group("qty"))
+            if qty_val <= 0 or qty_val > 50000:
+                continue
+        except (ValueError, TypeError):
+            continue
+
+        item_text = re.sub(r"\b" + re.escape(m_qty.group(0)) + r"\b", "", part_clean)
+        item_text = re.sub(
+            r"\b(?:order|create|po|purchase|packets|pcs|pkt|units|of|from|ka|ke|mangwa|mangwana|kardo|packet|pack|bana|bana do)\b",
+            "",
+            item_text,
+            flags=re.IGNORECASE,
+        ).strip()
+        if not item_text:
+            continue
+
+        tokens = set(re.findall(r"\w+", item_text.lower()))
+        tokens = {
+            t for t in tokens
+            if t not in {"the", "a", "an", "please", "me", "in", "ki", "ko", "distributors", "distributor", "distributers", "agency", "suppliers", "supplier"}
+        }
+        if not tokens:
+            continue
+
+        best_p = None
+        best_score = 0
+        for p in products:
+            if p["product_id"] in seen_products:
+                continue
+            p_name_lower = p["name"].lower()
+            p_tokens = set(re.findall(r"\w+", p_name_lower))
+            common = tokens & p_tokens
+            score = len(common) * 15
+            if p.get("brand") and p["brand"].lower() in tokens:
+                score += 20
+            for t in tokens:
+                if len(t) >= 4 and t in p_name_lower:
+                    score += 25
+            for sz in ("1l", "1", "500ml", "500", "1kg", "400g", "200g", "100g"):
+                if sz in tokens and (sz in p_tokens or sz in p_name_lower):
+                    score += 15
+            if score > best_score and score >= 20:
+                best_score = score
+                best_p = p
+
+        if best_p:
+            seen_products.add(best_p["product_id"])
+            matched_lines.append((best_p, qty_val))
+
+    return matched_lines
+
+
+def try_match_purchase_selection(
+    question: str,
+    store_id: str,
+    tenant_id: str,
+    role: str,
+    conversation_id: Optional[str] = None,
+    user_id: str = "usr_unknown",
+    user_name: str = "Store Admin",
+) -> Optional[Dict[str, Any]]:
+    """
+    Constructs an interactive Purchase Item Selection Card ('select_purchase_items'):
+    - If user specifies quantities (e.g. 'Order 25 packets of Amul Taaza 1L and 20 packets of Cow Milk'),
+      those quantities are pre-filled in the card, total cost is computed, and lines are queued for instant chat approval.
+    - If user asks to create a PO or order items without quantities (e.g. 'create a purchase order of milk from arora distributers', 'order milk'),
+      candidate products from the matching supplier are presented with quantities set to 0, allowing the user to select
+      which ones to buy and enter the amounts.
+    - Strict RBAC: Only store Owner or Manager can access this.
+    """
+    q_lower = question.lower().strip()
+
+    # Skip reporting / read inquiries (e.g. "how many purchase orders are pending?", "last purchase order")
+    is_inquiry = bool(re.search(
+        r"^(?:how many|kitne|kitna|show|list|view|what is|which|kya|details)\b|\b(?:pending po|pending purchase|po status|po history|all po|all purchase|online order|online orders)\b",
+        q_lower
+    ))
+    has_creation_verb = bool(re.search(r"\b(?:create|make|banao|bana do|generate|place|mangwa|mangwana)\b", q_lower))
+    if is_inquiry and not has_creation_verb:
+        return None
+
+    # Check for purchase / order action intent
+    has_po_intent = bool(re.search(
+        r"\b(?:purchase order|po|order|purchase|mangwa|mangwana|kharid|kharidna|buy|procure)\b",
+        q_lower
+    ))
+    if not has_po_intent:
+        return None
+
+    # Strict RBAC check: only owner or manager can create purchase orders
+    if role not in ("owner", "manager"):
+        return {
+            "answer": {
+                "text": (
+                    f"⛔ **Permission Denied (RBAC)**: Only the store **Owner** or **Manager** has permission to create purchase orders. "
+                    f"You are currently signed in as **{role.title()}**."
+                ),
+                "big_value": "Manager Only",
+                "language": "en",
+            },
+            "action": None,
+            "table": None,
+            "chart": None,
+            "how": {
+                "plan": f"RBAC Policy check: Action 'create_purchase_order' requires role 'owner' or 'manager' (current: '{role}').",
+                "views_used": [],
+                "row_count": 0,
+                "duration_ms": 1,
+                "source": "rbac_guardrail",
+                "sql": None,
+            },
+            "suggestions": ["Sales today", "Items running low on stock"],
+        }
+
+    try:
+        with system_transaction(tenant_id=tenant_id, store_id=store_id) as conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    """
+                    SELECT sp.product_id, p.name, p.brand, p.unit, sp.cost_paise,
+                           COALESCE(sl.on_hand, 0) as in_stock_qty,
+                           s.id as supplier_id, s.name as supplier_name
+                    FROM procurement.supplier_products sp
+                    JOIN catalog.products p ON p.id = sp.product_id
+                    JOIN procurement.suppliers s ON s.id = sp.supplier_id
+                    LEFT JOIN inventory.stock_levels sl ON sl.store_id = %s AND sl.product_id = sp.product_id
+                    WHERE sp.tenant_id = %s AND s.active = true
+                    ORDER BY s.name ASC, p.name ASC;
+                    """,
+                    (store_id, tenant_id),
+                )
+                all_supplier_products = cur.fetchall()
+
+                cur.execute(
+                    "SELECT id, name FROM procurement.suppliers WHERE tenant_id = %s AND active = true;",
+                    (tenant_id,),
+                )
+                all_suppliers = cur.fetchall()
+    except Exception as e:
+        print(f"[copilot-po] error fetching supplier products: {e}")
+        return None
+
+    if not all_supplier_products or not all_suppliers:
+        return None
+
+    # Try extracting products and quantities if provided
+    matches = extract_items_and_qtys(question, all_supplier_products)
+
+    # Detect if user mentioned a supplier name (e.g. "arora", "dilli dairy", "modern bakery")
+    mentioned_supplier = None
+    for s in all_suppliers:
+        s_tokens = [
+            w for w in re.findall(r"\w+", s["name"].lower())
+            if len(w) > 3 and w not in (
+                "distributors", "distributers", "agency", "wholesale", "depot",
+                "traders", "supplies", "needs", "personal", "baby"
+            )
+        ]
+        if any(w in q_lower for w in s_tokens):
+            mentioned_supplier = s
+            break
+
+    # Clean question to extract product keywords (excluding supplier name tokens and common command words)
+    tokens_to_exclude = {
+        "create", "make", "banao", "bana", "do", "purchase", "order", "po", "from", "of", "for",
+        "ka", "ki", "ke", "ko", "se", "distributors", "distributers", "agency", "packets", "packet",
+        "pcs", "units", "box", "boxes", "pkt", "dabba", "mangwa", "mangwana", "kharid", "kharidna",
+        "buy", "procure", "please", "the", "and", "aur", "some", "few", "kardo", "in", "with",
+        "who", "are", "you", "what", "which", "how", "can", "tell", "show", "give", "help",
+        "hello", "hey", "namaste", "hi"
+    }
+    if mentioned_supplier:
+        tokens_to_exclude.update(re.findall(r"\w+", mentioned_supplier["name"].lower()))
+
+    clean_words = [
+        w for w in re.findall(r"\w+", q_lower)
+        if len(w) >= 3 and not w.isdigit() and w not in tokens_to_exclude
+    ]
+
+    def _matches_keywords(p_item: Dict[str, Any], kws: List[str]) -> bool:
+        p_name = p_item["name"].lower()
+        p_brand = (p_item.get("brand") or "").lower()
+        for kw in kws:
+            pattern = r"\b" + re.escape(kw) + r"\b"
+            if re.search(pattern, p_name) or (p_brand and re.search(pattern, p_brand)):
+                return True
+        return False
+
+    target_supplier = None
+    supplier_note = None
+
+    if matches:
+        # Group matched products by supplier
+        s_counts: Dict[str, int] = {}
+        for p, _ in matches:
+            sid = p["supplier_id"]
+            s_counts[sid] = s_counts.get(sid, 0) + 1
+        top_sid = max(s_counts, key=s_counts.get)
+        target_supplier = next((s for s in all_suppliers if s["id"] == top_sid), None)
+
+        if mentioned_supplier and target_supplier and mentioned_supplier["id"] != target_supplier["id"]:
+            supplier_note = (
+                f"Notice: {mentioned_supplier['name']} does not supply these items. "
+                f"They are supplied by {target_supplier['name']}, so we've selected {target_supplier['name']}."
+            )
+    else:
+        # User didn't specify explicit quantities. Resolve supplier and products based on prompt keywords.
+        if mentioned_supplier and clean_words:
+            # Check if mentioned supplier carries products matching the keywords
+            sup_prods = [p for p in all_supplier_products if p["supplier_id"] == mentioned_supplier["id"]]
+            matching_sup_prods = [p for p in sup_prods if _matches_keywords(p, clean_words)]
+            if matching_sup_prods:
+                target_supplier = mentioned_supplier
+            else:
+                # Find supplier that DOES supply these keywords
+                other_matching = [p for p in all_supplier_products if _matches_keywords(p, clean_words)]
+                if other_matching:
+                    top_sid = other_matching[0]["supplier_id"]
+                    target_supplier = next((s for s in all_suppliers if s["id"] == top_sid), None)
+                    kw_str = ", ".join(clean_words)
+                    supplier_note = (
+                        f"Notice: {mentioned_supplier['name']} does not supply {kw_str}. "
+                        f"They are supplied by {target_supplier['name']}, so we've selected {target_supplier['name']}."
+                    )
+                else:
+                    target_supplier = mentioned_supplier
+        elif mentioned_supplier:
+            target_supplier = mentioned_supplier
+        elif clean_words:
+            # Find supplier with the most products matching the keywords
+            matching_prods = [p for p in all_supplier_products if _matches_keywords(p, clean_words)]
+            if matching_prods:
+                s_counts = {}
+                for p in matching_prods:
+                    sid = p["supplier_id"]
+                    s_counts[sid] = s_counts.get(sid, 0) + 1
+                top_sid = max(s_counts, key=s_counts.get)
+                target_supplier = next((s for s in all_suppliers if s["id"] == top_sid), None)
+
+    if not target_supplier:
+        return None
+
+    # Get all products for the target supplier
+    target_sup_prods = [p for p in all_supplier_products if p["supplier_id"] == target_supplier["id"]]
+    if not target_sup_prods:
+        return None
+
+    # Filter/rank candidate products:
+    # 1. Matched products (with quantity > 0)
+    matched_map = {p["product_id"]: qty for p, qty in matches if p["supplier_id"] == target_supplier["id"]}
+    top_items = [p for p in target_sup_prods if p["product_id"] in matched_map]
+
+    # 2. Rank other products from this supplier using keyword relevance
+    other_items = [p for p in target_sup_prods if p["product_id"] not in matched_map]
+    def score_candidate(p):
+        name_lower = p["name"].lower()
+        score = 0
+        for w in clean_words:
+            if w in name_lower:
+                score += 10
+            if w in ("milk", "bread", "atta", "oil", "tea", "soap", "detergent", "rice", "dal", "biscuit", "ghee") and w in name_lower:
+                score += 20
+            if p.get("brand") and w == p["brand"].lower():
+                score += 2
+        return score
+
+    sorted_others = sorted(other_items, key=score_candidate, reverse=True)
+    candidate_prods = (top_items + sorted_others)[:10]
+
+    # Build products payload for PurchaseItemSelectionCard
+    prod_items = [
+        {
+            "product_id": p["product_id"],
+            "name": p["name"],
+            "brand": p.get("brand") or "",
+            "unit": p.get("unit") or "pcs",
+            "cost_paise": p["cost_paise"],
+            "cost_rupees": p["cost_paise"] / 100.0,
+            "in_stock_qty": p.get("in_stock_qty", 0),
+            "default_qty": matched_map.get(p["product_id"], 0),
+        }
+        for p in candidate_prods
+    ]
+
+    # Build pre-filled PO lines if quantities were specified
+    po_lines = []
+    total_cost_paise = 0
+    for p in top_items:
+        qty = matched_map[p["product_id"]]
+        cost_paise = p["cost_paise"]
+        line_paise = qty * cost_paise
+        total_cost_paise += line_paise
+        po_lines.append({
+            "product_id": p["product_id"],
+            "product_name": p["name"],
+            "brand": p.get("brand") or "",
+            "unit": p.get("unit") or "pcs",
+            "order_qty": qty,
+            "unit_cost_paise": cost_paise,
+            "unit_cost_rupees": cost_paise / 100.0,
+            "line_cost_paise": line_paise,
+            "line_cost_rupees": line_paise / 100.0,
+        })
+    total_rupees = total_cost_paise / 100.0
+
+    action_data = {
+        "type": "select_purchase_items",
+        "status": "selection_required",
+        "supplier_id": target_supplier["id"],
+        "supplier_name": target_supplier["name"],
+        "supplier_note": supplier_note,
+        "products": prod_items,
+        "items": po_lines,
+        "total_cost_paise": total_cost_paise,
+        "total_cost_rupees": total_rupees,
+        "notes": f"Created via Copilot for {target_supplier['name']}",
+    }
+
+    if conversation_id and po_lines:
+        _pending_actions[conversation_id] = action_data
+
+    if po_lines:
+        item_summary_lines = [
+            f"• **{it['product_name']}**: {it['order_qty']} {it['unit']} @ ₹{it['unit_cost_rupees']:.2f} = ₹{it['line_cost_rupees']:.2f}"
+            for it in po_lines
+        ]
+        items_block = "\n".join(item_summary_lines)
+        answer_text = (
+            f"I've selected the items and pre-filled your requested quantities for **{target_supplier['name']}**:\n\n"
+            f"{items_block}\n\n"
+            f"• **Total Estimated Cost**: **₹{total_rupees:.2f}** ({len(po_lines)} item{'s' if len(po_lines) > 1 else ''})\n\n"
+            f"🛡️ **Human Guardrail**: You can adjust quantities or select additional items in the card below. "
+            f"Click **Create Draft PO (₹{total_rupees:.2f})** or reply **Approve** in chat to create the purchase order in Draft status."
+        )
+        big_val = f"₹{total_rupees:.2f}"
+    else:
+        answer_text = (
+            f"Here are the items available from **{target_supplier['name']}**.\n\n"
+            f"Please select which products you want to buy, enter the quantities in the card below, and click **Create Draft PO**."
+        )
+        big_val = f"{len(prod_items)} Products"
+
+    return {
+        "ok": True,
+        "answer": {
+            "text": answer_text,
+            "big_value": big_val,
+            "language": "en",
+        },
+        "action": action_data,
+        "table": None,
+        "chart": None,
+        "how": {
+            "plan": (
+                f"Generated Purchase Item Selection Card for {target_supplier['name']} "
+                f"({len(po_lines)} item{'s' if len(po_lines) != 1 else ''} pre-filled, {len(prod_items)} candidate options)."
+            ),
+            "views_used": ["procurement.suppliers", "procurement.supplier_products", "catalog.products", "inventory.stock_levels"],
+            "row_count": len(prod_items),
+            "duration_ms": 10,
+            "source": "owner_purchase_selection",
+            "sql": f"SELECT sp.product_id, sp.cost_paise FROM procurement.supplier_products sp WHERE sp.supplier_id = '{target_supplier['id']}'",
+        },
+        "suggestions": ["Approve", "Decline", "Check supplier dues"] if po_lines else ["Check supplier dues", "Sales today"],
+    }
+
+
 def get_active_product_from_context(
     conversation_id: Optional[str],
     store_id: str,
@@ -417,9 +898,152 @@ def try_match_action_intent(
     """
     q_strip = question.strip()
 
-    # 1. Check if the user is confirming/approving an existing pending price change
+    # 1. Check if the user is confirming/approving an existing pending action
     if conversation_id and conversation_id in _pending_actions:
         pending = _pending_actions[conversation_id]
+        if pending.get("type") in ("create_purchase_order", "select_purchase_items"):
+            if RE_APPROVAL.search(q_strip):
+                if not pending.get("items"):
+                    return {
+                        "answer": {
+                            "text": (
+                                f"Please select which products you want to order and enter their quantities in the card above, "
+                                f"then click **Create Draft PO**, or specify the quantities in chat (e.g. *Order 25 packets of Amul Taaza 1L*)."
+                            ),
+                            "big_value": "Quantity Needed",
+                            "language": "en",
+                        },
+                        "action": pending,
+                        "table": None,
+                        "chart": None,
+                        "how": {
+                            "plan": "Approval received, but no line items had quantities specified yet.",
+                            "views_used": [],
+                            "row_count": 0,
+                            "duration_ms": 1,
+                            "source": "missing_quantities",
+                            "sql": None,
+                        },
+                        "suggestions": ["Check supplier dues", "Sales today"],
+                    }
+
+                if role not in ("owner", "manager"):
+                    return {
+                        "answer": {
+                            "text": (
+                                f"⛔ **Permission Denied (RBAC)**: Only the store **Owner** or **Manager** can approve purchase orders. "
+                                f"You are currently signed in as **{role.title()}**."
+                            ),
+                            "big_value": "Manager Only",
+                            "language": "en",
+                        },
+                        "action": None,
+                        "table": None,
+                        "chart": None,
+                        "how": {
+                            "plan": f"RBAC check failed: Role '{role}' cannot approve purchase orders.",
+                            "views_used": [],
+                            "row_count": 0,
+                            "duration_ms": 1,
+                            "source": "rbac_guardrail",
+                            "sql": None,
+                        },
+                        "suggestions": ["Check supplier dues", "Sales today"],
+                    }
+
+                try:
+                    res = execute_po_creation(
+                        store_id=store_id,
+                        tenant_id=tenant_id,
+                        supplier_id=pending["supplier_id"],
+                        items=pending["items"],
+                        notes=pending.get("notes"),
+                        actor_user_id=user_id,
+                        actor_name=user_name,
+                        role=role,
+                    )
+                    _pending_actions.pop(conversation_id, None)
+                    po_num = res["po_number"]
+                    tot_rs = res["total_cost_rupees"]
+                    s_name = pending["supplier_name"]
+                    return {
+                        "answer": {
+                            "text": (
+                                f"✅ **Confirmed!** Draft Purchase Order **{po_num}** has been successfully created for **{s_name}**.\n\n"
+                                f"• **Total Estimated Cost**: **₹{tot_rs:.2f}** ({len(pending['items'])} items)\n"
+                                f"• **Status**: `Draft`\n\n"
+                                f"You can view, edit quantities, and issue this PO to the supplier on the [Purchase Orders](/store-admin/buying) page."
+                            ),
+                            "big_value": po_num,
+                            "language": "en",
+                        },
+                        "action": {
+                            "type": "create_purchase_order",
+                            "status": "executed",
+                            "po_id": res["po_id"],
+                            "po_number": po_num,
+                            "supplier_name": s_name,
+                            "total_cost_rupees": tot_rs,
+                            "items": pending["items"],
+                        },
+                        "table": None,
+                        "chart": None,
+                        "how": {
+                            "plan": f"Purchase order {po_num} approved and created in draft status for {s_name}.",
+                            "views_used": ["procurement.purchase_orders", "procurement.po_items"],
+                            "row_count": len(pending["items"]),
+                            "duration_ms": 14,
+                            "source": "owner_action_executed",
+                            "sql": f"INSERT INTO procurement.purchase_orders (po_number, supplier_id, total_cost_paise, status) VALUES ('{po_num}', '{pending['supplier_id']}', {res['total_cost_paise']}, 'draft')",
+                        },
+                        "suggestions": ["View purchase orders", "Check supplier dues", "Sales today"],
+                    }
+                except Exception as e:
+                    return {
+                        "answer": {
+                            "text": f"❌ Failed to create purchase order: {str(e)}",
+                            "big_value": "Error",
+                            "language": "en",
+                        },
+                        "action": None,
+                        "table": None,
+                        "chart": None,
+                        "how": {
+                            "plan": f"Error creating purchase order: {str(e)}",
+                            "views_used": [],
+                            "row_count": 0,
+                            "duration_ms": 5,
+                            "source": "action_error",
+                            "sql": None,
+                        },
+                    }
+
+            if RE_DECLINE.search(q_strip):
+                _pending_actions.pop(conversation_id, None)
+                return {
+                    "answer": {
+                        "text": f"The purchase order request for **{pending['supplier_name']}** has been cancelled. No order was created.",
+                        "big_value": "Cancelled",
+                        "language": "en",
+                    },
+                    "action": {
+                        "type": "create_purchase_order",
+                        "status": "declined",
+                        "supplier_name": pending["supplier_name"],
+                    },
+                    "table": None,
+                    "chart": None,
+                    "how": {
+                        "plan": "Purchase order proposal declined by user.",
+                        "views_used": [],
+                        "row_count": 0,
+                        "duration_ms": 1,
+                        "source": "action_declined",
+                        "sql": None,
+                    },
+                    "suggestions": ["Check supplier dues", "Sales today"],
+                }
+
         if RE_APPROVAL.search(q_strip):
             # Check RBAC
             if role != "owner":
@@ -538,7 +1162,20 @@ def try_match_action_intent(
                 "suggestions": ["Check product prices", "Sales today"],
             }
 
-    # 2. Check context for active product being discussed
+    # 2. Check for Purchase Order Item Selection / Creation
+    po_match = try_match_purchase_selection(
+        question=question,
+        store_id=store_id,
+        tenant_id=tenant_id,
+        role=role,
+        conversation_id=conversation_id,
+        user_id=user_id,
+        user_name=user_name,
+    )
+    if po_match:
+        return po_match
+
+    # 3. Check context for active product being discussed
     active_prod = get_active_product_from_context(conversation_id, store_id, tenant_id)
 
     # 3. Check if this is a contextual price change (e.g. "chnage it to 30", "make it 27", "30 kardo", "30")

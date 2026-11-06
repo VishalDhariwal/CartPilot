@@ -1,16 +1,20 @@
 """
 Ask CartPilot pipeline.
 
+Agentic Architecture:
 1. Normalize the question, short in-process cache.
-2. Consent + setup checks (no keyword rules: every question goes to the model).
-3. Context: shop calendar, the last few turns (question, plan, answer, SQL) and the shop's real names
-   that match the question (grounding.py).
-4. The model thinks, then writes one SELECT (prompt.py).
-5. Up to 3 attempts: AST validation errors, database errors, and "no rows while filtering on names"
-   go back to the model with the full context and what went wrong.
-6. Loosely typed names that still find nothing are matched to real names (fuzzy.py) or asked back.
-7. The answer is written from the rows in the user's language and checked against the data (answer.py).
-8. Every turn is logged per store (rows are never stored).
+2. Consent + setup checks.
+3. Interactive Action Check: Owner price changes and approval workflow.
+4. Step 1 (Intent & Schema Discovery): System prompt + User question -> LLM decides if generic/chitchat
+   or identifies needed database views.
+   - If generic: LLM returns friendly chat_reply directly.
+5. Step 2 (Schema Tool): Tool fetches exact column definitions, types, and descriptions for ONLY requested views.
+6. Step 3 & 4 (SQL Generation & Verification with 3 Tries Retry Loop):
+   - LLM generates SQL constrained to retrieved schema.
+   - AST / Safety validation: If invalid, error fed back to LLM for retry.
+   - PostgreSQL Execution: If database returns error (syntax, missing col), error fed back to LLM for retry.
+7. Build structured answer with table, chart hints, and KPI summary.
+8. Turn logged in copilot_messages.
 """
 
 import os
@@ -20,8 +24,9 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
+from pydantic import BaseModel, Field
 
-from backend.engine.llm import generate_structured
+from backend.engine.llm import generate_structured, get_active_provider, get_active_model
 from cartpilot_common.db import transaction
 
 from .actions import try_match_action_intent
@@ -29,14 +34,66 @@ from .answer import build_answer
 from .executor import execute_copilot_query, run_copilot_self_test
 from .fuzzy import rewrite_names
 from .grounding import ground_question, mentions_names
-from .intents import try_match_fast_path
-from .metadata import get_view_friendly_names
-from .prompt import CopilotLLMOutput, render_copilot_system_prompt, render_user_prompt
+from .metadata import get_allowed_schema, get_schema_overview, get_view_friendly_names
+from .prompt import ColumnSpec, ChartHint
 from .validator import CopilotValidationError, ValidatedQuery, validate_query
 
 CACHE_TTL_SECONDS = 60.0
-MAX_ATTEMPTS = 2
+MAX_ATTEMPTS = 3
 _copilot_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+
+
+class Step1IntentOrSchema(BaseModel):
+    is_generic: bool = Field(
+        description="True if user is greeting, thanking, asking who you are, or general conversational chat. False if asking about store sales, items, stock, bills, expenses, suppliers, orders, or any business data."
+    )
+    chat_reply: Optional[str] = Field(
+        default=None,
+        description="Friendly conversational response if is_generic is True. Must be None if asking for store data."
+    )
+    needed_views: List[str] = Field(
+        default_factory=list,
+        description="List of exact copilot views needed to answer the question, e.g. ['copilot.online_orders'] or ['copilot.daily_sales', 'copilot.expenses']."
+    )
+    language: str = Field(default="en", description="'en', 'hi-latn' (Hinglish), or 'hi' (Hindi)")
+
+
+class Step2SQLOutput(BaseModel):
+    reasoning: str = Field(default="", description="Brief calculation and date filter logic")
+    sql: str = Field(description="PostgreSQL SELECT query using ONLY the columns from the retrieved schema")
+    plan: str = Field(description="One short human sentence explaining what was queried")
+    columns: List[ColumnSpec] = Field(default_factory=list, description="Output column specifications in SELECT order")
+    chart: ChartHint = Field(default_factory=ChartHint)
+    follow_ups: List[str] = Field(default_factory=list, description="2-3 short follow up questions")
+    language: str = Field(default="en")
+
+
+def tool_get_exact_schema(view_names: List[str], role: str = "owner", staff_can_see_money: bool = True) -> str:
+    """Tool: Returns exact column names, types, descriptions, and formulas for the requested views."""
+    allowed = get_allowed_schema(role, staff_can_see_money)
+
+    if not view_names:
+        view_names = ["copilot.daily_sales", "copilot.items"]
+
+    schema_parts = []
+    for vname in view_names:
+        clean_vname = vname if vname.startswith("copilot.") else f"copilot.{vname}"
+        if clean_vname in allowed:
+            meta = allowed[clean_vname]
+            col_lines = []
+            for c in meta["columns"]:
+                desc = c.get("description", "")
+                unit_str = f" [{c['unit']}]" if c.get("unit") else ""
+                col_lines.append(f"    - {c['name']} ({c['type']}{unit_str}): {desc}")
+            schema_parts.append(
+                f"• View `{clean_vname}` ({meta.get('friendly_name', '')}):\n"
+                f"  Description: {meta.get('description', '')}\n"
+                f"  Columns:\n" + "\n".join(col_lines)
+            )
+
+    if not schema_parts:
+        return tool_get_exact_schema(["copilot.daily_sales", "copilot.items"], role, staff_can_see_money)
+    return "\n\n".join(schema_parts)
 
 
 def _clean_expired_cache() -> None:
@@ -52,7 +109,7 @@ def _load_conversation_memory(conversation_id: str, store_id: str, tenant_id: st
             cur.execute(
                 """
                 SELECT question, sql_executed, row_count, answer_text
-                FROM copilot_messages
+                FROM copilot.copilot_messages
                 WHERE conversation_id = %s AND store_id = %s AND status IN ('ok', 'clarify')
                 ORDER BY created_at DESC
                 LIMIT 4;
@@ -63,17 +120,49 @@ def _load_conversation_memory(conversation_id: str, store_id: str, tenant_id: st
     return list(reversed(rows))
 
 
-def _memory_block(turns: List[Dict[str, Any]]) -> str:
-    if not turns:
+def _is_follow_up_query(clean_q: str, has_memory: bool) -> bool:
+    if not has_memory:
+        return False
+    q_lower = clean_q.strip().lower()
+
+    # 1. Direct follow-up prefixes
+    follow_up_prefixes = (
+        "and ", "aur ", "what about ", "how about ", "also ", "bhi ", "phir ",
+        "uska ", "uski ", "uske ", "iska ", "iski ", "iske ", "unka ", "unki ",
+    )
+    if any(q_lower.startswith(p) for p in follow_up_prefixes):
+        return True
+
+    # 2. Strong follow-up pronouns standing in for an antecedent
+    tokens = set(re.findall(r"\w+", q_lower))
+    pronoun_tokens = {
+        "it", "its", "them", "their", "theirs", "same",
+        "iska", "iski", "iske", "uska", "uski", "uske", "unka", "unki",
+        "wahi", "usme", "isme"
+    }
+    if bool(tokens & pronoun_tokens):
+        # Exclude questions that define their own independent domain entity
+        independent_subjects = {
+            "cashier", "cashiers", "expense", "expenses", "supplier", "suppliers",
+            "batch", "batches", "expiry", "expire", "ratings", "reviews",
+            "closing", "closings"
+        }
+        if not bool(tokens & independent_subjects):
+            return True
+
+    return False
+
+
+def _memory_block(turns: List[Dict[str, Any]], is_follow_up: bool) -> str:
+    if not turns or not is_follow_up:
         return ""
-    lines = ["=== EARLIER IN THIS CHAT (oldest first) ==="]
-    for t in turns:
-        lines.append(f"Owner asked: {t['question']}")
+    lines = ["=== PREVIOUS CONTEXT (The user is asking a follow-up question) ==="]
+    for t in turns[-2:]:
+        lines.append(f"Owner previously asked: {t['question']}")
         if t.get("answer_text"):
-            lines.append(f"  Answer shown: {str(t['answer_text'])[:300]}")
-        if t.get("sql_executed"):
-            lines.append(f"  SQL used: {t['sql_executed']}")
+            lines.append(f"Previous answer summary: {str(t['answer_text'])[:200]}")
     return "\n".join(lines) + "\n"
+
 
 
 def _calendar_block(timezone_name: str, role: str, can_see_money: bool) -> str:
@@ -103,33 +192,35 @@ def _save_message_log(
     language: str, source: str, sql_generated: Optional[str], sql_executed: Optional[str], views_used: List[str],
     row_count: int, truncated: bool, duration_ms: int, llm_ms: int, status: str, error: Optional[str],
     repaired: bool, summary_rejected: bool, provider: Optional[str] = None, model: Optional[str] = None,
+    answer_text: Optional[str] = None,
 ) -> None:
-    """Persists the turn to copilot_messages (never storing result rows)."""
+    """Persists the turn to copilot.copilot_messages (never storing result rows)."""
     try:
         with transaction(tenant_id=tenant_id, store_id=store_id) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    INSERT INTO copilot_messages (
+                    INSERT INTO copilot.copilot_messages (
                         id, conversation_id, tenant_id, store_id, user_id,
                         question, language, source, sql_generated, sql_executed,
                         views_used, row_count, truncated, duration_ms, llm_ms,
-                        status, error, repaired, summary_rejected, provider, model, created_at
+                        status, error, repaired, summary_rejected, provider, model, created_at, answer_text
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                              %s, %s, %s, %s, %s, %s, now());
+                              %s, %s, %s, %s, %s, %s, now(), %s);
                     """,
                     (
                         message_id, conversation_id, tenant_id, store_id, user_id,
                         question, language, source, sql_generated, sql_executed,
                         views_used, row_count, truncated, duration_ms, llm_ms,
                         status, (error or "")[:500] or None, repaired, summary_rejected, provider, model,
+                        (answer_text or "")[:1000] or None,
                     ),
                 )
                 cur.execute(
-                    "UPDATE copilot_conversations SET last_at = now() WHERE id = %s AND store_id = %s;",
+                    "UPDATE copilot.copilot_conversations SET last_at = now() WHERE id = %s AND store_id = %s;",
                     (conversation_id, store_id),
                 )
-    except Exception as e:  # logging must never break an answer
+    except Exception as e:
         print(f"[copilot] could not save message log: {e}")
 
 
@@ -183,7 +274,7 @@ def process_ask_question(
 
     message_id = f"msg_{uuid.uuid4().hex[:16]}"
 
-    # 0a. Action Intent Check: Price change proposals and owner approval execution (strictly RBAC enforced)
+    # 1. Action Intent Check: Price change proposals and owner approval execution (strictly RBAC enforced)
     action_match = try_match_action_intent(
         question=clean_q,
         store_id=store_id,
@@ -201,7 +292,7 @@ def process_ask_question(
                 with conn.cursor() as cur:
                     cur.execute(
                         """
-                        INSERT INTO copilot_conversations (id, tenant_id, store_id, user_id, title, created_at, last_at)
+                        INSERT INTO copilot.copilot_conversations (id, tenant_id, store_id, user_id, title, created_at, last_at)
                         VALUES (%s, %s, %s, %s, %s, now(), now()) ON CONFLICT (id) DO NOTHING;
                         """,
                         (conversation_id, tenant_id, store_id, user_id, title),
@@ -228,57 +319,9 @@ def process_ask_question(
             summary_rejected=False,
             provider="copilot_action",
             model="rbac_owner_action",
+            answer_text=action_match["answer"].get("text"),
         )
         return action_match
-
-    # 0b. Instant Fast-Path & Chitchat Check (< 2ms, zero external AI calls, zero SQL for greetings)
-    fast_match = try_match_fast_path(
-        question=clean_q,
-        store_id=store_id,
-        tenant_id=tenant_id,
-        role=role,
-        staff_can_see_money=staff_can_see_money,
-        timezone_name=timezone_name,
-    )
-    if fast_match:
-        fast_match["conversation_id"] = conversation_id
-        fast_match["message_id"] = message_id
-        if is_new_conv:
-            title = clean_q[:40] + ("..." if len(clean_q) > 40 else "")
-            with transaction(tenant_id=tenant_id, store_id=store_id) as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        INSERT INTO copilot_conversations (id, tenant_id, store_id, user_id, title, created_at, last_at)
-                        VALUES (%s, %s, %s, %s, %s, now(), now()) ON CONFLICT (id) DO NOTHING;
-                        """,
-                        (conversation_id, tenant_id, store_id, user_id, title),
-                    )
-        _save_message_log(
-            message_id=message_id,
-            conversation_id=conversation_id,
-            tenant_id=tenant_id,
-            store_id=store_id,
-            user_id=user_id,
-            question=clean_q,
-            language=fast_match["answer"].get("language", "en"),
-            source=fast_match.get("how", {}).get("source", "rules"),
-            sql_generated=fast_match.get("how", {}).get("sql"),
-            sql_executed=fast_match.get("how", {}).get("sql"),
-            views_used=fast_match.get("how", {}).get("views_used", []),
-            row_count=fast_match.get("how", {}).get("row_count", 0),
-            truncated=False,
-            duration_ms=fast_match.get("how", {}).get("duration_ms", int((time.monotonic() - started) * 1000)),
-            llm_ms=0,
-            status="ok",
-            error=None,
-            repaired=False,
-            summary_rejected=False,
-            provider="fast_path",
-            model="rules",
-        )
-        _copilot_cache[cache_key] = (time.monotonic(), fast_match)
-        return fast_match
 
     if not settings.get("ask_ai_enabled", False):
         return _simple_reply(
@@ -303,127 +346,308 @@ def process_ask_question(
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    INSERT INTO copilot_conversations (id, tenant_id, store_id, user_id, title, created_at, last_at)
+                    INSERT INTO copilot.copilot_conversations (id, tenant_id, store_id, user_id, title, created_at, last_at)
                     VALUES (%s, %s, %s, %s, %s, now(), now()) ON CONFLICT (id) DO NOTHING;
                     """,
                     (conversation_id, tenant_id, store_id, user_id, title),
                 )
 
-    # ---- context
+    # ---- context & shop grounding
     memory = [] if is_new_conv else _load_conversation_memory(conversation_id, store_id, tenant_id)
-    grounding_q = clean_q + " " + " ".join(t["question"] for t in memory[-2:])  # follow-ups keep earlier names
+    is_follow_up = _is_follow_up_query(clean_q, bool(memory))
+    if is_follow_up and memory:
+        grounding_q = f"{memory[-1]['question']} {clean_q}"
+        step1_user_query = f"Earlier context: Owner previously asked: '{memory[-1]['question']}'\nUser Question: {clean_q}"
+    else:
+        grounding_q = clean_q
+        step1_user_query = clean_q
+
     try:
         grounding = ground_question(grounding_q, store_id, tenant_id, timezone_name)
         grounding_block = grounding["prompt"]
     except Exception as e:
         print(f"[copilot] grounding failed: {e}")
         grounding_block = ""
-    system_prompt = render_copilot_system_prompt(role=role, staff_can_see_money=staff_can_see_money)
     calendar_block = _calendar_block(timezone_name, role, can_see_money)
-    memory_block = _memory_block(memory)
+    memory_block = _memory_block(memory, is_follow_up)
+
+    llm_ms = 0
 
     def log(**kw: Any) -> None:
         base = dict(
             message_id=message_id, conversation_id=conversation_id, tenant_id=tenant_id, store_id=store_id,
             user_id=user_id, question=clean_q, language="en", source="ai", sql_generated=None, sql_executed=None,
             views_used=[], row_count=0, truncated=False, duration_ms=int((time.monotonic() - started) * 1000),
-            llm_ms=llm_ms, status="ok", error=None, repaired=attempt > 1, summary_rejected=False,
-            provider=os.getenv("LLM_PROVIDER", "ollama"),
-            model=os.getenv("OLLAMA_MODEL", "gemma3") if os.getenv("LLM_PROVIDER", "ollama") == "ollama" else None,
+            llm_ms=llm_ms, status="ok", error=None, repaired=False, summary_rejected=False,
+            provider=get_active_provider(),
+            model=get_active_model(),
+            answer_text=None,
         )
         base.update(kw)
         _save_message_log(**base)
 
-    # ---- generate, check, run (with feedback loop)
-    feedback: Optional[str] = None
-    llm_ms = 0
+    # ─── STEP 1: Intent & Schema Discovery (LLM) ─────────────────────────────
+    views_overview = get_schema_overview(role, staff_can_see_money)
+    views_catalog_lines = [f"- `{v['view_name']}` ({v['friendly_name']}): {v['description']}" for v in views_overview]
+    views_catalog_text = "\n".join(views_catalog_lines)
+
+    step1_system_prompt = f"""You are CartPilot Copilot, an AI assistant for a Kirana grocery store.
+Available database views for store data:
+{views_catalog_text}
+
+CLASSIFICATION RULES:
+- If the user query is a pure greeting, hello, thank you, or casual small-talk (e.g., 'hello', 'hi', 'how are you', 'who are you', 'thanks'):
+  Set `is_generic = True`, provide a helpful conversational `chat_reply`, and set `needed_views = []`.
+- If the user query asks about ANY store operations or data (orders, sales, revenue, profit, items, stock, milk, bills, expenses, suppliers, ratings, expiry):
+  Set `is_generic = False`, `chat_reply = null`, and list the 1 to 3 exact views needed in `needed_views`.
+  * For online customer orders, latest order, pending orders -> ['copilot.online_orders']
+  * For counter bills, POS bills, cashier bills -> ['copilot.counter_bills']
+  * For sales revenue, daily sales, business summary, profit & sales -> ['copilot.daily_sales'] (or combine with ['copilot.expenses'] if expenses mentioned)
+  * For products, stock, dead stock, milk, atta, inventory, prices, cost, margins -> ['copilot.items']
+  * For item-level bill details or product profit -> ['copilot.counter_bill_lines']
+  * For expenses, rent, electricity, tea, staff pay -> ['copilot.expenses']
+  * For supplier balances, dues, ledgers -> ['copilot.suppliers']
+  * For purchase orders, buying stock, supplier items -> ['copilot.suppliers', 'copilot.items']
+  * For stock received, GRN, inward -> ['copilot.goods_received']
+  * For expiring items, batch expiry -> ['copilot.expiring_batches']
+  * For cash register closings, cash short -> ['copilot.cash_closings']
+  * For customer reviews, ratings -> ['copilot.ratings']
+"""
+
+    t_s1 = time.monotonic()
+    try:
+        step1_res: Step1IntentOrSchema = generate_structured(
+            prompt=step1_user_query,
+            schema=Step1IntentOrSchema,
+            system_prompt=step1_system_prompt,
+        )
+    except Exception as e:
+        llm_ms = int((time.monotonic() - t_s1) * 1000)
+        log(status="llm_error", error=str(e), llm_ms=llm_ms)
+        return _simple_reply(
+            conversation_id, message_id,
+            "The AI service did not respond. Please ask again in a moment.",
+            "AI provider error.", duration_ms=llm_ms, error=str(e)[:200] if can_see_sql else None,
+        )
+
+    s1_ms = int((time.monotonic() - t_s1) * 1000)
+    llm_ms = s1_ms
+
+    # Guardrail: If query mentions core store entities or needed_views is populated, it is strictly NOT generic
+    store_keywords = {
+        "order", "orders", "sale", "sales", "bill", "bills", "item", "items", "stock",
+        "price", "prices", "expense", "expenses", "profit", "supplier", "suppliers",
+        "customer", "customers", "baki", "becha", "bikri", "maal", "dukan", "kharcha",
+        "atta", "oil", "milk", "doodh", "chawal", "daal", "cost", "revenue", "mrp",
+        "expiry", "expire", "expiring", "batch", "batches", "cashier", "cashiers",
+        "compare", "comparison", "void", "voided", "cancelled", "cancel"
+    }
+    q_tokens = set(re.findall(r"\w+", clean_q.lower()))
+    has_store_keywords = bool(q_tokens & store_keywords)
+
+    if has_store_keywords or step1_res.needed_views:
+        step1_res.is_generic = False
+
+    # Handle Generic Chat
+    if step1_res.is_generic and not has_store_keywords and not step1_res.needed_views and step1_res.chat_reply:
+        log(status="ok", language=step1_res.language, source="ai", llm_ms=llm_ms, answer_text=step1_res.chat_reply)
+        suggestions = [
+            "Sales today",
+            "Top 10 items this week",
+            "Items running low on stock",
+        ] if step1_res.language == "en" else [
+            "Kitna becha aaj?",
+            "Konsa item kam hai?",
+            "Supplier ka kitna baki hai?",
+        ]
+        return _simple_reply(
+            conversation_id, message_id,
+            step1_res.chat_reply,
+            "Conversational chat.",
+            language=step1_res.language,
+            suggestions=suggestions,
+            duration_ms=llm_ms,
+        )
+
+    # ─── STEP 2: Schema Tool Execution ───────────────────────────────────────
+    needed_views = list(step1_res.needed_views or [])
+    if any(k in q_tokens for k in ("expiry", "expire", "expiring", "batch", "batches")) and "copilot.expiring_batches" not in needed_views:
+        needed_views.append("copilot.expiring_batches")
+    if any(k in q_tokens for k in ("compare", "vs", "versus")) and "copilot.daily_sales" not in needed_views:
+        needed_views.append("copilot.daily_sales")
+    if any(k in q_tokens for k in ("cashier", "cashiers")) and "copilot.counter_bills" not in needed_views:
+        needed_views.append("copilot.counter_bills")
+    if any(k in q_tokens for k in ("purchase", "po", "supplier", "suppliers", "distributor", "distributors")) and any(k in q_tokens for k in ("milk", "doodh", "atta", "oil", "item", "items", "stock", "order", "buy")):
+        if "copilot.suppliers" not in needed_views:
+            needed_views.append("copilot.suppliers")
+        if "copilot.items" not in needed_views:
+            needed_views.append("copilot.items")
+
+    if not needed_views:
+        if "order" in q_tokens or "orders" in q_tokens:
+            needed_views = ["copilot.online_orders"]
+        elif "bill" in q_tokens or "bills" in q_tokens:
+            needed_views = ["copilot.counter_bills"]
+        elif "expense" in q_tokens or "expenses" in q_tokens or "kharcha" in q_tokens:
+            needed_views = ["copilot.expenses"]
+        elif "supplier" in q_tokens or "suppliers" in q_tokens or "baki" in q_tokens:
+            needed_views = ["copilot.suppliers"]
+        elif any(k in q_tokens for k in ("expiry", "expire", "expiring", "batch", "batches")):
+            needed_views = ["copilot.expiring_batches"]
+        elif any(k in q_tokens for k in ("item", "items", "stock", "product", "products", "milk", "atta", "oil", "cost")):
+            needed_views = ["copilot.items"]
+        else:
+            needed_views = ["copilot.daily_sales", "copilot.items"]
+
+    exact_schema_doc = tool_get_exact_schema(needed_views, role, staff_can_see_money)
+
+    # ─── STEP 3 & 4: 3-Tries SQL Generation, AST Validation & PostgreSQL Exec ─
+    max_tries = 3
     attempt = 0
-    out: Optional[CopilotLLMOutput] = None
+    feedback: Optional[str] = None
+    sql_out: Optional[Step2SQLOutput] = None
     validated: Optional[ValidatedQuery] = None
     exec_result = None
     last_error: Optional[str] = None
     fuzzy_tried = False
-    empty_retry_done = False
     name_note: Optional[str] = None
 
-    while attempt < MAX_ATTEMPTS:
+    while attempt < max_tries:
         attempt += 1
-        prompt = render_user_prompt(clean_q, calendar_block, grounding_block, memory_block, feedback)
-        t0 = time.monotonic()
+        step2_system_prompt = f"""You are CartPilot Copilot. Generate a valid PostgreSQL SELECT query to answer the shopkeeper's question.
+You MUST ONLY use the views and columns provided below by your schema tool:
+
+{exact_schema_doc}
+
+Strict Rules:
+1. Valid PostgreSQL SELECT only:
+   - Explicitly list column names (NEVER use SELECT *).
+   - NEVER query tables or columns outside of the retrieved schema.
+   - For text search on product/item names, use ILIKE '%term%'.
+
+2. Date Handling:
+   - Use current_date for today.
+   - For 'yesterday' or 'kal', use `sale_date = current_date - 1`.
+   - For 'this week' / 'is hafte', use `>= date_trunc('week', current_date)`.
+   - For 'this month' / 'is mahine', use `>= date_trunc('month', current_date)`.
+   - For 'pichle 30 din' or 'last 30 days', use `>= current_date - interval '30 days'`.
+
+3. Period Comparisons (e.g. this week vs last week, today vs yesterday):
+   - To compare two periods in a single row, you MUST use conditional aggregation with `FILTER (WHERE ...)`:
+     `SELECT round(coalesce(sum(total_sales_rupees) FILTER (WHERE sale_date >= date_trunc('week', current_date)), 0), 2) AS this_week_sales, round(coalesce(sum(total_sales_rupees) FILTER (WHERE sale_date >= date_trunc('week', current_date) - interval '7 days' AND sale_date < date_trunc('week', current_date)), 0), 2) AS last_week_sales FROM copilot.daily_sales WHERE sale_date >= date_trunc('week', current_date) - interval '7 days';`
+   - NEVER filter `WHERE sale_date BETWEEN ...` for one period without FILTER on both sum columns!
+
+4. Expiring Batches:
+   - When asked about batches expiring in the next N days (e.g. 15 days, 30 days, this week):
+     You MUST filter on `days_to_expiry`: e.g. `WHERE days_to_expiry BETWEEN 0 AND 15 ORDER BY expiry_date ASC`
+     NEVER select all batches without the days_to_expiry filter!
+
+5. Online Orders & Status:
+   - For open/pending orders, use: `WHERE status IN ('New', 'Packing', 'Ready')` (or check status in question).
+   - DO NOT select auxiliary expressions (like `CURRENT_DATE - INTERVAL '30 DAYS'`) as the first output column. Select only the requested metrics.
+
+6. Top / Ranking / Cashier:
+   - Group by entity name, aggregate, and ORDER BY the primary metric DESC LIMIT 1:
+     `SELECT cashier_name, round(sum(bill_total_rupees), 2) AS total_billed_rupees, count(*) AS bills_count FROM copilot.counter_bills WHERE sale_date = current_date - 1 AND status <> 'cancelled' GROUP BY cashier_name ORDER BY total_billed_rupees DESC LIMIT 1;`
+
+7. Independence & Focus:
+   - Answer the current question directly and independently.
+   - NEVER inject filters, tables, or item names from unrelated topics or previous questions unless this question explicitly asks for a follow-up.
+
+8. Purchase Orders / Supplier Items / Reordering:
+   - When the user asks to create a purchase order, reorder, or buy items (e.g. 'create a purchase order of milk from arora distributers'):
+     Always filter copilot.items by the requested item name or category (e.g. `WHERE item_name ILIKE '%milk%'`).
+     Do NOT filter `preferred_supplier = ...` to the named supplier, because the named supplier might not supply that item; looking up all matching items reveals the actual registered supplier and in-stock quantities.
+     Example:
+     SELECT item_name, brand, in_stock_qty, cost_price_rupees, counter_price_rupees, preferred_supplier FROM copilot.items WHERE item_name ILIKE '%milk%' ORDER BY in_stock_qty ASC LIMIT 10;
+
+Shop context:
+{calendar_block}
+{grounding_block}
+{memory_block}
+"""
+        user_prompt = f"Question: {clean_q}"
+        if feedback:
+            user_prompt += f"\n\n[ERROR FEEDBACK FROM PREVIOUS ATTEMPT #{attempt-1}]:\n{feedback}\nPlease fix the SQL query to resolve this error."
+
+        t_gen = time.monotonic()
         try:
-            out = generate_structured(prompt=prompt, schema=CopilotLLMOutput, system_prompt=system_prompt)
+            sql_out = generate_structured(
+                prompt=user_prompt,
+                schema=Step2SQLOutput,
+                system_prompt=step2_system_prompt,
+            )
         except Exception as e:
-            llm_ms += int((time.monotonic() - t0) * 1000)
-            log(status="llm_error", error=str(e))
-            return _simple_reply(
-                conversation_id, message_id,
-                "The AI service did not respond. Please ask again in a moment.",
-                "AI provider error.", duration_ms=llm_ms, error=str(e)[:200] if can_see_sql else None,
-            )
-        llm_ms += int((time.monotonic() - t0) * 1000)
+            gen_ms = int((time.monotonic() - t_gen) * 1000)
+            llm_ms += gen_ms
+            last_error = f"Generation error: {str(e)}"
+            feedback = f"Generation error: {str(e)}. Please output valid JSON matching the schema."
+            continue
 
-        chat_reply = getattr(out, "chat_reply", None)
-        if chat_reply and (not out.sql or not out.sql.strip()):
-            log(status="chat", language=out.language, source="ai_chat")
-            reply = _simple_reply(
-                conversation_id, message_id,
-                chat_reply, out.plan, out.language,
-                suggestions=out.follow_ups or [
-                    "Kitna becha aaj?", "Konsa item kam hai?", "Supplier ka kitna baki hai?"
-                ],
-                duration_ms=llm_ms,
-            )
-            return reply
+        gen_ms = int((time.monotonic() - t_gen) * 1000)
+        llm_ms += gen_ms
 
-        if out.clarify and not out.sql:
-            log(status="clarify", language=out.language)
-            options = [o for o in (out.clarify_options or []) if isinstance(o, str) and o.strip()][:4]
-            reply = _simple_reply(conversation_id, message_id, out.clarify, out.plan, out.language,
-                                  suggestions=options, duration_ms=llm_ms)
-            reply["clarify"] = {"question": out.clarify, "options": options}
-            return reply
+        clean_sql = (sql_out.sql or "").strip()
+        if clean_sql.startswith("```"):
+            clean_sql = re.sub(r"^```[a-zA-Z]*\n?", "", clean_sql)
+            clean_sql = re.sub(r"\n?```$", "", clean_sql).strip()
 
         # Rescue if model placed SQL into plan
-        if (not out.sql or not out.sql.strip()) and out.plan and "SELECT" in out.plan.upper():
-            out.sql = out.plan.strip()
-            out.plan = f"Looked up information for '{clean_q}'."
+        if (not clean_sql) and sql_out.plan and "SELECT" in sql_out.plan.upper():
+            clean_sql = sql_out.plan.strip()
+            if clean_sql.startswith("```"):
+                clean_sql = re.sub(r"^```[a-zA-Z]*\n?", "", clean_sql)
+                clean_sql = re.sub(r"\n?```$", "", clean_sql).strip()
+            sql_out.plan = f"Looked up information for '{clean_q}'."
+        sql_out.sql = clean_sql
 
+        # AST Validation check
         try:
-            validated = validate_query(out.sql or "", role=role, staff_can_see_money=staff_can_see_money)
+            validated = validate_query(sql_out.sql or "", role=role, staff_can_see_money=staff_can_see_money)
         except CopilotValidationError as ve:
             last_error = f"validation: {ve.message}"
-            feedback = f"SQL:\n{out.sql}\nProblem: it was rejected by the safety checker: {ve.message}"
+            feedback = f"Your query failed security/AST validation: {ve.message}. Fix the query."
             continue
 
-        # Intercept dummy literal queries with no views (e.g. SELECT 'hii' AS response_text)
-        if not validated.views_used:
-            chat_text = out.plan
-            match = re.search(r"SELECT\s+['\"](.*?)['\"]", out.sql or "", re.IGNORECASE)
-            if match:
-                val = match.group(1).strip()
-                if len(val) > 1 and val.lower() != "select":
-                    chat_text = val
-            if not chat_text or "SELECT" in chat_text.upper():
-                chat_text = "Namaste! Main aapka CartPilot Assistant hoon. Dukan ki sales, stock ya orders ke baare mein poochiye."
-            log(status="chat", language=out.language, source="ai_chat")
-            return _simple_reply(
-                conversation_id, message_id,
-                chat_text, "Conversational chat.", out.language,
-                suggestions=out.follow_ups or [
-                    "Kitna becha aaj?", "Konsa item kam hai?", "Supplier ka kitna baki hai?"
-                ],
-                duration_ms=llm_ms,
-            )
+        # Semantic Quality Checks
+        sql_upper = validated.sql.upper()
+        clean_q_lower = clean_q.lower()
 
-        exec_result = execute_copilot_query(sql=validated.sql, store_id=store_id, tenant_id=tenant_id, tz_name=timezone_name)
+        # Check A: Comparison query without FILTER or GROUP BY
+        if any(w in clean_q_lower for w in ("compare", " vs ", "versus", "muqabla")) and "FILTER" not in sql_upper and "GROUP BY" not in sql_upper:
+            last_error = "comparison query missing conditional aggregation FILTER"
+            feedback = (
+                "You are comparing two periods in a single row. "
+                "You MUST use conditional aggregation with `FILTER (WHERE ...)` on each column: "
+                "e.g. `sum(total_sales_rupees) FILTER (WHERE sale_date >= date_trunc('week', current_date)) AS this_week_sales, "
+                "sum(total_sales_rupees) FILTER (WHERE sale_date >= date_trunc('week', current_date) - interval '7 days' AND sale_date < date_trunc('week', current_date)) AS last_week_sales`."
+            )
+            continue
+
+        # Check B: Expiry query missing days_to_expiry filter
+        if any(w in clean_q_lower for w in ("expir", "purana")) and any(w in clean_q_lower for w in ("day", "din", "week", "month", "15")) and "expiring_batches" in validated.sql:
+            if "DAYS_TO_EXPIRY" not in sql_upper and "EXPIRY_DATE" not in sql_upper:
+                last_error = "expiry query missing days_to_expiry filter"
+                feedback = (
+                    "The user asked about batches expiring in a timeframe, but your query did not filter by `days_to_expiry`. "
+                    "Add a WHERE filter, e.g.: `WHERE days_to_expiry BETWEEN 0 AND 15 ORDER BY expiry_date ASC`."
+                )
+                continue
+
+        # PostgreSQL Execution check
+        exec_result = execute_copilot_query(
+            sql=validated.sql,
+            store_id=store_id,
+            tenant_id=tenant_id,
+            tz_name=timezone_name,
+        )
+
         if exec_result.error:
             last_error = f"{exec_result.error_code}: {exec_result.error}"
-            if exec_result.error_code == "TIMEOUT":
-                feedback = f"SQL:\n{validated.sql}\nProblem: it took longer than 3 seconds. Make it simpler (fewer joins/subqueries, narrower dates)."
-            else:
-                feedback = f"SQL:\n{validated.sql}\nProblem: the database returned an error: {exec_result.error}"
+            feedback = f"PostgreSQL returned an error executing this SQL:\nSQL: {validated.sql}\nError: {exec_result.error}\nFix the SQL so that it executes cleanly on the database."
             continue
 
+        # Fuzzy name fallback if 0 rows found
         if exec_result.row_count == 0 and mentions_names(validated.sql):
             if not fuzzy_tried:
                 fuzzy_tried = True
@@ -440,11 +664,11 @@ def process_ask_question(
                         pass
                 elif fz["action"] == "clarify":
                     options = list(fz["options"])
-                    hi = out.language in ("hi-latn", "hi")
+                    hi = step1_res.language in ("hi-latn", "hi")
                     q_text = f"Kaunsa '{fz['typed']}'?" if hi else f"Which one did you mean by '{fz['typed']}'?"
-                    log(status="clarify", language=out.language, sql_generated=out.sql, sql_executed=validated.sql,
-                        views_used=validated.views_used)
-                    reply = _simple_reply(conversation_id, message_id, q_text, out.plan, out.language,
+                    log(status="clarify", language=step1_res.language, sql_generated=sql_out.sql,
+                        sql_executed=validated.sql, views_used=validated.views_used, answer_text=q_text)
+                    reply = _simple_reply(conversation_id, message_id, q_text, sql_out.plan, step1_res.language,
                                           suggestions=[], duration_ms=llm_ms)
                     reply["clarify"] = {
                         "question": q_text,
@@ -455,48 +679,66 @@ def process_ask_question(
                         ],
                     }
                     return reply
+
+        # DB Success!
         break
 
-    if not out or not validated or exec_result is None or exec_result.error:
-        log(status="rejected" if last_error and last_error.startswith("validation") else "exec_error",
-            language=out.language if out else "en", sql_generated=out.sql if out else None,
-            sql_executed=validated.sql if validated else None, error=last_error)
-        hi = bool(out and out.language in ("hi-latn", "hi"))
+    if not sql_out or not validated or exec_result is None or exec_result.error:
+        log(
+            status="rejected" if last_error and last_error.startswith("validation") else "exec_error",
+            language=step1_res.language,
+            sql_generated=sql_out.sql if sql_out else None,
+            sql_executed=validated.sql if validated else None,
+            error=last_error,
+            repaired=attempt > 1,
+        )
+        hi = step1_res.language in ("hi-latn", "hi")
+        err_msg = (
+            "Ye sawaal main shop ke data se nahi nikaal paaya. Thoda alag tareeke se poochh ke dekhiye."
+            if hi else "I couldn't work that out from your shop's data. Try asking it a little differently."
+        )
         return _simple_reply(
             conversation_id, message_id,
-            ("Ye sawaal main shop ke data se nahi nikaal paaya. Thoda alag tareeke se poochh ke dekhiye."
-             if hi else "I couldn't work that out from your shop's data. Try asking it a little differently."),
-            out.plan if out else "Could not build a query.",
-            out.language if out else "en",
-            suggestions=(out.follow_ups[:3] if out and out.follow_ups else None),
+            err_msg,
+            sql_out.plan if sql_out else "Could not build a query.",
+            language=step1_res.language,
+            suggestions=(sql_out.follow_ups[:3] if sql_out and sql_out.follow_ups else None),
             duration_ms=int((time.monotonic() - started) * 1000),
-            sql=(validated.sql if validated else (out.sql if out else None)) if can_see_sql else None,
+            sql=(validated.sql if validated else (sql_out.sql if sql_out else None)) if can_see_sql else None,
             error=last_error if can_see_sql else None,
         )
 
     built = build_answer(
         question=clean_q,
-        plan=out.plan,
+        plan=sql_out.plan,
         rows=exec_result.rows,
         columns=exec_result.columns,
         views_used=validated.views_used,
-        chart_hint=out.chart,
-        language=out.language,
+        chart_hint=sql_out.chart,
+        language=step1_res.language,
         can_see_money=can_see_money,
-        column_specs=out.columns,
-        follow_ups=out.follow_ups,
+        column_specs=sql_out.columns,
+        follow_ups=sql_out.follow_ups,
         truncated=exec_result.truncated,
     )
-
-    log(language=out.language, sql_generated=out.sql, sql_executed=validated.sql, views_used=validated.views_used,
-        row_count=exec_result.row_count, truncated=exec_result.truncated,
-        summary_rejected=built.get("summary_rejected", False))
 
     answer_obj = dict(built["answer"])
     if name_note:
         answer_obj["note"] = name_note
     elif exec_result.truncated:
         answer_obj["note"] = "Showing the first 200 rows."
+
+    log(
+        language=step1_res.language,
+        sql_generated=sql_out.sql,
+        sql_executed=validated.sql,
+        views_used=validated.views_used,
+        row_count=exec_result.row_count,
+        truncated=exec_result.truncated,
+        summary_rejected=built.get("summary_rejected", False),
+        repaired=attempt > 1,
+        answer_text=answer_obj.get("text"),
+    )
 
     friendly = get_view_friendly_names()
     resp = {
@@ -507,13 +749,14 @@ def process_ask_question(
         "chart": built.get("chart"),
         "clarify": None,
         "how": {
-            "plan": out.plan,
+            "plan": sql_out.plan,
             "views_used": [friendly.get(v, v) for v in validated.views_used],
             "row_count": exec_result.row_count,
             "truncated": exec_result.truncated,
             "duration_ms": int((time.monotonic() - started) * 1000),
             "source": "ai",
             "sql": validated.sql if can_see_sql else None,
+            "attempts": attempt,
         },
         "suggestions": built.get("suggestions", []),
     }

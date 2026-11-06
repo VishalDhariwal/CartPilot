@@ -667,6 +667,20 @@ export const platformApi = {
       body: JSON.stringify(data),
     });
   },
+  async approveCopilotPurchaseOrder(
+    storeId: string,
+    data: {
+      supplier_id: string;
+      items: { product_id: string; order_qty: number; unit_cost_paise: number }[];
+      notes?: string;
+      conversation_id?: string;
+    }
+  ) {
+    return apiRequest(`/api/stores/${storeId}/ask/actions/approve-purchase-order`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
 
   // Products Add / Lookup / Archive / Restore (Spec 13 §1 & §2)
   async lookupProducts(storeId: string, params: { ean?: string; q?: string }) {
