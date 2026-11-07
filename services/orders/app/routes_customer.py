@@ -21,7 +21,8 @@ class OrderItemPayload(BaseModel):
 
 
 class CreateOrderRequest(BaseModel):
-    store_slug: str
+    store_slug: Optional[str] = None
+    store_id: Optional[str] = None
     fulfillment: str = Field(..., pattern=r"^(pickup|delivery|reserve)$")
     items: List[OrderItemPayload] = Field(..., min_items=1)
     delivery_address: Optional[Dict[str, Any]] = None
@@ -79,22 +80,48 @@ def place_order(
     slot_start = _parse_slot(req.slot_start, "slot_start")
     slot_end = _parse_slot(req.slot_end, "slot_end")
 
+    store_slug = req.store_slug
+    store_id = req.store_id
+
     with system_transaction() as sys_conn:
         with sys_conn.cursor() as cur:
-            cur.execute("SELECT id, tenant_id FROM identity.v_public_stores WHERE slug = %s;", (req.store_slug,))
-            store_row = cur.fetchone()
+            store_row = None
+            if store_slug:
+                cur.execute("SELECT id, tenant_id, slug FROM identity.v_public_stores WHERE slug = %s;", (store_slug,))
+                store_row = cur.fetchone()
+            if not store_row and store_id:
+                cur.execute("SELECT id, tenant_id, slug FROM identity.v_public_stores WHERE id = %s;", (store_id,))
+                store_row = cur.fetchone()
+            if not store_row and req.items:
+                first_pid = req.items[0].product_id
+                cur.execute(
+                    """
+                    SELECT s.id, s.tenant_id, s.slug
+                    FROM identity.v_public_stores s
+                    JOIN catalog.store_products sp ON sp.store_id = s.id
+                    WHERE sp.product_id = %s
+                    LIMIT 1;
+                    """,
+                    (first_pid,),
+                )
+                store_row = cur.fetchone()
+            if not store_row:
+                cur.execute("SELECT id, tenant_id, slug FROM identity.v_public_stores WHERE status = 'live' LIMIT 1;")
+                store_row = cur.fetchone()
+
     if not store_row:
         raise NotFoundError("Store not found or inactive")
 
     tenant_id = store_row["tenant_id"]
     store_id = store_row["id"]
+    resolved_slug = store_row["slug"]
 
     try:
         with transaction(tenant_id=tenant_id, store_id=store_id) as conn:
             result = create_customer_order(
                 conn,
                 customer_id=customer_id,
-                store_slug=req.store_slug,
+                store_slug=resolved_slug,
                 fulfillment=req.fulfillment,
                 items=[it.dict() for it in req.items],
                 delivery_address=req.delivery_address,

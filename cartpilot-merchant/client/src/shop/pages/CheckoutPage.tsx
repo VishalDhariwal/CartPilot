@@ -20,6 +20,7 @@ import { createCheckoutOrder, confirmTestPayment, type CreateOrderPayload } from
 import { useCustomerAuth } from "../hooks/useCustomerAuth";
 import { formatINR } from "../lib/format";
 import { ImageWithFallback } from "../components/common/ImageWithFallback";
+import { toast } from "sonner";
 
 export function CheckoutPage() {
   const [, setLocation] = useLocation();
@@ -101,10 +102,25 @@ export function CheckoutPage() {
     setConflictError(null);
 
     try {
+      // Resolve store slug with fallback for carts where storeSlug was unset
+      let resolvedStoreSlug = cart.storeSlug;
+      if (!resolvedStoreSlug || resolvedStoreSlug === "undefined") {
+        resolvedStoreSlug = (cart as any).store_slug || (cart as any).store?.slug;
+        if (!resolvedStoreSlug && cart.items.length > 0) {
+          try {
+            const prodRes: any = await fetch(`/api/market/products/${cart.items[0].productId}`).then((r) => r.json());
+            resolvedStoreSlug = prodRes?.offers?.[0]?.store_slug || prodRes?.product?.store_slug;
+          } catch (e) {
+            console.warn("Could not auto-resolve store slug:", e);
+          }
+        }
+      }
+
       // Matches backend CreateOrderRequest (backend/orders/routes_customer.py).
       // No prices are sent: the server is authoritative for price, delivery fee and total.
       const payload: CreateOrderPayload = {
-        store_slug: cart.storeSlug,
+        store_slug: resolvedStoreSlug || undefined,
+        store_id: cart.storeId,
         fulfillment: fulfillmentMode,
         items: cart.items.map((it) => ({ product_id: it.productId, qty: it.qty, pack_qty: it.packQty })),
         idempotency_key: idempotencyKey,
@@ -125,6 +141,31 @@ export function CheckoutPage() {
       } catch (payErr) {
         console.warn("Payment confirmation notice:", payErr);
       }
+
+      // Floating notification to the right side which automatically disappears in 5 seconds
+      const shortCode = (order as any).short_code || order.id.slice(-4).toUpperCase();
+      toast.success(`🎉 Order #${shortCode} Placed Successfully!`, {
+        description: `Total: ${formatINR((order.total_paise || totalPaise) / 100)}. Sent directly to store counter.`,
+        duration: 5000,
+        position: "top-right",
+      });
+
+      // Broadcast new order to vendor portal tabs
+      try {
+        const channel = new BroadcastChannel("cartpilot_orders_channel");
+        channel.postMessage({
+          type: "NEW_ORDER",
+          orderId: order.id,
+          storeId: order.store_id || cart.storeId,
+          shortCode,
+          totalPaise: order.total_paise || totalPaise,
+        });
+        channel.close();
+      } catch {}
+
+      window.dispatchEvent(
+        new CustomEvent("cartpilot-order-placed", { detail: { order } })
+      );
 
       clearCart();
       setLocation(`/orders/${order.id}`);

@@ -75,7 +75,7 @@ export default function StockPage() {
       if (f === "low" || f === "out" || f === "not_selling" || f === "expiring" || f === "online_off") {
         return f as StockFilter;
       }
-    } catch {}
+    } catch { }
     return "all";
   }, []);
 
@@ -264,8 +264,8 @@ export default function StockPage() {
     const defaultCost = item.cost_paise != null
       ? ((item.cost_paise || 0) / 100).toFixed(2)
       : item.price_paise
-      ? (((item.price_paise || 0) * 0.8) / 100).toFixed(2)
-      : "100.00";
+        ? (((item.price_paise || 0) * 0.8) / 100).toFixed(2)
+        : "100.00";
     setPoUnitCostRupees(defaultCost);
     setPoNotes("");
     if (suppliersList.length > 0 && !poSupplierId) {
@@ -591,9 +591,9 @@ export default function StockPage() {
           <h1 className="text-2xl font-display font-extrabold text-slate-900 tracking-tight">
             Stock & Inventory
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500">
+          {/* <p className="text-xs sm:text-sm text-slate-500">
             Track quantities, fix discrepancies, manage prices, and control online visibility.
-          </p>
+          </p> */}
         </div>
 
         {isOwnerOrManager && (
@@ -625,11 +625,10 @@ export default function StockPage() {
         <button
           type="button"
           onClick={() => setActiveFilter(activeFilter === "in_stock" ? "all" : "in_stock")}
-          className={`p-4 rounded-2xl border text-left transition-all ${
-            activeFilter === "in_stock"
+          className={`p-4 rounded-2xl border text-left transition-all ${activeFilter === "in_stock"
               ? "bg-teal-50 border-teal-500 shadow-sm"
               : "bg-white border-slate-200 hover:border-slate-300"
-          }`}
+            }`}
         >
           <span className="text-xs font-semibold text-slate-500 block">In stock</span>
           <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
@@ -642,11 +641,10 @@ export default function StockPage() {
         <button
           type="button"
           onClick={() => setActiveFilter(activeFilter === "low" ? "all" : "low")}
-          className={`p-4 rounded-2xl border text-left transition-all ${
-            activeFilter === "low"
+          className={`p-4 rounded-2xl border text-left transition-all ${activeFilter === "low"
               ? "bg-amber-50 border-amber-500 shadow-sm"
               : "bg-white border-slate-200 hover:border-slate-300"
-          }`}
+            }`}
         >
           <span className="text-xs font-semibold text-amber-700 block">Running low</span>
           <div className="text-2xl sm:text-3xl font-extrabold text-amber-900 mt-1">
@@ -659,11 +657,10 @@ export default function StockPage() {
         <button
           type="button"
           onClick={() => setActiveFilter(activeFilter === "out" ? "all" : "out")}
-          className={`p-4 rounded-2xl border text-left transition-all ${
-            activeFilter === "out"
+          className={`p-4 rounded-2xl border text-left transition-all ${activeFilter === "out"
               ? "bg-rose-50 border-rose-500 shadow-sm"
               : "bg-white border-slate-200 hover:border-slate-300"
-          }`}
+            }`}
         >
           <span className="text-xs font-semibold text-rose-700 block">Out of stock</span>
           <div className="text-2xl sm:text-3xl font-extrabold text-rose-900 mt-1">
@@ -676,11 +673,10 @@ export default function StockPage() {
         <button
           type="button"
           onClick={() => setActiveFilter(activeFilter === "not_selling" ? "all" : "not_selling")}
-          className={`p-4 rounded-2xl border text-left transition-all ${
-            activeFilter === "not_selling"
+          className={`p-4 rounded-2xl border text-left transition-all ${activeFilter === "not_selling"
               ? "bg-slate-100 border-slate-500 shadow-sm"
               : "bg-white border-slate-200 hover:border-slate-300"
-          }`}
+            }`}
         >
           <span className="text-xs font-semibold text-slate-600 block">Not selling</span>
           <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
@@ -696,44 +692,40 @@ export default function StockPage() {
           <button
             type="button"
             onClick={() => setActiveFilter("all")}
-            className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
-              activeFilter === "all"
+            className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${activeFilter === "all"
                 ? "bg-slate-900 text-white border-slate-900"
                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-            }`}
+              }`}
           >
             All items
           </button>
           <button
             type="button"
             onClick={() => setActiveFilter("expiring")}
-            className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
-              activeFilter === "expiring"
+            className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${activeFilter === "expiring"
                 ? "bg-amber-600 text-white border-amber-600"
                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-            }`}
+              }`}
           >
             Expiring soon ({tiles.expiring || 0})
           </button>
           <button
             type="button"
             onClick={() => setActiveFilter("online_off")}
-            className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
-              activeFilter === "online_off"
+            className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${activeFilter === "online_off"
                 ? "bg-slate-800 text-white border-slate-800"
                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-            }`}
+              }`}
           >
             Online off
           </button>
           <button
             type="button"
             onClick={() => setActiveFilter("archived")}
-            className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
-              activeFilter === "archived"
+            className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${activeFilter === "archived"
                 ? "bg-slate-800 text-white border-slate-800"
                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-            }`}
+              }`}
           >
             Archived {tiles.archived ? `(${tiles.archived})` : ""}
           </button>
@@ -754,9 +746,8 @@ export default function StockPage() {
               type="button"
               title="Table View"
               onClick={() => setViewMode("table")}
-              className={`p-1.5 rounded-md text-xs transition-colors ${
-                viewMode === "table" ? "bg-slate-900 text-white shadow-xs" : "text-slate-500 hover:text-slate-900"
-              }`}
+              className={`p-1.5 rounded-md text-xs transition-colors ${viewMode === "table" ? "bg-slate-900 text-white shadow-xs" : "text-slate-500 hover:text-slate-900"
+                }`}
             >
               <LayoutList className="w-4 h-4" />
             </button>
@@ -764,9 +755,8 @@ export default function StockPage() {
               type="button"
               title="Cards View"
               onClick={() => setViewMode("cards")}
-              className={`p-1.5 rounded-md text-xs transition-colors ${
-                viewMode === "cards" ? "bg-slate-900 text-white shadow-xs" : "text-slate-500 hover:text-slate-900"
-              }`}
+              className={`p-1.5 rounded-md text-xs transition-colors ${viewMode === "cards" ? "bg-slate-900 text-white shadow-xs" : "text-slate-500 hover:text-slate-900"
+                }`}
             >
               <LayoutGrid className="w-4 h-4" />
             </button>
@@ -822,9 +812,8 @@ export default function StockPage() {
                       <tr
                         key={it.product_id}
                         onClick={() => openItemPanel(it)}
-                        className={`group hover:bg-slate-50/80 cursor-pointer transition-colors ${
-                          isSelected ? "bg-teal-50/40" : ""
-                        }`}
+                        className={`group hover:bg-slate-50/80 cursor-pointer transition-colors ${isSelected ? "bg-teal-50/40" : ""
+                          }`}
                       >
                         <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                           <Checkbox
@@ -1137,11 +1126,10 @@ export default function StockPage() {
                       variant={isActive ? "default" : "outline"}
                       size="sm"
                       onClick={() => handlePageChange(num)}
-                      className={`h-8 w-8 p-0 text-xs font-bold rounded-lg transition-all ${
-                        isActive
+                      className={`h-8 w-8 p-0 text-xs font-bold rounded-lg transition-all ${isActive
                           ? "bg-slate-900 text-white shadow-xs"
                           : "text-slate-700 hover:bg-slate-100"
-                      }`}
+                        }`}
                     >
                       {num}
                     </Button>
@@ -1265,13 +1253,12 @@ export default function StockPage() {
                     {selectedItem ? formatQty(selectedItem.on_hand, selectedItem.unit) : "—"}
                   </span>
                   <span
-                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
-                      (selectedItem?.on_hand || 0) <= 0
+                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${(selectedItem?.on_hand || 0) <= 0
                         ? "bg-rose-100 text-rose-800"
                         : (selectedItem?.on_hand || 0) < 10
-                        ? "bg-amber-100 text-amber-900"
-                        : "bg-emerald-100 text-emerald-800"
-                    }`}
+                          ? "bg-amber-100 text-amber-900"
+                          : "bg-emerald-100 text-emerald-800"
+                      }`}
                   >
                     {(selectedItem?.on_hand || 0) <= 0 ? "Out" : (selectedItem?.on_hand || 0) < 10 ? "Low" : "In stock"}
                   </span>
@@ -1699,11 +1686,10 @@ export default function StockPage() {
                             key={preset}
                             type="button"
                             onClick={() => setPoQty(String(preset))}
-                            className={`px-2 py-0.5 text-[10px] font-semibold rounded border transition-colors ${
-                              poQty === String(preset)
+                            className={`px-2 py-0.5 text-[10px] font-semibold rounded border transition-colors ${poQty === String(preset)
                                 ? "bg-slate-900 text-white border-slate-900"
                                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-                            }`}
+                              }`}
                           >
                             +{preset}
                           </button>

@@ -555,9 +555,9 @@ export default function BuyingPage() {
           <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-900 tracking-tight">
             Purchase Planning
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
+          {/* <p className="text-xs text-slate-500 mt-0.5">
             Order goods from suppliers via WhatsApp and mark orders as purchased to directly update inventory.
-          </p>
+          </p> */}
         </div>
 
         <div className="flex items-center gap-2">
@@ -599,9 +599,9 @@ export default function BuyingPage() {
                 {expectedOrders.length}
               </span>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
+            {/* <p className="text-xs text-slate-500 mt-0.5">
               Orders placed with suppliers. When received, click "Mark as Purchased" to confirm unit prices and stock in.
-            </p>
+            </p> */}
           </div>
 
           <div className="w-full sm:w-64">
@@ -778,9 +778,9 @@ export default function BuyingPage() {
                 {receivedGoods.length}
               </span>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
+            {/* <p className="text-xs text-slate-500 mt-0.5">
               Completed purchase orders that have been received and stocked into inventory.
-            </p>
+            </p> */}
           </div>
 
           <div className="w-full sm:w-64">

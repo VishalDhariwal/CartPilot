@@ -31,14 +31,18 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
   const isOutOfStock = item.availability === "out_of_stock";
   const loose = isLoose(item.unit);
 
+  const resolvedSlug = item.store_slug || (item as any).best_store?.slug || (item as any).all_offers?.[0]?.store_slug;
+  const resolvedName = item.store_name || (item as any).best_store?.name || (item as any).all_offers?.[0]?.store_name || "Store";
+  const resolvedId = item.store_id || (item as any).best_store?.id || (item as any).all_offers?.[0]?.store_id;
+
   const handleAdd = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
 
     const storeMeta = {
-      slug: item.store_slug,
-      name: item.store_name,
-      id: item.store_id,
+      slug: resolvedSlug,
+      name: resolvedName,
+      id: resolvedId,
     };
 
     const itemMeta = {
@@ -117,12 +121,12 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
         {/* Store & Distance */}
         <div className="flex items-center justify-between text-[11px] text-slate-500">
           <Link
-            href={`/s/${item.store_slug}`}
+            href={`/s/${resolvedSlug || ""}`}
             className="inline-flex items-center gap-1 hover:text-teal-700 truncate max-w-[130px]"
-            title={item.store_name}
+            title={resolvedName}
           >
             <Store className="w-3 h-3 text-slate-400 shrink-0" />
-            <span className="truncate">{item.store_name}</span>
+            <span className="truncate">{resolvedName}</span>
           </Link>
 
           {item.distance_km !== undefined && item.distance_km !== null && (
@@ -141,7 +145,7 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
             </div>
             <PackAddControl
               product={{ id: item.product_id, name: item.product_name || item.name, brand: item.brand, imageUrl: item.image_url }}
-              store={{ slug: item.store_slug, name: item.store_name, id: item.store_id }}
+              store={{ slug: resolvedSlug, name: resolvedName, id: resolvedId }}
               availability={item.availability}
               ratePaise={item.price_paise}
               unit={item.unit}

@@ -183,9 +183,9 @@ export function StoreSelector({ className = "", onSelect }: StoreSelectorProps) 
                     </div>
                   </div>
                   <div className="flex items-center gap-1 text-slate-400 shrink-0" aria-hidden>
-                    {delivers && <Bike className="w-3.5 h-3.5" title="Delivers" />}
+                    {delivers && <span title="Delivers"><Bike className="w-3.5 h-3.5" /></span>}
                     {(store.fulfillment_modes || []).includes("pickup") && (
-                      <ShoppingBag className="w-3.5 h-3.5" title="Pickup" />
+                      <span title="Pickup"><ShoppingBag className="w-3.5 h-3.5" /></span>
                     )}
                   </div>
                   {isSelected && <Check className="w-4 h-4 text-teal-700 shrink-0" />}

@@ -36,6 +36,7 @@ class Settings:
         self.jwt_algorithm: str = os.getenv("JWT_ALGORITHM", "HS256")
         self.jwt_ttl_hours: int = int(os.getenv("JWT_TTL_HOURS", "12"))
         self.otp_dev_mode: bool = os.getenv("OTP_DEV_MODE", "true").lower() in ("true", "1", "yes")
+        self.bypass_customer_otp: bool = os.getenv("BYPASS_CUSTOMER_OTP", "true").lower() in ("true", "1", "yes")
 
         # Tenancy & Platform Flags
         self.auto_approve_tenants: bool = os.getenv("AUTO_APPROVE_TENANTS", "true").lower() in ("true", "1", "yes")

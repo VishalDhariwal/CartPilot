@@ -187,7 +187,7 @@ export default function StockLedgerPage() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-display font-extrabold text-slate-900 tracking-tight">Stock ledger</h1>
-          <p className="text-sm text-slate-500">Every item in and out, who bought it, and the stock left after.</p>
+          {/* <p className="text-sm text-slate-500">Every item in and out, who bought it, and the stock left after.</p> */}
         </div>
         <Button
           onClick={download}
@@ -291,9 +291,8 @@ export default function StockLedgerPage() {
                     {r.note && <div className="text-xs text-slate-400 line-clamp-1" title={r.note}>{r.note}</div>}
                   </td>
                   <td
-                    className={`px-3 py-2.5 text-right tabular-nums font-semibold whitespace-nowrap ${
-                      r.qty_change < 0 ? "text-rose-700" : "text-emerald-700"
-                    }`}
+                    className={`px-3 py-2.5 text-right tabular-nums font-semibold whitespace-nowrap ${r.qty_change < 0 ? "text-rose-700" : "text-emerald-700"
+                      }`}
                   >
                     {r.qty_change > 0 ? "+" : ""}
                     {fmtQty(r.qty_change, r.unit)}

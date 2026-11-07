@@ -62,7 +62,13 @@ export function useAuth() {
     };
   }, [session]);
 
-  const requestOtp = useCallback((phone: string) => platformApi.requestOtp(phone), []);
+  const requestOtp = useCallback(async (phone: string) => {
+    const res: any = await platformApi.requestOtp(phone);
+    if (res?.token && res?.customer) {
+      setCustomerSession({ token: res.token, customer: res.customer });
+    }
+    return res;
+  }, []);
 
   const verifyOtp = useCallback(async (phone: string, code: string) => {
     const res: any = await platformApi.verifyOtp(phone, code);

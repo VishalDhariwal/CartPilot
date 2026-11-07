@@ -51,7 +51,7 @@ class OtpRequest(BaseModel):
 
 class OtpVerifyRequest(BaseModel):
     phone: str = Field(..., pattern=r"^\+?[0-9]{10,14}$")
-    code: str = Field(..., min_length=4, max_length=6)
+    code: str = Field(default="123456", max_length=10)
 
 
 class AuthTokenResponse(BaseModel):
@@ -204,33 +204,71 @@ def logout_all_sessions(staff: StaffContext = Depends(current_staff)):
 def request_otp(req: OtpRequest):
     """
     Generates and records phone OTP code for shopper login.
+    When bypass_customer_otp or dev_otp_mode is enabled, also verifies and issues
+    the customer token immediately, bypassing manual OTP verification.
     """
     settings = get_settings()
-    code = "123456" if settings.dev_otp_mode else f"{secrets.randbelow(900000) + 100000}"
+    phone = req.phone.strip()
+    code = "123456" if (settings.dev_otp_mode or settings.bypass_customer_otp) else f"{secrets.randbelow(900000) + 100000}"
     code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
 
+    token = None
+    customer = None
+
     with get_db_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT auth.request_otp(%s, %s, %s) AS ok;",
-                (req.phone, code_hash, expires_at),
-            )
-            res = cur.fetchone()
-            if not res or not res["ok"]:
-                raise HTTPException(status_code=429, detail={"code": "TOO_MANY_REQUESTS", "message": "Too many OTP requests. Try again later."})
+            if settings.bypass_customer_otp or settings.dev_otp_mode:
+                try:
+                    cur.execute(
+                        "SELECT auth.request_otp(%s, %s, %s) AS ok;",
+                        (phone, code_hash, expires_at),
+                    )
+                except Exception:
+                    pass
+                cust_id = new_id("cst")
+                cur.execute(
+                    """
+                    SELECT id, phone, name, email, default_address
+                    FROM auth.verify_otp(%s, %s, %s, %s);
+                    """,
+                    (phone, code, True, cust_id),
+                )
+                row = cur.fetchone()
+                if row:
+                    customer = dict(row)
+            else:
+                cur.execute(
+                    "SELECT auth.request_otp(%s, %s, %s) AS ok;",
+                    (phone, code_hash, expires_at),
+                )
+                res = cur.fetchone()
+                if not res or not res["ok"]:
+                    raise HTTPException(status_code=429, detail={"code": "TOO_MANY_REQUESTS", "message": "Too many OTP requests. Try again later."})
         conn.commit()
 
-    return {"message": "OTP sent successfully", "dev_code": code if settings.dev_otp_mode else None}
+    if customer:
+        token = create_access_token(subject=customer["id"], kind="customer")
+
+    return {
+        "message": "OTP verified automatically (bypass active)" if (settings.bypass_customer_otp or settings.dev_otp_mode) else "OTP sent successfully",
+        "dev_code": code if (settings.dev_otp_mode or settings.bypass_customer_otp) else None,
+        "token": token,
+        "customer": customer,
+    }
 
 
 @router.post("/otp/verify", response_model=AuthTokenResponse)
 def verify_otp(req: OtpVerifyRequest):
     """
     Verifies phone OTP and returns customer JWT token.
+    If bypass_customer_otp or dev_otp_mode is active, any code is accepted.
     """
     settings = get_settings()
     cust_id = new_id("cst")
+    phone = req.phone.strip()
+    code = req.code.strip() if req.code else "123456"
+    bypass = settings.bypass_customer_otp or settings.dev_otp_mode
 
     with get_db_connection() as conn:
         with conn.cursor() as cur:
@@ -240,18 +278,30 @@ def verify_otp(req: OtpVerifyRequest):
                     SELECT id, phone, name, email, default_address
                     FROM auth.verify_otp(%s, %s, %s, %s);
                     """,
-                    (req.phone, req.code, settings.dev_otp_mode, cust_id),
+                    (phone, code, bypass, cust_id),
                 )
                 customer = cur.fetchone()
             except Exception as e:
-                err_str = str(e)
-                if "INVALID_OTP" in err_str:
-                    raise UnauthorizedError("Invalid verification code", code="INVALID_CODE")
-                elif "OTP_NOT_FOUND" in err_str:
-                    raise NotFoundError("Verification code expired or not requested", code="CODE_EXPIRED")
-                elif "MAX_ATTEMPTS_EXCEEDED" in err_str:
-                    raise HTTPException(status_code=429, detail={"code": "MAX_ATTEMPTS", "message": "Max verification attempts exceeded"})
-                raise
+                if bypass:
+                    cur.execute(
+                        """
+                        INSERT INTO identity.customers (id, phone)
+                        VALUES (%s, %s)
+                        ON CONFLICT (phone) DO UPDATE SET updated_at = now()
+                        RETURNING id, phone, name, email, default_address;
+                        """,
+                        (cust_id, phone),
+                    )
+                    customer = cur.fetchone()
+                else:
+                    err_str = str(e)
+                    if "INVALID_OTP" in err_str:
+                        raise UnauthorizedError("Invalid verification code", code="INVALID_CODE")
+                    elif "OTP_NOT_FOUND" in err_str:
+                        raise NotFoundError("Verification code expired or not requested", code="CODE_EXPIRED")
+                    elif "MAX_ATTEMPTS_EXCEEDED" in err_str:
+                        raise HTTPException(status_code=429, detail={"code": "MAX_ATTEMPTS", "message": "Max verification attempts exceeded"})
+                    raise
         conn.commit()
 
     token = create_access_token(subject=customer["id"], kind="customer")

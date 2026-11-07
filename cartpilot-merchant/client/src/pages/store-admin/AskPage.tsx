@@ -1669,7 +1669,7 @@ function TurnView({
                 ) : (
                   <span>
                     {turn.how?.row_count ?? 0} result{(turn.how?.row_count ?? 0) === 1 ? "" : "s"}
-                    {turn.how?.truncated ? " (truncated at 200)" : ""}
+                    {(turn.how as any)?.truncated ? " (truncated at 200)" : ""}
                   </span>
                 )}
                 {typeof turn.how?.duration_ms === "number" ? <span>· {turn.how.duration_ms} ms</span> : null}

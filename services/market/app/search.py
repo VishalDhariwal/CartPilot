@@ -1,4 +1,5 @@
 import json
+import logging
 import math
 import time
 import zoneinfo
@@ -7,6 +8,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from psycopg2.extras import RealDictCursor
 
 from cartpilot_common.errors import NotFoundError
+from cartpilot_common.typesense_client import search_typesense_listings
+from cartpilot_common.ai_search import generate_embedding
+
+logger = logging.getLogger("cartpilot.market.search")
 
 
 class SimpleTtlCache:
@@ -367,6 +372,226 @@ def get_store_profile_by_slug(conn, slug: str) -> Dict[str, Any]:
     }
 
 
+def search_marketplace_typesense(
+    *,
+    q: Optional[str] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    radius_km: Optional[float] = None,
+    store_slug: Optional[str] = None,
+    category_id: Optional[str] = None,
+    in_stock_only: bool = False,
+    sort: str = "relevance",
+    min_price_paise: Optional[int] = None,
+    max_price_paise: Optional[int] = None,
+    brands: Optional[List[str]] = None,
+    page: int = 1,
+    page_size: int = 24,
+) -> Optional[Dict[str, Any]]:
+    """
+    Ultra-low latency, in-memory fuzzy & vector search via Typesense.
+    Supports native Indian language scripts, Hinglish, typo tolerance, and intent queries.
+    """
+    clean_q = q.strip() if q else None
+
+    # Base filters
+    filters = ["visible:=true", "store_status:=live"]
+    if store_slug:
+        filters.append(f"store_slug:={store_slug}")
+    if category_id:
+        filters.append(f"category_id:={category_id}")
+    if in_stock_only:
+        filters.append("availability:!=[out_of_stock]")
+    if min_price_paise is not None:
+        filters.append(f"price_paise:>={min_price_paise}")
+    if max_price_paise is not None:
+        filters.append(f"price_paise:<={max_price_paise}")
+    if brands:
+        escaped_brands = [b.replace(",", "\\,") for b in brands]
+        filters.append(f"brand:=[{','.join(escaped_brands)}]")
+    if lat is not None and lng is not None and radius_km is not None and radius_km > 0:
+        filters.append(f"store_location:({lat}, {lng}, {radius_km} km)")
+
+    filter_by = " && ".join(filters)
+
+    # Sorting
+    if sort == "price_asc":
+        sort_by = "price_paise:asc"
+    elif sort == "price_desc":
+        sort_by = "price_paise:desc"
+    elif clean_q:
+        sort_by = "_text_match:desc,updated_at:desc"
+    else:
+        sort_by = "updated_at:desc"
+
+    search_params: Dict[str, Any] = {
+        "q": clean_q if clean_q else "*",
+        "query_by": "product_name,brand,category_name,tags_hi,tags_hinglish,tags_ta,tags_te,tags_mr,tags_bn,tags_gu,tags_kn,intent_keywords,description",
+        "query_by_weights": "5,4,3,4,4,3,3,3,3,3,3,3,2",
+        "prefix": "true",
+        "num_typos": "2",
+        "filter_by": filter_by,
+        "sort_by": sort_by,
+        "facet_by": "brand,category_id,category_name",
+        "max_facet_values": 30,
+        "page": page,
+        "per_page": page_size,
+    }
+
+    if not store_slug:
+        search_params["group_by"] = "product_id"
+        search_params["group_limit"] = 10
+
+    # Hybrid Search via Dense BGE-M3 Embeddings (when query is non-empty)
+    if clean_q:
+        try:
+            emb = generate_embedding(clean_q)
+            if emb:
+                search_params["vector_query"] = f"embedding:([{','.join(map(str, emb))}], k:100, alpha:0.6)"
+        except Exception as e:
+            logger.debug("Failed generating embedding for query '%s': %s", clean_q, e)
+
+    res = search_typesense_listings(search_params)
+    if not res or ("hits" not in res and "grouped_hits" not in res):
+        return None
+
+    # Process Facets
+    brand_facets = []
+    cat_map = {}
+    for fc in res.get("facet_counts", []):
+        fn = fc.get("field_name")
+        if fn == "brand":
+            brand_facets = [{"brand": c["value"], "cnt": c["count"]} for c in fc.get("counts", []) if c.get("value")]
+        elif fn == "category_id":
+            for c in fc.get("counts", []):
+                cat_map[c["value"]] = {"id": c["value"], "name": c["value"], "cnt": c["count"]}
+        elif fn == "category_name":
+            for c in fc.get("counts", []):
+                cname = c["value"]
+                # Match name if available
+                for k in cat_map:
+                    if k.endswith(cname.lower().replace(" ", "_").replace("&", "and")):
+                        cat_map[k]["name"] = cname
+
+    category_facets = list(cat_map.values())
+
+    # Build Items
+    items_out = []
+    if store_slug:
+        total_items = res.get("found", 0)
+        for hit in res.get("hits", []):
+            doc = hit["document"]
+            dist_km = None
+            loc = doc.get("store_location")
+            if lat is not None and lng is not None and loc and len(loc) == 2:
+                dist_km = haversine_distance_km(lat, lng, loc[0], loc[1])
+
+            items_out.append({
+                "product_id": doc["product_id"],
+                "product_name": doc["product_name"],
+                "name": doc["product_name"],
+                "brand": doc.get("brand"),
+                "category_id": doc["category_id"],
+                "category_name": doc["category_name"],
+                "image_url": doc.get("image_url"),
+                "unit": doc.get("unit", "piece"),
+                "price_paise": doc["price_paise"],
+                "mrp_paise": doc.get("mrp_paise"),
+                "availability": doc["availability"],
+                "store_id": doc["store_id"],
+                "store_slug": doc["store_slug"],
+                "store_name": doc["store_name"],
+                "distance_km": dist_km,
+                "best_store": {
+                    "id": doc["store_id"],
+                    "slug": doc["store_slug"],
+                    "name": doc["store_name"],
+                    "distance_km": dist_km,
+                },
+                "all_offers": [{
+                    "store_id": doc["store_id"],
+                    "store_slug": doc["store_slug"],
+                    "store_name": doc["store_name"],
+                    "price_paise": doc["price_paise"],
+                    "availability": doc["availability"],
+                    "distance_km": dist_km,
+                }],
+                "stores_count": 1,
+            })
+    else:
+        grouped = res.get("grouped_hits", [])
+        total_items = res.get("found", len(grouped))
+        for g in grouped:
+            hits = g.get("hits", [])
+            if not hits:
+                continue
+            primary_doc = hits[0]["document"]
+            all_offers = []
+            for h in hits:
+                d = h["document"]
+                dist_km = None
+                loc = d.get("store_location")
+                if lat is not None and lng is not None and loc and len(loc) == 2:
+                    dist_km = haversine_distance_km(lat, lng, loc[0], loc[1])
+                all_offers.append({
+                    "store_id": d["store_id"],
+                    "store_slug": d["store_slug"],
+                    "store_name": d["store_name"],
+                    "price_paise": d["price_paise"],
+                    "availability": d["availability"],
+                    "distance_km": dist_km,
+                })
+
+            best_dist = None
+            best_loc = primary_doc.get("store_location")
+            if lat is not None and lng is not None and best_loc and len(best_loc) == 2:
+                best_dist = haversine_distance_km(lat, lng, best_loc[0], best_loc[1])
+
+            items_out.append({
+                "product_id": primary_doc["product_id"],
+                "product_name": primary_doc["product_name"],
+                "name": primary_doc["product_name"],
+                "brand": primary_doc.get("brand"),
+                "category_id": primary_doc["category_id"],
+                "category_name": primary_doc["category_name"],
+                "image_url": primary_doc.get("image_url"),
+                "unit": primary_doc.get("unit", "piece"),
+                "price_paise": primary_doc["price_paise"],
+                "mrp_paise": primary_doc.get("mrp_paise"),
+                "availability": primary_doc["availability"],
+                "store_id": primary_doc["store_id"],
+                "store_slug": primary_doc["store_slug"],
+                "store_name": primary_doc["store_name"],
+                "distance_km": best_dist,
+                "best_store": {
+                    "id": primary_doc["store_id"],
+                    "slug": primary_doc["store_slug"],
+                    "name": primary_doc["store_name"],
+                    "distance_km": best_dist,
+                },
+                "all_offers": all_offers,
+                "stores_count": len(all_offers),
+            })
+
+    total_pages = math.ceil(total_items / page_size) if total_items else 0
+    return {
+        "items": items_out,
+        "total": total_items,
+        "page": page,
+        "page_size": page_size,
+        "pages": total_pages,
+        "facets": {
+            "brands": brand_facets,
+            "categories": category_facets,
+            "price_range": {
+                "min_paise": 0,
+                "max_paise": 0,
+            },
+        },
+        "search_engine": "typesense_hybrid"
+    }
+
+
 def search_marketplace(
     conn,
     *,
@@ -385,12 +610,36 @@ def search_marketplace(
     page_size: int = 24,
 ) -> Dict[str, Any]:
     """
-    Public search reading strictly from listing_search read model where visible = true.
+    Public search reading from Typesense RAM engine with PostgreSQL fallback.
     """
     cache_key = f"search:{q}:{lat}:{lng}:{radius_km}:{store_slug}:{category_id}:{in_stock_only}:{sort}:{min_price_paise}:{max_price_paise}:{brands}:{page}:{page_size}"
     cached = search_cache.get(cache_key)
     if cached is not None:
         return cached
+
+    # Attempt Typesense Hybrid & Fuzzy Search first
+    try:
+        ts_result = search_marketplace_typesense(
+            q=q,
+            lat=lat,
+            lng=lng,
+            radius_km=radius_km,
+            store_slug=store_slug,
+            category_id=category_id,
+            in_stock_only=in_stock_only,
+            sort=sort,
+            min_price_paise=min_price_paise,
+            max_price_paise=max_price_paise,
+            brands=brands,
+            page=page,
+            page_size=page_size,
+        )
+        if ts_result is not None and ts_result.get("total", 0) > 0:
+            search_cache.set(cache_key, ts_result)
+            return ts_result
+    except Exception as e:
+        logger.warning("Typesense search failed, falling back to PostgreSQL: %s", e)
+
 
     clean_q = q.strip() if q else None
 
@@ -528,6 +777,7 @@ def search_marketplace(
             items_out.append({
                 "product_id": r["product_id"],
                 "product_name": r["product_name"],
+                "name": r["product_name"],
                 "brand": r["brand"],
                 "category_id": r["category_id"],
                 "category_name": r["category_name"],
@@ -536,6 +786,10 @@ def search_marketplace(
                 "price_paise": r["price_paise"],
                 "mrp_paise": r["mrp_paise"],
                 "availability": r["availability"],
+                "store_id": r["store_id"],
+                "store_slug": r["store_slug"],
+                "store_name": r["store_name"],
+                "distance_km": None,
                 "best_store": {
                     "id": r["store_id"],
                     "slug": r["store_slug"],
@@ -682,6 +936,7 @@ def search_marketplace(
             items_out.append({
                 "product_id": pid,
                 "product_name": p["product_name"],
+                "name": p["product_name"],
                 "brand": p["brand"],
                 "category_id": p["category_id"],
                 "category_name": p["category_name"],
@@ -690,6 +945,10 @@ def search_marketplace(
                 "price_paise": p["price_paise"],
                 "mrp_paise": p["mrp_paise"],
                 "availability": p["availability"],
+                "store_id": p["store_id"],
+                "store_slug": p["store_slug"],
+                "store_name": p["store_name"],
+                "distance_km": best_dist,
                 "best_store": {
                     "id": p["store_id"],
                     "slug": p["store_slug"],
@@ -775,24 +1034,51 @@ def suggest_autocomplete(
     pattern = f"%{clean_q}%"
     results: List[Dict[str, Any]] = []
 
+    # 1. Product suggestions via Typesense Fast Prefix & Multilingual Match
+    try:
+        ts_params = {
+            "q": clean_q,
+            "query_by": "product_name,tags_hi,tags_hinglish,tags_ta,tags_te,tags_mr,tags_bn,tags_gu,tags_kn,brand",
+            "prefix": "true",
+            "num_typos": "2",
+            "filter_by": "visible:=true && store_status:=live",
+            "per_page": 4,
+        }
+        ts_res = search_typesense_listings(ts_params)
+        seen_pids = set()
+        for hit in ts_res.get("hits", []):
+            doc = hit["document"]
+            pid = doc["product_id"]
+            if pid not in seen_pids:
+                seen_pids.add(pid)
+                results.append({
+                    "type": "product",
+                    "label": doc["product_name"],
+                    "id_or_slug": pid,
+                })
+    except Exception as e:
+        logger.debug("Typesense autocomplete fallback: %s", e)
+
     with conn.cursor() as cur:
-        # 1. Product suggestions (max 4)
-        cur.execute(
-            """
-            SELECT DISTINCT product_id, product_name
-            FROM listing_search
-            WHERE visible = true AND store_status = 'live' AND product_name ILIKE %s
-            ORDER BY product_name ASC
-            LIMIT 4;
-            """,
-            (pattern,)
-        )
-        for r in cur.fetchall():
-            results.append({
-                "type": "product",
-                "label": r["product_name"],
-                "id_or_slug": r["product_id"],
-            })
+        # Fallback to SQL if Typesense had no product matches
+        if not results:
+            cur.execute(
+                """
+                SELECT DISTINCT product_id, product_name
+                FROM listing_search
+                WHERE visible = true AND store_status = 'live' AND product_name ILIKE %s
+                ORDER BY product_name ASC
+                LIMIT 4;
+                """,
+                (pattern,)
+            )
+            for r in cur.fetchall():
+                results.append({
+                    "type": "product",
+                    "label": r["product_name"],
+                    "id_or_slug": r["product_id"],
+                })
+
 
         # 2. Brand suggestions (max 2)
         cur.execute(

@@ -55,7 +55,7 @@ interface IssueItem {
   created_at: string;
 }
 
-const POLL_MS = 8000;
+const POLL_MS = 3000;
 const NEW_HIGHLIGHT_MS = 20000;
 
 const isOrderReady = (s: string) =>
@@ -154,11 +154,23 @@ export default function StoreOrdersBoard() {
     try {
       const res = await platformApi.getStoreOrders(storeId, { tab: "active" });
       const list: StoreOrder[] = res.orders || [];
-      // highlight orders that weren't on the board at the last refresh
+      // highlight and notify orders that weren't on the board at the last refresh
       if (knownIds.current) {
-        const fresh = list.filter((o) => !knownIds.current!.has(o.id)).map((o) => o.id);
-        if (fresh.length) {
+        const freshOrders = list.filter((o) => !knownIds.current!.has(o.id));
+        if (freshOrders.length) {
+          const fresh = freshOrders.map((o) => o.id);
           setNewIds((prev) => new Set(Array.from(prev).concat(fresh)));
+          // Floating notification on the right side that automatically disappears in 5 seconds
+          freshOrders.forEach((fo) => {
+            toast.success(
+              `🛎 New Order #${fo.short_code || fo.id.slice(-4).toUpperCase()} · ${rupees(fo.total_paise)}`,
+              {
+                description: `${fo.customer_name || "Customer"} · ${fo.fulfillment === "pickup" ? "Store Pickup" : "Delivery"} (${fo.items?.length || 1} items)`,
+                duration: 5000,
+                position: "top-right",
+              }
+            );
+          });
           setTimeout(
             () => setNewIds((prev) => new Set(Array.from(prev).filter((id) => !fresh.includes(id)))),
             NEW_HIGHLIGHT_MS
@@ -246,6 +258,31 @@ export default function StoreOrdersBoard() {
       loadActive(false);
     }
   }, [waitingCount, loadActive]);
+
+  // Real-time order synchronization from buyer checkout
+  useEffect(() => {
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel("cartpilot_orders_channel");
+      channel.onmessage = (event) => {
+        if (event.data?.type === "NEW_ORDER") {
+          loadActive(false);
+          refreshInbox();
+        }
+      };
+    } catch {}
+
+    const handleLocalOrderPlaced = () => {
+      loadActive(false);
+      refreshInbox();
+    };
+    window.addEventListener("cartpilot-order-placed", handleLocalOrderPlaced);
+
+    return () => {
+      channel?.close();
+      window.removeEventListener("cartpilot-order-placed", handleLocalOrderPlaced);
+    };
+  }, [loadActive, refreshInbox]);
 
   // keep "7 min ago" labels ticking
   useEffect(() => {
@@ -388,8 +425,7 @@ export default function StoreOrdersBoard() {
         .filter(matches)
         .sort(
           (a, b) =>
-            stageRank(a.status) - stageRank(b.status) ||
-            new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+            new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
         ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [orders, q, stageFilter]
@@ -429,13 +465,13 @@ export default function StoreOrdersBoard() {
             <h1 className="text-2xl font-display font-extrabold text-slate-900 tracking-tight leading-none">
               Live Orders
             </h1>
-            <p className="text-xs text-slate-600 mt-1 flex items-center gap-1.5 font-medium">
+            {/* <p className="text-xs text-slate-600 mt-1 flex items-center gap-1.5 font-medium">
               <span>
                 {secondsAgo === null ? "Connecting…" : secondsAgo < 5 ? "Synced just now" : `Synced ${secondsAgo}s ago`}
               </span>
               <span className="text-slate-300">·</span>
               <span>Incoming customer orders ring & appear automatically</span>
-            </p>
+            </p> */}
           </div>
         </div>
 
@@ -446,47 +482,42 @@ export default function StoreOrdersBoard() {
             <button
               type="button"
               onClick={() => setStageFilter(null)}
-              className={`px-3 py-1.5 rounded-lg transition-all ${
-                stageFilter === null
+              className={`px-3 py-1.5 rounded-lg transition-all ${stageFilter === null
                   ? "bg-white text-slate-900 shadow-xs font-bold"
                   : "text-slate-600 hover:text-slate-900"
-              }`}
+                }`}
             >
               All ({orders.length})
             </button>
             <button
               type="button"
               onClick={() => setStageFilter((f) => (f === "new" ? null : "new"))}
-              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all ${
-                stageFilter === "new"
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all ${stageFilter === "new"
                   ? "bg-amber-600 text-white shadow-xs font-bold"
                   : counts.new > 0
-                  ? "text-amber-800 bg-amber-50 hover:bg-amber-100"
-                  : "text-slate-500 hover:text-slate-700"
-              }`}
+                    ? "text-amber-800 bg-amber-50 hover:bg-amber-100"
+                    : "text-slate-500 hover:text-slate-700"
+                }`}
             >
               <span
-                className={`w-2 h-2 rounded-full ${
-                  stageFilter === "new" ? "bg-white" : counts.new > 0 ? "bg-amber-500" : "bg-slate-300"
-                }`}
+                className={`w-2 h-2 rounded-full ${stageFilter === "new" ? "bg-white" : counts.new > 0 ? "bg-amber-500" : "bg-slate-300"
+                  }`}
               />
               <span>{counts.new} new</span>
             </button>
             <button
               type="button"
               onClick={() => setStageFilter((f) => (f === "ready" ? null : "ready"))}
-              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all ${
-                stageFilter === "ready"
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all ${stageFilter === "ready"
                   ? "bg-emerald-600 text-white shadow-xs font-bold"
                   : counts.ready > 0
-                  ? "text-emerald-800 bg-emerald-50 hover:bg-emerald-100"
-                  : "text-slate-500 hover:text-slate-700"
-              }`}
+                    ? "text-emerald-800 bg-emerald-50 hover:bg-emerald-100"
+                    : "text-slate-500 hover:text-slate-700"
+                }`}
             >
               <span
-                className={`w-2 h-2 rounded-full ${
-                  stageFilter === "ready" ? "bg-white" : counts.ready > 0 ? "bg-emerald-500" : "bg-slate-300"
-                }`}
+                className={`w-2 h-2 rounded-full ${stageFilter === "ready" ? "bg-white" : counts.ready > 0 ? "bg-emerald-500" : "bg-slate-300"
+                  }`}
               />
               <span>{counts.ready} ready</span>
             </button>
@@ -519,79 +550,6 @@ export default function StoreOrdersBoard() {
           </div>
         </div>
       </div>
-
-      {/* Customer problems (only when there are active issues) */}
-      {issues.length > 0 && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-2.5 shadow-2xs">
-          <div className="flex items-center gap-2 text-sm font-bold text-amber-900">
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
-            <span>
-              {issues.length} customer problem{issues.length > 1 ? "s" : ""} requiring attention
-            </span>
-          </div>
-          {issues.map((iss) => (
-            <div
-              key={iss.id}
-              className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 bg-white rounded-xl border border-amber-100/90 px-3.5 py-2.5 shadow-2xs"
-            >
-              <div className="flex-1 min-w-0 text-sm">
-                <span className="font-mono font-bold text-slate-900 mr-2 tabular-nums">
-                  #{iss.short_code || iss.order_id.slice(-4).toUpperCase()}
-                </span>
-                <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 mr-2">
-                  {ISSUE_KIND[iss.kind] || "Problem"}
-                </span>
-                {iss.status === "in_progress" && (
-                  <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 mr-2">
-                    In Progress
-                  </span>
-                )}
-                <span className="font-semibold text-slate-800">{iss.customer_name || "Customer"}</span>
-                <span className="text-slate-600"> · {iss.message}</span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {iss.customer_phone && (
-                  <>
-                    <a
-                      href={`tel:${iss.customer_phone}`}
-                      className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs transition-colors"
-                    >
-                      <Phone className="w-3.5 h-3.5 text-slate-500" /> Call
-                    </a>
-                    <a
-                      href={`https://wa.me/${waNumber(iss.customer_phone)}?text=${encodeURIComponent(
-                        `Namaste ${iss.customer_name || ""}, this is ${storeName} regarding your order #${iss.short_code || ""}.`
-                      )}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 shadow-2xs transition-colors"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5 text-emerald-600" /> WhatsApp
-                    </a>
-                  </>
-                )}
-                {iss.status === "open" && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-8 text-xs font-semibold"
-                    onClick={() => startIssue(iss)}
-                  >
-                    Start
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  className="h-8 text-xs bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg shadow-2xs"
-                  onClick={() => setResolving(iss)}
-                >
-                  Resolve
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
 
       {/* The Live Queue Table */}
       {loading ? (
@@ -665,8 +623,8 @@ export default function StoreOrdersBoard() {
                     phoneRaw && phoneRaw.length === 10
                       ? `91${phoneRaw}`
                       : phoneRaw && phoneRaw.length === 12 && phoneRaw.startsWith("91")
-                      ? phoneRaw
-                      : "";
+                        ? phoneRaw
+                        : "";
                   const itemCount = o.items?.length || 0;
 
                   const isPending =
@@ -678,9 +636,8 @@ export default function StoreOrdersBoard() {
                     <tr
                       key={o.id}
                       onClick={() => setSelectedOrder(o)}
-                      className={`hover:bg-slate-50/80 cursor-pointer transition-colors group ${
-                        isNew ? "bg-amber-50/50" : ""
-                      }`}
+                      className={`hover:bg-slate-50/80 cursor-pointer transition-colors group ${isNew ? "bg-amber-50/50" : ""
+                        }`}
                     >
                       {/* Order */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
@@ -700,11 +657,10 @@ export default function StoreOrdersBoard() {
                       {/* Type */}
                       <td className="py-3.5 px-3 whitespace-nowrap">
                         <span
-                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-md inline-flex items-center gap-1 border ${
-                            (o.fulfillment_type || (o as any).fulfillment) === "delivery"
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-md inline-flex items-center gap-1 border ${(o.fulfillment_type || (o as any).fulfillment) === "delivery"
                               ? "bg-indigo-50 text-indigo-700 border-indigo-200"
                               : "bg-slate-100 text-slate-700 border-slate-200"
-                          }`}
+                            }`}
                         >
                           {(o.fulfillment_type || (o as any).fulfillment) === "delivery" ? (
                             <>
@@ -938,8 +894,8 @@ export default function StoreOrdersBoard() {
                       phoneRaw && phoneRaw.length === 10
                         ? `91${phoneRaw}`
                         : phoneRaw && phoneRaw.length === 12 && phoneRaw.startsWith("91")
-                        ? phoneRaw
-                        : "";
+                          ? phoneRaw
+                          : "";
                     const itemCount = o.items?.length || 0;
 
                     return (
@@ -958,11 +914,10 @@ export default function StoreOrdersBoard() {
                         {/* Type */}
                         <td className="py-3.5 px-3 whitespace-nowrap">
                           <span
-                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-md inline-flex items-center gap-1 border ${
-                              (o.fulfillment_type || (o as any).fulfillment) === "delivery"
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-md inline-flex items-center gap-1 border ${(o.fulfillment_type || (o as any).fulfillment) === "delivery"
                                 ? "bg-indigo-50 text-indigo-700 border-indigo-200"
                                 : "bg-slate-100 text-slate-700 border-slate-200"
-                            }`}
+                              }`}
                           >
                             {(o.fulfillment_type || (o as any).fulfillment) === "delivery" ? (
                               <>
@@ -1137,11 +1092,10 @@ export default function StoreOrdersBoard() {
                       key={mode}
                       type="button"
                       onClick={() => setQuickCollectedMode(mode)}
-                      className={`h-9 rounded-lg font-bold text-xs uppercase border transition-all ${
-                        quickCollectedMode === mode
+                      className={`h-9 rounded-lg font-bold text-xs uppercase border transition-all ${quickCollectedMode === mode
                           ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
                           : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                      }`}
+                        }`}
                     >
                       {mode}
                     </button>
@@ -1224,11 +1178,10 @@ export default function StoreOrdersBoard() {
                   key={v}
                   type="button"
                   onClick={() => setResolution(v)}
-                  className={`h-8 px-3 rounded-full text-xs font-semibold border transition-all ${
-                    resolution === v
+                  className={`h-8 px-3 rounded-full text-xs font-semibold border transition-all ${resolution === v
                       ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
                       : "border-slate-200 text-slate-700 bg-white hover:bg-slate-50"
-                  }`}
+                    }`}
                 >
                   {label}
                 </button>

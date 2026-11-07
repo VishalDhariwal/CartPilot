@@ -196,6 +196,20 @@ export const platformApi = {
       body: JSON.stringify(data),
     });
   },
+  async getProductMultilingualTags(storeId: string, productId: string) {
+    return apiRequest(`/api/stores/${storeId}/products/${productId}/multilingual-tags`);
+  },
+  async updateProductMultilingualTags(storeId: string, productId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/products/${productId}/multilingual-tags`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+  },
+  async generateProductMultilingualTags(storeId: string, productId: string) {
+    return apiRequest(`/api/stores/${storeId}/products/${productId}/multilingual-tags/generate`, {
+      method: "POST",
+    });
+  },
 
   // Catalog Import
   async uploadCsv(storeId: string, file: File) {

@@ -450,9 +450,9 @@ export default function SalesPage() {
             <TrendingUp className="w-7 h-7 text-emerald-600" />
             Sales & Transactions
           </h1>
-          <p className="text-sm text-slate-500 mt-0.5">
+          {/* <p className="text-sm text-slate-500 mt-0.5">
             Real-time counter and online sales, payment modes, interactive velocity graphs, and bill history.
-          </p>
+          </p> */}
         </div>
 
         <div className="flex items-center gap-2.5">
@@ -572,11 +572,11 @@ export default function SalesPage() {
                 Sales Velocity & Trend
               </h2>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
+            {/* <p className="text-xs text-slate-500 mt-0.5">
               {salesRange === "today"
                 ? "Hourly distribution of today's sales and order velocity"
                 : `Daily timeline progression across ${chartData.length} recorded intervals`}
-            </p>
+            </p> */}
           </div>
 
           {/* Metric Selector Pills */}
@@ -585,11 +585,10 @@ export default function SalesPage() {
               <button
                 type="button"
                 onClick={() => setChartMetric("net_sales")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
-                  chartMetric === "net_sales"
-                    ? "bg-white text-emerald-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${chartMetric === "net_sales"
+                  ? "bg-white text-emerald-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+                  }`}
               >
                 <TrendingUp className="w-3.5 h-3.5" />
                 Net Sales
@@ -598,11 +597,10 @@ export default function SalesPage() {
               <button
                 type="button"
                 onClick={() => setChartMetric("channels")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
-                  chartMetric === "channels"
-                    ? "bg-white text-violet-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${chartMetric === "channels"
+                  ? "bg-white text-violet-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+                  }`}
               >
                 <Layers className="w-3.5 h-3.5" />
                 Counter vs Online
@@ -611,11 +609,10 @@ export default function SalesPage() {
               <button
                 type="button"
                 onClick={() => setChartMetric("payments")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
-                  chartMetric === "payments"
-                    ? "bg-white text-indigo-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${chartMetric === "payments"
+                  ? "bg-white text-indigo-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+                  }`}
               >
                 <CreditCard className="w-3.5 h-3.5" />
                 Payment Modes
@@ -624,11 +621,10 @@ export default function SalesPage() {
               <button
                 type="button"
                 onClick={() => setChartMetric("volume")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
-                  chartMetric === "volume"
-                    ? "bg-white text-blue-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${chartMetric === "volume"
+                  ? "bg-white text-blue-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+                  }`}
               >
                 <Receipt className="w-3.5 h-3.5" />
                 Bills Count
@@ -641,9 +637,8 @@ export default function SalesPage() {
                 type="button"
                 title="Area with gradient fill"
                 onClick={() => setChartStyle("area")}
-                className={`px-2.5 py-1.5 rounded-lg font-bold transition-all ${
-                  chartStyle === "area" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
-                }`}
+                className={`px-2.5 py-1.5 rounded-lg font-bold transition-all ${chartStyle === "area" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
+                  }`}
               >
                 Area
               </button>
@@ -651,9 +646,8 @@ export default function SalesPage() {
                 type="button"
                 title="Clean minimal line"
                 onClick={() => setChartStyle("line")}
-                className={`px-2.5 py-1.5 rounded-lg font-bold transition-all ${
-                  chartStyle === "line" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
-                }`}
+                className={`px-2.5 py-1.5 rounded-lg font-bold transition-all ${chartStyle === "line" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
+                  }`}
               >
                 Line
               </button>
@@ -934,14 +928,14 @@ export default function SalesPage() {
               Top 10 Items by Revenue
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Visual revenue breakdown of the best-selling products ·{" "}
+              {/* Visual revenue breakdown of the best-selling products ·{" "} */}
               {topItemsRange === "7d"
                 ? "Last 7 Days"
                 : topItemsRange === "1m"
-                ? "Last 1 Month"
-                : topItemsRange === "3m"
-                ? "Last 3 Months"
-                : "Last 1 Year"}
+                  ? "Last 1 Month"
+                  : topItemsRange === "3m"
+                    ? "Last 3 Months"
+                    : "Last 1 Year"}
             </p>
           </div>
 
@@ -967,11 +961,10 @@ export default function SalesPage() {
                   key={tab.key}
                   type="button"
                   onClick={() => setTopItemsRange(tab.key as any)}
-                  className={`px-3 py-1.5 rounded-lg transition-all ${
-                    topItemsRange === tab.key
-                      ? "bg-white text-slate-900 shadow-xs font-bold"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
+                  className={`px-3 py-1.5 rounded-lg transition-all ${topItemsRange === tab.key
+                    ? "bg-white text-slate-900 shadow-xs font-bold"
+                    : "text-slate-600 hover:text-slate-900"
+                    }`}
                 >
                   {tab.label}
                 </button>
@@ -1014,8 +1007,8 @@ export default function SalesPage() {
                       v >= 100000
                         ? `₹${(v / 100000).toFixed(1)}L`
                         : v >= 1000
-                        ? `₹${Math.round(v / 1000)}k`
-                        : `₹${v}`
+                          ? `₹${Math.round(v / 1000)}k`
+                          : `₹${v}`
                     }
                   />
                   <YAxis
@@ -1040,12 +1033,12 @@ export default function SalesPage() {
                           index === 0
                             ? "#0f172a"
                             : index === 1
-                            ? "#1e293b"
-                            : index === 2
-                            ? "#334155"
-                            : index < 5
-                            ? "#475569"
-                            : "#64748b"
+                              ? "#1e293b"
+                              : index === 2
+                                ? "#334155"
+                                : index < 5
+                                  ? "#475569"
+                                  : "#64748b"
                         }
                       />
                     ))}
@@ -1063,15 +1056,14 @@ export default function SalesPage() {
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span
-                      className={`w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
-                        it.rank === 1
-                          ? "bg-slate-900 text-white font-mono"
-                          : it.rank === 2
+                      className={`w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${it.rank === 1
+                        ? "bg-slate-900 text-white font-mono"
+                        : it.rank === 2
                           ? "bg-slate-800 text-white font-mono"
                           : it.rank === 3
-                          ? "bg-slate-700 text-white font-mono"
-                          : "bg-slate-100 text-slate-600 font-mono"
-                      }`}
+                            ? "bg-slate-700 text-white font-mono"
+                            : "bg-slate-100 text-slate-600 font-mono"
+                        }`}
                     >
                       {it.rank}
                     </span>
@@ -1114,7 +1106,7 @@ export default function SalesPage() {
                 <Calendar className="w-4 h-4 text-blue-600" />
                 Daily Sales Breakdown
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">Counter and online revenue distribution per day</p>
+              {/* <p className="text-xs text-slate-500 mt-0.5">Counter and online revenue distribution per day</p> */}
             </div>
             <span className="text-xs font-semibold text-slate-400">{byDay.length} days</span>
           </div>
@@ -1161,9 +1153,9 @@ export default function SalesPage() {
               <Receipt className="w-4 h-4 text-emerald-600" />
               Recent Bills & Transactions
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
+            {/* <p className="text-xs text-slate-500 mt-0.5">
               Click any bill to view complete itemized receipt, taxes, and payment confirmation.
-            </p>
+            </p> */}
           </div>
 
           <div className="flex items-center gap-3">
@@ -1216,11 +1208,11 @@ export default function SalesPage() {
                   const timeStr = sale.sold_at || sale.created_at;
                   const dateFormatted = timeStr
                     ? new Date(timeStr).toLocaleString("en-IN", {
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
                     : "—";
 
                   const itemsCount = sale.items?.length || 0;

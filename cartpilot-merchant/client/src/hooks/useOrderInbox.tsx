@@ -178,9 +178,10 @@ export function OrderInboxProvider({
 
         for (const ord of newOrdersToAlert) {
           const phoneClean = ord.customer_phone.replace(/\D/g, "");
-          toast(`🛎 New order #${ord.short_code} · ${rupees(ord.total_paise)}`, {
+          toast.success(`🛎 New order #${ord.short_code} · ${rupees(ord.total_paise)}`, {
             description: `${ord.customer_name || "Customer"} · ${ord.fulfillment === "pickup" ? "Store Pickup" : "Delivery"} (${ord.item_count} items)`,
-            duration: 8000,
+            duration: 5000,
+            position: "top-right",
             action: {
               label: "Open",
               onClick: () => setLocation("/store-admin/orders?tab=new"),

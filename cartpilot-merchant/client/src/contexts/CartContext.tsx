@@ -101,6 +101,30 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
   }, [cart, isAuthenticated]);
 
+  // Auto-repair missing storeSlug in existing cart (e.g., from older sessions)
+  useEffect(() => {
+    if (cart && (!cart.storeSlug || cart.storeSlug === "undefined") && cart.items.length > 0) {
+      fetch(`/api/market/products/${cart.items[0].productId}`)
+        .then((r) => r.json())
+        .then((data) => {
+          const offer = data?.offers?.[0];
+          if (offer?.store_slug) {
+            setCart((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    storeSlug: offer.store_slug,
+                    storeName: prev.storeName || offer.store_name || "Local Store",
+                    storeId: prev.storeId || offer.store_id,
+                  }
+                : null
+            );
+          }
+        })
+        .catch(() => {});
+    }
+  }, [cart]);
+
   const promptLogin = () => {
     toast.error("Please log in to add items to your cart");
     const current = window.location.pathname + window.location.search;
@@ -108,7 +132,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addToCart = (
-    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
+    store: { slug?: string; store_slug?: string; name?: string; store_name?: string; id?: string; store_id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     item: Omit<CartItem, "qty">,
     qty = 1
   ) => {
@@ -117,12 +141,16 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       return { conflict: false, unauthenticated: true };
     }
 
+    const targetSlug = store.slug || store.store_slug || "";
+    const targetName = store.name || store.store_name || "Store";
+    const targetId = store.id || store.store_id;
+
     // Check single-store restriction (§9.1)
-    if (cart && cart.items.length > 0 && cart.storeSlug !== store.slug) {
+    if (cart && cart.items.length > 0 && cart.storeSlug && targetSlug && cart.storeSlug !== targetSlug) {
       return {
         conflict: true,
         currentStore: cart.storeName,
-        newStore: store.name,
+        newStore: targetName,
       };
     }
 
@@ -142,9 +170,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
 
       return {
-        storeSlug: store.slug,
-        storeName: store.name,
-        storeId: store.id || prev?.storeId,
+        storeSlug: targetSlug || prev?.storeSlug || "",
+        storeName: targetName || prev?.storeName || "",
+        storeId: targetId || prev?.storeId,
         deliveryFeePaise: store.deliveryFeePaise !== undefined ? store.deliveryFeePaise : prev?.deliveryFeePaise ?? null, // null = no delivery, 0 = free
         minOrderPaise: store.minOrderPaise ?? prev?.minOrderPaise ?? 0,
         items: currentItems,
@@ -155,7 +183,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   };
 
   const clearAndAddToCart = (
-    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
+    store: { slug?: string; store_slug?: string; name?: string; store_name?: string; id?: string; store_id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     item: Omit<CartItem, "qty">,
     qty = 1
   ) => {
@@ -163,10 +191,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       promptLogin();
       return;
     }
+    const targetSlug = store.slug || store.store_slug || "";
+    const targetName = store.name || store.store_name || "Store";
+    const targetId = store.id || store.store_id;
+
     setCart({
-      storeSlug: store.slug,
-      storeName: store.name,
-      storeId: store.id,
+      storeSlug: targetSlug,
+      storeName: targetName,
+      storeId: targetId,
       deliveryFeePaise: store.deliveryFeePaise ?? null, // null = no delivery, 0 = free
       minOrderPaise: store.minOrderPaise ?? 0,
       items: [{ ...item, qty }],

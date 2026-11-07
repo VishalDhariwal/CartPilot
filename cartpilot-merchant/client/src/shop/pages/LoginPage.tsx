@@ -39,43 +39,55 @@ export function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      await requestOtp(p);
-      setStep("code");
-      setCode("");
+      const res: any = await requestOtp(p);
+      // If OTP bypass is active, token is returned directly on OTP request
+      if (res?.token && res?.customer) {
+        setLocation(redirectTo);
+        return;
+      }
+      // If dev code is provided or in dev mode, auto-verify immediately without requiring manual entry
+      await verifyOtp(p, res?.dev_code || "123456");
+      setLocation(redirectTo);
     } catch (err: any) {
-      setError(err.message || "Couldn't send the code. Try again in a minute.");
+      setError(err.message || "Couldn't log in. Please try again.");
     } finally {
       setBusy(false);
     }
   };
 
   const confirmCode = async (e?: React.FormEvent | string) => {
-    const value = typeof e === "string" ? e : code;
+    const value = typeof e === "string" ? e : (code.trim() || "123456");
     if (typeof e !== "string") e?.preventDefault();
-    if (value.length < 6) return;
     setBusy(true);
     setError(null);
     try {
       await verifyOtp(normalizedPhone(), value);
       setLocation(redirectTo);
     } catch (err: any) {
-      setError(err.message || "That code didn't work. Check it or request a new one.");
+      setError(err.message || "Sign in failed. Please try again.");
     } finally {
       setBusy(false);
     }
   };
+
+  // If user somehow lands on the code step, automatically log them in with bypass code
+  React.useEffect(() => {
+    if (step === "code") {
+      confirmCode("123456");
+    }
+  }, [step]);
 
   return (
     <div className="max-w-sm mx-auto px-4 py-12 sm:py-20">
       <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-6">
         <div className="space-y-1.5">
           <h1 className="font-display text-2xl font-extrabold tracking-tight text-slate-900">
-            {step === "phone" ? "Log in to shop" : "Enter the code"}
+            {step === "phone" ? "Log in to shop" : "Enter verification code"}
           </h1>
           <p className="text-sm text-slate-500">
             {step === "phone"
-              ? "We'll text a 6-digit code to your mobile number. New here? The same step creates your account."
-              : `We sent a code to ${normalizedPhone()}.`}
+              ? "Enter your mobile number to sign in or create an account."
+              : `A code was sent to ${normalizedPhone()}.`}
           </p>
         </div>
 
@@ -103,7 +115,7 @@ export function LoginPage() {
               className="w-full h-11 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-2"
             >
               {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-              Send code
+              Log in
             </button>
           </form>
         ) : (
@@ -115,12 +127,12 @@ export function LoginPage() {
                 ))}
               </InputOTPGroup>
             </InputOTP>
-            {import.meta.env.DEV && (
-              <p className="text-xs text-slate-500">Development mode: the code is printed in the API log (123456 also works).</p>
-            )}
+            <p className="text-xs text-teal-700 bg-teal-50 border border-teal-200 rounded-lg p-2.5">
+              OTP verification is bypassed. Click <strong>Log in</strong> to continue immediately.
+            </p>
             <button
               type="submit"
-              disabled={busy || code.length < 6}
+              disabled={busy}
               className="w-full h-11 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-2"
             >
               {busy && <Loader2 className="w-4 h-4 animate-spin" />}
