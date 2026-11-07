@@ -63,8 +63,14 @@ def list_store_ratings(
             cnt_row = cur.fetchone()
             total = (cnt_row["count"] if cnt_row else 0) or 0
 
+            import re, zlib
+            raw_prefix = (store_ctx.store or {}).get("name") or (store_ctx.store or {}).get("slug") or "ord"
+            words = re.sub(r'[^a-zA-Z0-9]', ' ', str(raw_prefix)).split()
+            store_prefix = "".join(w[0] for w in words).lower()[:4] if len(words) >= 2 else (words[0][:3].lower() if words else "ord")
+
             for r in rows:
-                r["short_code"] = r["order_full_id"][-4:].upper()
+                num = (zlib.crc32(r['order_full_id'].encode()) % 900000000) + 100000000
+                r["short_code"] = f"{store_prefix}_{num}"
                 if r.get("created_at"):
                     r["created_at"] = r["created_at"].isoformat()
                 if r.get("updated_at"):
@@ -158,8 +164,14 @@ def list_store_issues(
             rows = [dict(r) for r in cur.fetchall()]
 
             # Also fetch order items for each issue
+            import re, zlib
+            raw_prefix = (store_ctx.store or {}).get("name") or (store_ctx.store or {}).get("slug") or "ord"
+            words = re.sub(r'[^a-zA-Z0-9]', ' ', str(raw_prefix)).split()
+            store_prefix = "".join(w[0] for w in words).lower()[:4] if len(words) >= 2 else (words[0][:3].lower() if words else "ord")
+
             for r in rows:
-                r["short_code"] = r["order_full_id"][-4:].upper()
+                num = (zlib.crc32(r['order_full_id'].encode()) % 900000000) + 100000000
+                r["short_code"] = f"{store_prefix}_{num}"
                 if r.get("created_at"):
                     r["created_at"] = r["created_at"].isoformat()
                 if r.get("updated_at"):

@@ -100,10 +100,14 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
   };
 
   // Find active category name for sort bar tag
-  const activeCategoryObj = facets.categories.find(
+  const activeCategoryObj = (facets.categories || []).find(
     (c) => c.id === activeCategoryId
   );
-  const activeCategoryName = activeCategoryObj?.name;
+  const activeCategoryName =
+    activeCategoryObj?.name ||
+    (activeCategoryId
+      ? activeCategoryId.replace(/^cat_/, "").replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase())
+      : undefined);
 
   const handleBrandToggle = (brandName: string) => {
     const next = selectedBrands.includes(brandName)

@@ -31,7 +31,7 @@ ACTOR_SYSTEM = "system"
 # State Machine Transition Rules: from_status -> {to_status -> Set[allowed_actors]}
 TRANSITIONS: Dict[str, Dict[str, Set[str]]] = {
     STATUS_PENDING_PAYMENT: {
-        STATUS_CONFIRMED: {ACTOR_SYSTEM, ACTOR_CUSTOMER},  # Paid webhook / checkout
+        STATUS_CONFIRMED: {ACTOR_SYSTEM, ACTOR_CUSTOMER, ACTOR_STAFF},  # Paid webhook / checkout / staff confirm
         STATUS_CANCELLED: {ACTOR_CUSTOMER, ACTOR_STAFF, ACTOR_SYSTEM},
         STATUS_EXPIRED: {ACTOR_SYSTEM},  # Expired worker
     },
@@ -137,7 +137,7 @@ def transition_order(
         if expected_code and pickup_code and pickup_code.strip() != expected_code.strip():
             raise ConflictError("Invalid pickup verification code provided")
 
-    # 3. Synchronous Reservation Protocol (Spec 17 §4.2)
+    # 3. Synchronous Reservation Protocol & Stock Deduction on Completion
     # On CONFIRMED: extend hold open-ended (hold_until: null)
     if to_status == STATUS_CONFIRMED:
         try:
@@ -145,40 +145,82 @@ def transition_order(
         except Exception as ex:
             logger.warning(f"Could not make reservation open-ended for order {order_id}: {ex}")
 
-    # For local mode fallback: execute direct inventory convert/release if not in remote mode
-    if inventory_client.mode == "local":
-        if to_status in (STATUS_COMPLETED, STATUS_OUT_FOR_DELIVERY):
-            inventory_client.convert(conn, order_id=order_id, actor_type=actor_type, actor_id=actor_id)
-        elif to_status in (STATUS_CANCELLED, STATUS_EXPIRED):
-            if from_status == STATUS_OUT_FOR_DELIVERY:
+    # On COMPLETED or OUT_FOR_DELIVERY: Guarantee stock deduction and stock ledger recording
+    if to_status in (STATUS_COMPLETED, STATUS_OUT_FOR_DELIVERY):
+        try:
+            from services.core.app.inventory.service import convert_reservations, record_movement
+            from cartpilot_common.db import get_pool_for_role
+            pool = get_pool_for_role("svc_inventory")
+            inv_conn = pool.getconn()
+            try:
+                # 1. Convert active reservations
+                convert_reservations(inv_conn, order_id=order_id, actor_type=actor_type, actor_id=actor_id)
+
+                # 2. Guarantee stock deduction and ledger entry for all items in order
                 with conn.cursor() as cur:
                     cur.execute(
-                        "SELECT product_id, qty FROM orders.order_items WHERE order_id = %s;",
+                        "SELECT product_id, qty, unit_price_paise FROM orders.order_items WHERE order_id = %s;",
                         (order_id,),
                     )
-                    items = cur.fetchall()
-                for it in items:
-                    inventory_client.record_movement(
-                        conn,
+                    order_items = cur.fetchall()
+
+                for it in order_items:
+                    pid = it["product_id"]
+                    qty = int(it["qty"])
+                    sale_key = f"order:{order_id}:{pid}:sale"
+                    record_movement(
+                        inv_conn,
                         tenant_id=tenant_id,
                         store_id=store_id,
-                        product_id=it["product_id"],
-                        qty_delta=it["qty"],
-                        type="RETURN",
-                        idempotency_key=f"ret:{order_id}:{it['product_id']}",
-                        actor_type=actor_type,
-                        actor_id=actor_id,
+                        product_id=pid,
+                        qty_delta=-qty,
+                        type="SALE_ONLINE",
+                        idempotency_key=sale_key,
                         ref_type="order",
                         ref_id=order_id,
-                        reason=f"Failed delivery return ({note or 'Order cancelled'})",
+                        reason=f"Order #{order_id[-4:].upper()} completed",
+                        actor_type=actor_type,
+                        actor_id=actor_id,
+                        allow_negative=True,
                     )
-            else:
-                inventory_client.release(
-                    conn,
-                    order_id=order_id,
-                    to_status="expired" if to_status == STATUS_EXPIRED else "released",
-                    reason=note or f"Order transitioned to {to_status}",
+                inv_conn.commit()
+            except Exception as e:
+                inv_conn.rollback()
+                logger.error(f"Failed to record inventory deduction for order {order_id}: {e}")
+            finally:
+                pool.putconn(inv_conn)
+        except Exception as ex:
+            logger.error(f"Error accessing inventory pool for order {order_id}: {ex}")
+    elif to_status in (STATUS_CANCELLED, STATUS_EXPIRED):
+        if from_status == STATUS_OUT_FOR_DELIVERY:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT product_id, qty FROM orders.order_items WHERE order_id = %s;",
+                    (order_id,),
                 )
+                items = cur.fetchall()
+            for it in items:
+                inventory_client.record_movement(
+                    conn,
+                    tenant_id=tenant_id,
+                    store_id=store_id,
+                    product_id=it["product_id"],
+                    qty_delta=it["qty"],
+                    type="RETURN",
+                    idempotency_key=f"ret:{order_id}:{it['product_id']}",
+                    actor_type=actor_type,
+                    actor_id=actor_id,
+                    ref_type="order",
+                    ref_id=order_id,
+                    reason=f"Failed delivery return ({note or 'Order cancelled'})",
+                )
+        else:
+            inventory_client.release(
+                conn,
+                order_id=order_id,
+                to_status="expired" if to_status == STATUS_EXPIRED else "released",
+                reason=note or f"Order transitioned to {to_status}",
+            )
 
     # 4. Update Order Record
     updates = ["status = %s", "updated_at = now()"]

@@ -983,30 +983,38 @@ def list_marketplace_categories(
     lat: Optional[float] = None,
     lng: Optional[float] = None,
     radius_km: float = 25.0,
+    store_slug: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Returns category tree with visible in-stock product counts aggregated from listing_search.
     """
-    cache_key = f"categories:{lat}:{lng}:{radius_km}"
+    cache_key = f"categories:{lat}:{lng}:{radius_km}:{store_slug or 'all'}"
     cached = search_cache.get(cache_key)
     if cached is not None:
         return cached
 
+    query = """
+        SELECT 
+            ls.category_id AS id,
+            ls.category_name AS name,
+            NULL AS parent_id,
+            COUNT(DISTINCT ls.product_id) AS product_count
+        FROM listing_search ls
+        WHERE ls.visible = true AND ls.store_status = 'live' AND ls.availability != 'out_of_stock'
+    """
+    params: Dict[str, Any] = {}
+    if store_slug:
+        query += " AND ls.store_slug = %(store_slug)s "
+        params["store_slug"] = store_slug
+
+    query += """
+        GROUP BY ls.category_id, ls.category_name
+        HAVING COUNT(DISTINCT ls.product_id) > 0
+        ORDER BY product_count DESC, ls.category_name ASC;
+    """
+
     with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT 
-                ls.category_id AS id,
-                ls.category_name AS name,
-                NULL AS parent_id,
-                COUNT(DISTINCT ls.product_id) AS product_count
-            FROM listing_search ls
-            WHERE ls.visible = true AND ls.store_status = 'live' AND ls.availability != 'out_of_stock'
-            GROUP BY ls.category_id, ls.category_name
-            HAVING COUNT(DISTINCT ls.product_id) > 0
-            ORDER BY product_count DESC, ls.category_name ASC;
-            """
-        )
+        cur.execute(query, params)
         rows = [dict(r) for r in cur.fetchall()]
         search_cache.set(cache_key, rows)
         return rows

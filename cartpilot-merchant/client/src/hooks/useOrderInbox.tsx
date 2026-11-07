@@ -3,6 +3,7 @@ import { useLocation } from "wouter";
 import { toast } from "sonner";
 import { platformApi } from "@/lib/api/platform";
 import { rupees } from "@/lib/pricing";
+import { formatOrderDisplayId } from "@/lib/order";
 
 export interface LatestOrderSummary {
   id: string;
@@ -178,7 +179,8 @@ export function OrderInboxProvider({
 
         for (const ord of newOrdersToAlert) {
           const phoneClean = ord.customer_phone.replace(/\D/g, "");
-          toast.success(`🛎 New order #${ord.short_code} · ${rupees(ord.total_paise)}`, {
+          const uniformId = formatOrderDisplayId(ord);
+          toast.success(`🛎 New order ${uniformId} · ${rupees(ord.total_paise)}`, {
             description: `${ord.customer_name || "Customer"} · ${ord.fulfillment === "pickup" ? "Store Pickup" : "Delivery"} (${ord.item_count} items)`,
             duration: 5000,
             position: "top-right",

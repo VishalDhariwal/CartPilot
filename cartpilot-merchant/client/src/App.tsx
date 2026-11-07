@@ -43,6 +43,15 @@ import { AccountPage } from "./shop/pages/AccountPage";
 import { HelpPage } from "./shop/pages/HelpPage";
 import { NotFoundPage } from "./shop/pages/NotFoundPage";
 
+function AssistantPopupRedirect() {
+  const [, setLocation] = useLocation();
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("cartpilot-open-assistant"));
+    setLocation("/");
+  }, [setLocation]);
+  return null;
+}
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -150,8 +159,8 @@ function ShopRoutes() {
         <Route path="/market"><Redirect to="/" /></Route>
         <Route path="/buyer"><Redirect to="/" /></Route>
         <Route path="/buyer/*"><Redirect to="/" /></Route>
-        <Route path="/search">{() => <SearchPage />}</Route>
-        <Route path="/c/:categoryId">{(params) => <SearchPage categoryId={params.categoryId} />}</Route>
+        <Route path="/search" component={SearchPage} />
+        <Route path="/c/:categoryId" component={SearchPage} />
         <Route path="/p/:productId" component={ProductPage} />
         <Route path="/s/:slug" component={StorePage} />
         <Route path="/cart" component={CartPage} />
@@ -166,7 +175,7 @@ function ShopRoutes() {
             <OrdersListPage />
           </RequireCustomer>
         </Route>
-        <Route path="/assistant" component={AssistantPage} />
+        <Route path="/assistant" component={AssistantPopupRedirect} />
         <Route path="/login" component={LoginPage} />
         <Route path="/account">
           <RequireCustomer>

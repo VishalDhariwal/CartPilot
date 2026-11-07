@@ -70,11 +70,13 @@ export async function getCategories(params: {
   lat?: number;
   lng?: number;
   radius_km?: number;
+  store?: string;
 } = {}): Promise<{ categories: CategoryItem[]; count: number }> {
   const qs = new URLSearchParams();
   if (params.lat !== undefined) qs.set("lat", String(params.lat));
   if (params.lng !== undefined) qs.set("lng", String(params.lng));
   if (params.radius_km !== undefined) qs.set("radius_km", String(params.radius_km));
+  if (params.store) qs.set("store", params.store);
 
   return apiRequest(`/api/market/categories?${qs.toString()}`);
 }

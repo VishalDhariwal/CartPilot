@@ -20,6 +20,7 @@ import { createCheckoutOrder, confirmTestPayment, type CreateOrderPayload } from
 import { useCustomerAuth } from "../hooks/useCustomerAuth";
 import { formatINR } from "../lib/format";
 import { ImageWithFallback } from "../components/common/ImageWithFallback";
+import { formatOrderDisplayId } from "@/lib/order";
 import { toast } from "sonner";
 
 export function CheckoutPage() {
@@ -143,8 +144,8 @@ export function CheckoutPage() {
       }
 
       // Floating notification to the right side which automatically disappears in 5 seconds
-      const shortCode = (order as any).short_code || order.id.slice(-4).toUpperCase();
-      toast.success(`🎉 Order #${shortCode} Placed Successfully!`, {
+      const uniformOrderId = formatOrderDisplayId(order, cart.storeSlug || cart.storeName);
+      toast.success(`🎉 Order ${uniformOrderId} Placed Successfully!`, {
         description: `Total: ${formatINR((order.total_paise || totalPaise) / 100)}. Sent directly to store counter.`,
         duration: 5000,
         position: "top-right",
@@ -157,7 +158,7 @@ export function CheckoutPage() {
           type: "NEW_ORDER",
           orderId: order.id,
           storeId: order.store_id || cart.storeId,
-          shortCode,
+          shortCode: uniformOrderId,
           totalPaise: order.total_paise || totalPaise,
         });
         channel.close();

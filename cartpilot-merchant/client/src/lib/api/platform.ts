@@ -128,6 +128,9 @@ export const platformApi = {
   async getCustomerMe() {
     return apiRequest("/api/auth/me", { auth: "customer" });
   },
+  async customerLogin(data: { phone: string; password?: string; name?: string }) {
+    return apiRequest("/api/auth/customer/login", { method: "POST", body: JSON.stringify(data) });
+  },
   async requestOtp(phone: string) {
     return apiRequest("/api/auth/otp/request", { method: "POST", body: JSON.stringify({ phone }) });
   },

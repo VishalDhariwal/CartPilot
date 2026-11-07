@@ -396,22 +396,22 @@ export default function TodayPage() {
                     {item.phone ? (
                       <a
                         href={`tel:${item.phone}`}
-                        className="h-8 px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+                        className="h-8 px-3 rounded-lg bg-teal-700 hover:bg-teal-800 !text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-95"
                       >
-                        <Phone className="w-3.5 h-3.5" />
-                        Call customer
+                        <Phone className="w-3.5 h-3.5 !text-white" />
+                        <span className="!text-white">Call customer</span>
                       </a>
                     ) : item.link ? (
                       <Link
                         href={item.link}
-                        className={`h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 shadow-sm ${
+                        className={`h-8 px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-95 ${
                           isRed
-                            ? "bg-rose-600 hover:bg-rose-700 text-white"
-                            : "bg-slate-900 hover:bg-slate-800 text-white"
+                            ? "bg-rose-600 hover:bg-rose-700 !text-white"
+                            : "bg-teal-700 hover:bg-teal-800 !text-white"
                         }`}
                       >
-                        <span>{item.button_text || "Take action"}</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
+                        <span className="!text-white">{item.button_text || "Take action"}</span>
+                        <ArrowRight className="w-3.5 h-3.5 !text-white" />
                       </Link>
                     ) : null}
                   </div>

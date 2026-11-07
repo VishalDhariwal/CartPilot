@@ -36,6 +36,7 @@ import {
 import { STAGE, type StoreOrder } from "@/components/store-admin/orders/OrderCard";
 import { OrderDetailsDialog } from "@/components/store-admin/orders/OrderDetailsDialog";
 import { rupees } from "@/lib/pricing";
+import { formatOrderDisplayId } from "@/lib/order";
 
 /**
  * Live orders board: one high-density, real-time screen that shows every order
@@ -162,8 +163,9 @@ export default function StoreOrdersBoard() {
           setNewIds((prev) => new Set(Array.from(prev).concat(fresh)));
           // Floating notification on the right side that automatically disappears in 5 seconds
           freshOrders.forEach((fo) => {
+            const uniformId = formatOrderDisplayId(fo, storeName);
             toast.success(
-              `🛎 New Order #${fo.short_code || fo.id.slice(-4).toUpperCase()} · ${rupees(fo.total_paise)}`,
+              `🛎 New Order ${uniformId} · ${rupees(fo.total_paise)}`,
               {
                 description: `${fo.customer_name || "Customer"} · ${fo.fulfillment === "pickup" ? "Store Pickup" : "Delivery"} (${fo.items?.length || 1} items)`,
                 duration: 5000,
@@ -355,12 +357,13 @@ export default function StoreOrdersBoard() {
   const handleMarkOrderReady = async (o: StoreOrder) => {
     const isDelivery = (o.fulfillment_type || (o as any).fulfillment) === "delivery";
     const nextStatus = isDelivery ? "OUT_FOR_DELIVERY" : "READY_FOR_PICKUP";
+    const uniformId = formatOrderDisplayId(o, storeName);
     try {
       await handleTransition(o.id, nextStatus);
       toast.success(
         isDelivery
-          ? `Order #${o.short_code} is Out for Delivery!`
-          : `Order #${o.short_code} is Ready for Pickup! Customer notified.`
+          ? `Order ${uniformId} is Out for Delivery!`
+          : `Order ${uniformId} is Ready for Pickup! Customer notified.`
       );
     } catch {
       /* handled in handleTransition */
@@ -368,10 +371,11 @@ export default function StoreOrdersBoard() {
   };
 
   const handleMarkOrderFinished = async (o: StoreOrder) => {
+    const uniformId = formatOrderDisplayId(o, storeName);
     if (o.payment_status === "paid") {
       try {
         await handleTransition(o.id, "COMPLETED");
-        toast.success(`Order #${o.short_code} finished! Goods taken & paid.`);
+        toast.success(`Order ${uniformId} finished! Goods taken & paid.`);
       } catch {
         /* handled */
       }
@@ -384,12 +388,13 @@ export default function StoreOrdersBoard() {
   const confirmQuickFinish = async () => {
     if (!quickFinishOrder) return;
     setSubmittingFinish(true);
+    const uniformId = formatOrderDisplayId(quickFinishOrder, storeName);
     try {
       await handleTransition(quickFinishOrder.id, "COMPLETED", {
         collected_mode: quickFinishOrder.payment_status !== "paid" ? quickCollectedMode : undefined,
       });
       toast.success(
-        `Order #${quickFinishOrder.short_code} finished! Goods handed over & payment collected.`
+        `Order ${uniformId} finished! Goods handed over & payment collected.`
       );
       setQuickFinishOrder(null);
     } catch {
@@ -409,7 +414,8 @@ export default function StoreOrdersBoard() {
       if (stageFilter === "ready" && !ready) return false;
     }
     if (!q) return true;
-    const matchCode = (o.short_code || o.id || "").toLowerCase().includes(q);
+    const uniformId = formatOrderDisplayId(o, storeName).toLowerCase();
+    const matchCode = (uniformId || o.short_code || o.id || "").toLowerCase().includes(q);
     const matchName = (o.customer_name || "").toLowerCase().includes(q);
     const orderPhone = (o.customer_phone || "").replace(/\D/g, "");
     const matchPhone = cleanDigits ? orderPhone.includes(cleanDigits) : false;
@@ -649,7 +655,7 @@ export default function StoreOrdersBoard() {
                             </span>
                           )}
                           <span className="font-mono text-sm font-bold text-slate-900 group-hover:text-indigo-600 transition-colors tabular-nums">
-                            #{o.short_code}
+                            {formatOrderDisplayId(o, storeName)}
                           </span>
                         </div>
                       </td>
@@ -698,7 +704,7 @@ export default function StoreOrdersBoard() {
                               </a>
                               <a
                                 href={`https://wa.me/${phoneClean}?text=${encodeURIComponent(
-                                  `Namaste ${o.customer_name || ""}, update on your order #${o.short_code} from ${storeName}.`
+                                  `Namaste ${o.customer_name || ""}, update on your order ${formatOrderDisplayId(o, storeName)} from ${storeName}.`
                                 )}`}
                                 target="_blank"
                                 rel="noreferrer"
@@ -907,7 +913,7 @@ export default function StoreOrdersBoard() {
                         {/* Order # */}
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           <span className="font-mono text-sm font-bold text-slate-900 group-hover:text-indigo-600 transition-colors tabular-nums">
-                            #{o.short_code}
+                            {formatOrderDisplayId(o, storeName)}
                           </span>
                         </td>
 
@@ -955,7 +961,7 @@ export default function StoreOrdersBoard() {
                                 </a>
                                 <a
                                   href={`https://wa.me/${phoneClean}?text=${encodeURIComponent(
-                                    `Namaste ${o.customer_name || ""}, regarding your order #${o.short_code} from ${storeName}.`
+                                    `Namaste ${o.customer_name || ""}, regarding your order ${formatOrderDisplayId(o, storeName)} from ${storeName}.`
                                   )}`}
                                   target="_blank"
                                   rel="noreferrer"
@@ -1071,7 +1077,7 @@ export default function StoreOrdersBoard() {
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-900">
-              Complete Order · #{quickFinishOrder?.short_code}
+              Complete Order · {formatOrderDisplayId(quickFinishOrder, storeName)}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
               Confirm that {quickFinishOrder?.customer_name || "customer"} has paid{" "}
@@ -1093,7 +1099,7 @@ export default function StoreOrdersBoard() {
                       type="button"
                       onClick={() => setQuickCollectedMode(mode)}
                       className={`h-9 rounded-lg font-bold text-xs uppercase border transition-all ${quickCollectedMode === mode
-                          ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
+                          ? "bg-teal-700 !text-white border-teal-700 shadow-xs"
                           : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
                         }`}
                     >
@@ -1159,7 +1165,7 @@ export default function StoreOrdersBoard() {
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-900">
-              Sort Out #{resolving?.short_code}
+              Sort Out {resolving?.short_code}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
               Contact the customer to agree on a resolution, then record what was done.
@@ -1179,7 +1185,7 @@ export default function StoreOrdersBoard() {
                   type="button"
                   onClick={() => setResolution(v)}
                   className={`h-8 px-3 rounded-full text-xs font-semibold border transition-all ${resolution === v
-                      ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
+                      ? "bg-teal-700 !text-white border-teal-700 shadow-xs"
                       : "border-slate-200 text-slate-700 bg-white hover:bg-slate-50"
                     }`}
                 >

@@ -44,6 +44,22 @@ export function MobileBottomNav() {
 
         const Icon = item.icon;
 
+        if (item.label === "Assistant") {
+          return (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent("cartpilot-open-assistant"))}
+              className="flex flex-col items-center justify-center w-14 h-full relative text-[10px] font-semibold text-teal-700 cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-full bg-teal-50 border border-teal-200 flex items-center justify-center text-teal-700 shadow-xs">
+                <Icon className="w-4 h-4 text-amber-500" />
+              </div>
+              <span className="text-[10px] text-teal-800 font-bold">Assistant</span>
+            </button>
+          );
+        }
+
         return (
           <Link
             key={item.label}

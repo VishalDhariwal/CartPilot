@@ -33,6 +33,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { rupees, formatQty } from "@/lib/pricing";
+import { formatOrderDisplayId } from "@/lib/order";
 import { formatAddress, getOrderCoordinates } from "@/lib/address";
 export { formatAddress, getOrderCoordinates };
 import { toast } from "sonner";
@@ -85,6 +86,7 @@ interface OrderCardProps {
 export const STAGE: Record<string, { label: string; tag: string; bar: string }> = {
   CONFIRMED: { label: "New", tag: "bg-rose-600 text-white", bar: "border-t-rose-500" },
   RESERVED: { label: "New · pay at store", tag: "bg-rose-600 text-white", bar: "border-t-rose-500" },
+  PENDING_PAYMENT: { label: "New · Payment Pending", tag: "bg-amber-600 text-white", bar: "border-t-amber-500" },
   PICKING: { label: "Packing", tag: "bg-amber-100 text-amber-900", bar: "border-t-amber-400" },
   READY_FOR_PICKUP: { label: "Ready", tag: "bg-emerald-100 text-emerald-800", bar: "border-t-emerald-500" },
   OUT_FOR_DELIVERY: { label: "On the way", tag: "bg-sky-100 text-sky-800", bar: "border-t-sky-500" },
@@ -156,24 +158,26 @@ export function OrderCard({
       ? "completed. Thank you for shopping with us"
       : "updated";
 
+  const uniformOrderId = formatOrderDisplayId(order, storeName);
+
   const getWaStatusMessage = () => {
     const cust = order.customer_name || "Customer";
     if (order.status === "CONFIRMED" || order.status === "RESERVED") {
-      return `Namaste ${cust}, your order #${order.short_code} is confirmed by ${storeName} and is being packed. Total: ${rupees(order.total_paise)}.`;
+      return `Namaste ${cust}, your order ${uniformOrderId} is confirmed by ${storeName} and is being packed. Total: ${rupees(order.total_paise)}.`;
     }
     if (order.status === "PICKING") {
-      return `Namaste ${cust}, your order #${order.short_code} is being packed right now at ${storeName}. We will notify you once ready!`;
+      return `Namaste ${cust}, your order ${uniformOrderId} is being packed right now at ${storeName}. We will notify you once ready!`;
     }
     if (order.status === "READY_FOR_PICKUP") {
-      return `Namaste ${cust}, your order #${order.short_code} is packed and READY FOR PICKUP at ${storeName}! Please show your pickup code at the counter.`;
+      return `Namaste ${cust}, your order ${uniformOrderId} is packed and READY FOR PICKUP at ${storeName}! Please show your pickup code at the counter.`;
     }
     if (order.status === "OUT_FOR_DELIVERY") {
-      return `Namaste ${cust}, your order #${order.short_code} from ${storeName} is OUT FOR DELIVERY to your address!`;
+      return `Namaste ${cust}, your order ${uniformOrderId} from ${storeName} is OUT FOR DELIVERY to your address!`;
     }
     if (order.status === "COMPLETED") {
-      return `Namaste ${cust}, your order #${order.short_code} from ${storeName} has been delivered / completed. Thank you for shopping with us!`;
+      return `Namaste ${cust}, your order ${uniformOrderId} from ${storeName} has been delivered / completed. Thank you for shopping with us!`;
     }
-    return `Namaste ${cust}, update on your order #${order.short_code} from ${storeName}: ${statusInWords}.`;
+    return `Namaste ${cust}, update on your order ${uniformOrderId} from ${storeName}: ${statusInWords}.`;
   };
 
   const waText = encodeURIComponent(getWaStatusMessage());
@@ -208,7 +212,7 @@ export function OrderCard({
     printWindow.document.write(`
       <html>
         <head>
-          <title>Packing Slip #${order.short_code}</title>
+          <title>Packing Slip ${uniformOrderId}</title>
           <style>
             body { font-family: monospace; padding: 20px; max-width: 380px; margin: auto; }
             h2 { margin: 0 0 4px; text-align: center; }
@@ -219,7 +223,7 @@ export function OrderCard({
         </head>
         <body>
           <h2>${storeName}</h2>
-          <div class="sub">Order #${order.short_code} · ${fulfillmentLabel}</div>
+          <div class="sub">Order ${uniformOrderId} · ${fulfillmentLabel}</div>
           <p><strong>Customer:</strong> ${order.customer_name || "Customer"}<br/>
              <strong>Phone:</strong> ${order.customer_phone || "—"}<br/>
              ${
@@ -346,7 +350,7 @@ export function OrderCard({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="font-mono text-base font-extrabold text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-lg">
-              #{order.short_code}
+              {uniformOrderId}
             </span>
             <span
               className={`text-xs font-bold px-2 py-0.5 rounded-full flex items-center gap-1 ${
@@ -633,7 +637,7 @@ export function OrderCard({
       <Dialog open={handoverOpen} onOpenChange={setHandoverOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Complete Handover · #{order.short_code}</DialogTitle>
+            <DialogTitle>Complete Handover · {uniformOrderId}</DialogTitle>
             <DialogDescription>
               {order.status === "RESERVED"
                 ? "This order was reserved to pay at store. Select payment mode collected."
@@ -703,7 +707,7 @@ export function OrderCard({
       <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Cancel Order #{order.short_code}</DialogTitle>
+            <DialogTitle>Cancel Order {uniformOrderId}</DialogTitle>
             <DialogDescription>
               Please call the customer first before cancelling an online order.
             </DialogDescription>

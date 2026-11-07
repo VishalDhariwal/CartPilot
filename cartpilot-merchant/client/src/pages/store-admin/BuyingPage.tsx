@@ -578,7 +578,7 @@ export default function BuyingPage() {
               }
               setCreateOrderModalOpen(true);
             }}
-            className="h-8.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs gap-1.5 shadow-xs"
+            className="h-8.5 bg-teal-700 hover:bg-teal-800 !text-white font-semibold text-xs gap-1.5 shadow-xs transition-all active:scale-95"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Create Purchase Plan</span>
@@ -700,7 +700,7 @@ export default function BuyingPage() {
                         <Button
                           size="sm"
                           onClick={() => openMarkPurchasedModal(po)}
-                          className="h-8 px-3.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-lg transition-colors shadow-2xs"
+                          className="h-8 px-3.5 bg-teal-700 hover:bg-teal-800 !text-white font-semibold text-xs rounded-lg transition-colors shadow-2xs"
                         >
                           Mark as Purchased
                         </Button>
@@ -1029,7 +1029,7 @@ export default function BuyingPage() {
               size="sm"
               onClick={handleConfirmReceive}
               disabled={submittingReceive || receivedItemsPayload.length === 0}
-              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs"
+              className="bg-teal-700 hover:bg-teal-800 !text-white font-semibold text-xs shadow-xs"
             >
               Confirm & Add to Inventory
             </Button>
@@ -1163,7 +1163,7 @@ export default function BuyingPage() {
                       type="button"
                       disabled={submittingNewProd || !newProdName.trim() || !newProdSellPrice}
                       onClick={handleAddNewProduct}
-                      className="h-7 text-xs bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+                      className="h-7 text-xs bg-teal-700 hover:bg-teal-800 !text-white font-semibold shadow-xs"
                     >
                       Save Product & Add to Order
                     </Button>
@@ -1221,7 +1221,7 @@ export default function BuyingPage() {
                                   ]);
                                   setCatalogSearch("");
                                 }}
-                                className="h-6 px-2 text-[10px] bg-slate-900 text-white"
+                                className="h-6 px-2 text-[10px] bg-teal-700 hover:bg-teal-800 !text-white font-semibold"
                               >
                                 {alreadyIn ? "Added" : "+ Add"}
                               </Button>
@@ -1321,7 +1321,7 @@ export default function BuyingPage() {
               size="sm"
               onClick={() => handlePlaceOrder(true)}
               disabled={submittingCreateOrder || orderItems.length === 0 || !selectedSupplierId}
-              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs"
+              className="bg-teal-700 hover:bg-teal-800 !text-white font-semibold text-xs shadow-xs"
             >
               Place Order & Send WhatsApp
             </Button>
@@ -1389,7 +1389,7 @@ export default function BuyingPage() {
               size="sm"
               onClick={handleAddSupplier}
               disabled={submittingSupplier || !newSupName.trim()}
-              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs"
+              className="bg-teal-700 hover:bg-teal-800 !text-white font-semibold text-xs shadow-xs"
             >
               Save Supplier
             </Button>

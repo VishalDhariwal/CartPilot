@@ -8,7 +8,7 @@ from backend.core.db import customer_transaction, system_transaction, transactio
 from backend.core.errors import ConflictError, NotFoundError, PlatformError
 from backend.core.ids import new_id
 from backend.inventory.service import InsufficientStockError
-from services.orders.app.service import create_customer_order, get_order_details
+from services.orders.app.service import create_customer_order, get_order_details, compute_order_display_id
 from services.orders.app.state_machine import ACTOR_CUSTOMER, STATUS_CANCELLED, transition_order
 
 router = APIRouter(prefix="/api/orders", tags=["Customer Orders"])
@@ -31,6 +31,7 @@ class CreateOrderRequest(BaseModel):
     idempotency_key: str = Field(..., min_length=1)
     phone: Optional[str] = None
     name: Optional[str] = None
+    payment_method: Optional[str] = "online"
 
 
 class RateOrderRequest(BaseModel):
@@ -124,6 +125,7 @@ def place_order(
                 store_slug=resolved_slug,
                 fulfillment=req.fulfillment,
                 items=[it.dict() for it in req.items],
+                payment_method=req.payment_method or "online",
                 delivery_address=req.delivery_address,
                 slot_start=slot_start,
                 slot_end=slot_end,
@@ -160,7 +162,7 @@ def list_my_orders(
                     o.total_paise, o.payment_status, o.pickup_code,
                     o.created_at, s.name as store_name, s.slug as store_slug
                 FROM orders.orders o
-                JOIN stores s ON s.id = o.store_id
+                LEFT JOIN identity.stores s ON s.id = o.store_id
                 WHERE o.customer_id = %s
                 ORDER BY o.created_at DESC
                 LIMIT 50;
@@ -168,6 +170,27 @@ def list_my_orders(
                 (customer.customer_id,),
             )
             rows = [dict(r) for r in cur.fetchall()]
+
+            for r in rows:
+                store_info = r.get("store_name") or r.get("store_slug")
+                short_code = compute_order_display_id(store_info, r["id"])
+                r["short_code"] = short_code
+                r["display_id"] = short_code
+
+                cur.execute(
+                    """
+                    SELECT id, product_id, name_snapshot as product_name, name_snapshot, qty, unit_price_paise, line_total_paise
+                    FROM orders.order_items
+                    WHERE order_id = %s;
+                    """,
+                    (r["id"],),
+                )
+                items = [dict(it) for it in cur.fetchall()]
+                r["items"] = items
+                r["lines"] = items
+                r["line_count"] = len(items)
+                r["item_count"] = len(items)
+
     return {"orders": rows, "count": len(rows)}
 
 
@@ -428,8 +451,8 @@ def get_order_bill_html(
                 SELECT o.*, s.name AS store_name, s.address_line, s.city, s.pincode, s.phone AS store_phone,
                        t.legal_name, t.gstin
                 FROM orders.orders o
-                JOIN stores s ON s.id = o.store_id
-                JOIN tenants t ON t.id = o.tenant_id
+                LEFT JOIN identity.stores s ON s.id = o.store_id
+                LEFT JOIN identity.tenants t ON t.id = o.tenant_id
                 WHERE o.id = %s AND o.customer_id = %s;
                 """,
                 (order_id, customer.customer_id),

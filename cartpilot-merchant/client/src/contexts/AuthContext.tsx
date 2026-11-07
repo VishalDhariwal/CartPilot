@@ -62,6 +62,13 @@ export function useAuth() {
     };
   }, [session]);
 
+  const loginCustomer = useCallback(async (phone: string, password?: string, name?: string) => {
+    const res: any = await platformApi.customerLogin({ phone, password: password || "123456", name });
+    if (!res?.token || !res?.customer) throw new Error("Sign-in failed. Please check your credentials.");
+    setCustomerSession({ token: res.token, customer: res.customer });
+    return res.customer;
+  }, []);
+
   const requestOtp = useCallback(async (phone: string) => {
     const res: any = await platformApi.requestOtp(phone);
     if (res?.token && res?.customer) {
@@ -83,6 +90,7 @@ export function useAuth() {
     user,
     customer: session?.customer ?? null,
     isAuthenticated: !!session,
+    loginCustomer,
     requestOtp,
     verifyOtp,
     logout,

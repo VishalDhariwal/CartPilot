@@ -30,6 +30,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { rupees, formatQty } from "@/lib/pricing";
 import { formatAddress, getOrderCoordinates } from "@/lib/address";
+import { formatOrderDisplayId } from "@/lib/order";
 import { toast } from "sonner";
 import { STAGE, type StoreOrder } from "./OrderCard";
 
@@ -90,24 +91,26 @@ export function OrderDetailsDialog({
       ? phoneRaw
       : "";
 
+  const uniformOrderId = formatOrderDisplayId(order, storeName);
+
   const getWaStatusMessage = () => {
     const cust = order.customer_name || "Customer";
     if (order.status === "CONFIRMED" || order.status === "RESERVED") {
-      return `Namaste ${cust}, your order #${order.short_code} is confirmed by ${storeName} and is being packed. Total: ${rupees(order.total_paise)}.`;
+      return `Namaste ${cust}, your order ${uniformOrderId} is confirmed by ${storeName} and is being packed. Total: ${rupees(order.total_paise)}.`;
     }
     if (order.status === "PICKING") {
-      return `Namaste ${cust}, your order #${order.short_code} is being packed right now at ${storeName}. We will notify you once ready!`;
+      return `Namaste ${cust}, your order ${uniformOrderId} is being packed right now at ${storeName}. We will notify you once ready!`;
     }
     if (order.status === "READY_FOR_PICKUP") {
-      return `Namaste ${cust}, your order #${order.short_code} is packed and READY FOR PICKUP at ${storeName}! Please show your pickup code at the counter.`;
+      return `Namaste ${cust}, your order ${uniformOrderId} is packed and READY FOR PICKUP at ${storeName}! Please show your pickup code at the counter.`;
     }
     if (order.status === "OUT_FOR_DELIVERY") {
-      return `Namaste ${cust}, your order #${order.short_code} from ${storeName} is OUT FOR DELIVERY to your address!`;
+      return `Namaste ${cust}, your order ${uniformOrderId} from ${storeName} is OUT FOR DELIVERY to your address!`;
     }
     if (order.status === "COMPLETED") {
-      return `Namaste ${cust}, your order #${order.short_code} from ${storeName} has been completed. Thank you for shopping with us!`;
+      return `Namaste ${cust}, your order ${uniformOrderId} from ${storeName} has been completed. Thank you for shopping with us!`;
     }
-    return `Namaste ${cust}, update on your order #${order.short_code} from ${storeName}.`;
+    return `Namaste ${cust}, update on your order ${uniformOrderId} from ${storeName}.`;
   };
 
   const handleCopyPhone = () => {
@@ -140,7 +143,7 @@ export function OrderDetailsDialog({
     printWindow.document.write(`
       <html>
         <head>
-          <title>Packing Slip #${order.short_code}</title>
+          <title>Packing Slip ${uniformOrderId}</title>
           <style>
             body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace; padding: 18px; max-width: 380px; margin: auto; color: #111; }
             h2 { margin: 0 0 4px; text-align: center; font-size: 18px; }
@@ -153,7 +156,7 @@ export function OrderDetailsDialog({
         </head>
         <body>
           <h2>${storeName}</h2>
-          <div class="sub">Order #${order.short_code} · ${fulfillmentLabel}</div>
+          <div class="sub">Order ${uniformOrderId} · ${fulfillmentLabel}</div>
           <div class="meta">
             <div><strong>Customer:</strong> ${order.customer_name || "Customer"}</div>
             <div><strong>Phone:</strong> ${formatPhoneDisplay(order.customer_phone)}</div>
@@ -194,8 +197,8 @@ export function OrderDetailsDialog({
       await onTransition(order.id, nextStatus);
       toast.success(
         isDelivery
-          ? `Order #${order.short_code} is Out for Delivery!`
-          : `Order #${order.short_code} marked Ready! Customer notified.`
+          ? `Order ${uniformOrderId} is Out for Delivery!`
+          : `Order ${uniformOrderId} marked Ready! Customer notified.`
       );
     } finally {
       setSubmitting(false);
@@ -208,7 +211,7 @@ export function OrderDetailsDialog({
       setSubmitting(true);
       try {
         await onTransition(order.id, "COMPLETED");
-        toast.success(`Order #${order.short_code} completed. Goods handed over.`);
+        toast.success(`Order ${uniformOrderId} completed. Goods handed over.`);
         onOpenChange(false);
       } finally {
         setSubmitting(false);
@@ -227,7 +230,7 @@ export function OrderDetailsDialog({
       });
       setHandoverOpen(false);
       setPickupCode("");
-      toast.success(`Order #${order.short_code} completed! Goods delivered & payment collected.`);
+      toast.success(`Order ${uniformOrderId} completed! Goods delivered & payment collected.`);
       onOpenChange(false);
     } finally {
       setSubmitting(false);
@@ -270,7 +273,7 @@ export function OrderDetailsDialog({
             <div className="flex items-center justify-between gap-3 pr-8">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-mono text-base sm:text-lg font-bold text-slate-900 bg-white border border-slate-200 px-3 py-1 rounded-lg shadow-2xs tabular-nums">
-                  #{order.short_code}
+                  {uniformOrderId}
                 </span>
 
                 <span className="text-xs font-semibold px-2.5 py-1 rounded-md flex items-center gap-1.5 bg-slate-100 text-slate-700 border border-slate-200">
@@ -564,7 +567,7 @@ export function OrderDetailsDialog({
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-900">
-              Complete Order · #{order.short_code}
+              Complete Order · {uniformOrderId}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
               Confirm that {order.customer_name || "customer"} has paid{" "}
@@ -638,7 +641,7 @@ export function OrderDetailsDialog({
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-900">
-              Cancel Order #{order.short_code}?
+              Cancel Order {uniformOrderId}?
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
               This will release reserved inventory back into stock and notify the customer.

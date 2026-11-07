@@ -17,11 +17,13 @@ import {
   ShieldCheck,
   Send,
   ExternalLink,
+  ShoppingBag,
 } from "lucide-react";
 import { getOrderDetails, cancelOrder } from "../api/orders";
 import type { CustomerOrder } from "../api/types";
 import { formatINR, formatDate } from "../lib/format";
 import { formatAddress } from "@/lib/address";
+import { formatOrderDisplayId } from "@/lib/order";
 import { platformApi } from "@/lib/api/platform";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -114,7 +116,7 @@ export function OrderTrackingPage() {
   useEffect(() => {
     if (order?.status && prevStatusRef.current && prevStatusRef.current !== order.status) {
       if (document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
-        new Notification(`Order #${order.display_id || order.id.slice(-4).toUpperCase()} Update`, {
+        new Notification(`Order ${formatOrderDisplayId(order)} Update`, {
           body: `Status changed to ${order.status.replace("_", " ")}`,
         });
       }
@@ -224,23 +226,31 @@ export function OrderTrackingPage() {
     );
   }
 
-  const isCancelled = order.status === "cancelled";
-  const isCompleted = order.status === "completed";
-  const stepIdxMap: Record<string, number> = {
-    created: 0,
-    placed: 0,
-    accepted: 1,
-    packed: 2,
-    out_for_delivery: 3,
-    completed: 4,
-  };
-  const currentStepIdx = isCancelled ? -1 : stepIdxMap[order.status] ?? 0;
+  const normalizedStatus = (order.status || "").toLowerCase();
+  const isCancelled = normalizedStatus === "cancelled";
+  const isCompleted = normalizedStatus === "completed";
+
+  // 3-point timeline: Placed (0) -> Packed (1) -> Completed (2)
+  let currentPointIdx = 0;
+  if (["ready_for_pickup", "packed", "out_for_delivery"].includes(normalizedStatus)) {
+    currentPointIdx = 1;
+  } else if (normalizedStatus === "completed") {
+    currentPointIdx = 2;
+  }
+
+  const POINTS = [
+    { label: "Placed", desc: "Received & confirmed" },
+    { label: "Packed", desc: "Bagged at store counter" },
+    { label: "Completed", desc: "Picked up or delivered" },
+  ];
+
+  const orderedItems = order.items || order.lines || [];
 
   const storePhoneRaw = (order.store_phone || order.contact_phone || "").replace(/\D/g, "");
   const storePhoneClean = storePhoneRaw.startsWith("91") && storePhoneRaw.length === 12 ? storePhoneRaw : `91${storePhoneRaw}`;
-  const displayCode = order.display_id || order.id.slice(-4).toUpperCase();
+  const uniformOrderId = formatOrderDisplayId(order);
   const waHelpText = encodeURIComponent(
-    `Hi ${order.store_name || "Store"}, I need help regarding my order #${displayCode}.`
+    `Hi ${order.store_name || "Store"}, I need help regarding my order ${uniformOrderId}.`
   );
 
   return (
@@ -274,7 +284,7 @@ export function OrderTrackingPage() {
           <div>
             <div className="flex items-center gap-2">
               <span className="font-mono text-base font-extrabold text-slate-900">
-                Order #{displayCode}
+                Order {uniformOrderId}
               </span>
               {isCancelled ? (
                 <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700">
@@ -304,21 +314,37 @@ export function OrderTrackingPage() {
           )}
         </div>
 
-        {/* Visual Stepper */}
+        {/* Visual Stepper: Clean horizontal status line with points */}
         {!isCancelled ? (
-          <div className="py-2">
-            <div className="grid grid-cols-5 gap-2 relative">
-              {ORDER_STEPS.map((step, idx) => {
-                const isDone = idx <= currentStepIdx;
-                const isCurrent = idx === currentStepIdx;
+          <div className="py-4 px-2 sm:px-8">
+            <div className="relative flex items-center justify-between">
+              {/* Background Connecting Line */}
+              <div className="absolute left-8 right-8 top-4 h-1 bg-slate-200 -translate-y-1/2 z-0" />
+
+              {/* Active Progress Line */}
+              <div
+                className="absolute left-8 top-4 h-1 bg-teal-600 -translate-y-1/2 z-0 transition-all duration-500"
+                style={{
+                  width:
+                    currentPointIdx === 0
+                      ? "0%"
+                      : currentPointIdx === 1
+                      ? "calc(50% - 16px)"
+                      : "calc(100% - 64px)",
+                }}
+              />
+
+              {POINTS.map((pt, idx) => {
+                const isDone = idx <= currentPointIdx;
+                const isCurrent = idx === currentPointIdx;
 
                 return (
-                  <div key={step.key} className="flex flex-col items-center text-center relative z-10">
+                  <div key={pt.label} className="flex flex-col items-center text-center relative z-10 w-24 sm:w-32">
                     <div
-                      className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs transition-all shadow-xs ${
+                      className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs transition-all duration-300 ${
                         isDone
-                          ? "bg-teal-700 text-white ring-4 ring-teal-50"
-                          : "bg-slate-100 text-slate-400"
+                          ? "bg-teal-700 text-white ring-4 ring-teal-50 shadow-sm"
+                          : "bg-white text-slate-400 border-2 border-slate-300"
                       }`}
                     >
                       {isDone ? (
@@ -328,7 +354,7 @@ export function OrderTrackingPage() {
                       )}
                     </div>
                     <span
-                      className={`text-[11px] font-bold mt-2 ${
+                      className={`text-xs font-bold mt-2 ${
                         isCurrent
                           ? "text-teal-900"
                           : isDone
@@ -336,10 +362,10 @@ export function OrderTrackingPage() {
                           : "text-slate-400"
                       }`}
                     >
-                      {step.label}
+                      {pt.label}
                     </span>
                     <span className="text-[10px] text-slate-400 hidden sm:block mt-0.5">
-                      {step.desc}
+                      {pt.desc}
                     </span>
                   </div>
                 );
@@ -554,22 +580,54 @@ export function OrderTrackingPage() {
 
       {/* Details Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Store & Delivery Info */}
+        {/* Store & Fulfillment Info */}
         <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
           <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
             Fulfillment Info
           </h4>
 
-          {order.store_name && (
-            <div className="flex items-start gap-3 text-xs">
-              <Store className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-bold text-slate-900 block">{order.store_name}</span>
-                <span className="text-slate-500">Merchant Store Partner</span>
-              </div>
+          {/* Store Info */}
+          <div className="flex items-start gap-3 text-xs">
+            <Store className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold text-slate-900 block">{order.store_name || "Sharma Super Kirana"}</span>
+              <span className="text-slate-500">Merchant Store Partner</span>
+            </div>
+          </div>
+
+          {/* Fulfillment mode */}
+          <div className="flex items-start gap-3 text-xs pt-2 border-t border-slate-100">
+            {order.fulfillment === "delivery" ? (
+              <Bike className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+            ) : (
+              <ShoppingBag className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+            )}
+            <div>
+              <span className="font-bold text-slate-900 block capitalize">
+                {order.fulfillment === "delivery" ? "Doorstep Delivery" : "Store Counter Pickup"}
+              </span>
+              <span className="text-slate-500">
+                {order.fulfillment === "delivery"
+                  ? "Delivered directly by neighborhood store"
+                  : "Collect your packaged items at store counter"}
+              </span>
+            </div>
+          </div>
+
+          {/* Pickup Verification Code if counter pickup */}
+          {order.pickup_code && order.fulfillment !== "delivery" && (
+            <div className="p-3 bg-teal-50 border border-teal-200 rounded-xl space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-teal-800 block">
+                Pickup Verification Code
+              </span>
+              <span className="font-mono text-xl font-black text-teal-950 tracking-wider">
+                {order.pickup_code}
+              </span>
+              <p className="text-[11px] text-teal-700">Present this 6-digit code at store counter</p>
             </div>
           )}
 
+          {/* Delivery address if delivery */}
           {Boolean(formatAddress(order.delivery_address)) && (
             <div className="flex items-start gap-3 text-xs pt-2 border-t border-slate-100">
               <MapPin className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
@@ -591,28 +649,34 @@ export function OrderTrackingPage() {
           )}
         </div>
 
-        {/* Ordered Lines & Total */}
+        {/* Ordered Items & Bill Summary */}
         <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
           <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-            Ordered Items ({order.lines?.length || 0})
+            Ordered Items ({orderedItems.length})
           </h4>
 
-          <div className="space-y-2.5 max-h-52 overflow-y-auto divide-y divide-slate-100 pr-1">
-            {(order.lines || []).map((l: any, i: number) => (
-              <div key={i} className="flex justify-between items-center gap-2 pt-2 first:pt-0 text-xs">
-                <div className="min-w-0 pr-2">
-                  <div className="font-semibold text-slate-900 truncate">
-                    {l.product_name}
+          <div className="space-y-3 max-h-56 overflow-y-auto divide-y divide-slate-100 pr-1">
+            {orderedItems.map((l: any, i: number) => {
+              const name = l.name_snapshot || l.product_name || l.name || "Item";
+              const unitPrice = l.unit_price_paise ?? 0;
+              const total = l.line_total_paise || l.total_paise || (unitPrice * (l.qty || 1));
+
+              return (
+                <div key={i} className="flex justify-between items-center gap-2 pt-2.5 first:pt-0 text-xs">
+                  <div className="min-w-0 pr-2">
+                    <div className="font-bold text-slate-900 truncate">
+                      {name}
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      {l.qty} × {formatINR(unitPrice)}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-400">
-                    {l.qty} × {formatINR(l.unit_price_paise)}
+                  <div className="font-black text-slate-900 shrink-0">
+                    {formatINR(total)}
                   </div>
                 </div>
-                <div className="font-bold text-slate-900 shrink-0">
-                  {formatINR(l.total_paise || l.unit_price_paise * l.qty)}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-600">
@@ -622,11 +686,11 @@ export function OrderTrackingPage() {
             </div>
             <div className="flex justify-between">
               <span>Delivery Fee</span>
-              <span className="font-semibold text-slate-800">{formatINR(order.delivery_fee_paise)}</span>
+              <span className="font-semibold text-slate-800">{formatINR(order.delivery_fee_paise || 0)}</span>
             </div>
             <div className="flex justify-between text-base font-black text-slate-900 pt-2 border-t border-slate-200">
               <span>Total Paid</span>
-              <span>{formatINR(order.total_paise)}</span>
+              <span className="text-teal-700">{formatINR(order.total_paise)}</span>
             </div>
           </div>
         </div>

@@ -32,6 +32,24 @@ from backend.orders.state_machine import (
 logger = logging.getLogger("cartpilot.orders.service")
 
 
+def compute_order_display_id(store_name_or_slug: Optional[str], order_id: str) -> str:
+    """
+    Conventional order ID format: <store_initials>_<9_digit_number>
+    e.g. ssk_989742514
+    """
+    import re, zlib
+    raw = store_name_or_slug or "ord"
+    words = re.sub(r'[^a-zA-Z0-9]', ' ', str(raw)).split()
+    if len(words) >= 2:
+        prefix = "".join(w[0] for w in words).lower()[:4]
+    elif len(words) == 1:
+        prefix = words[0][:3].lower()
+    else:
+        prefix = "ord"
+    num = (zlib.crc32(order_id.encode()) % 900000000) + 100000000
+    return f"{prefix}_{num}"
+
+
 def create_customer_order(
     conn,
     *,
@@ -39,6 +57,7 @@ def create_customer_order(
     store_slug: str,
     fulfillment: str,
     items: List[Dict[str, Any]],
+    payment_method: str = "online",
     delivery_address: Optional[Dict[str, Any]] = None,
     slot_start: Optional[datetime] = None,
     slot_end: Optional[datetime] = None,
@@ -267,10 +286,12 @@ def create_customer_order(
         order_id = new_id("ord")
         now = datetime.now(timezone.utc)
 
-        if fulfillment == "reserve":
-            initial_status = STATUS_RESERVED
+        is_pay_at_store = (fulfillment == "reserve") or (payment_method in ("cash", "counter", "pay_at_store", "cod"))
+
+        if is_pay_at_store:
+            initial_status = STATUS_CONFIRMED
             payment_status = "pay_at_store"
-            ttl_minutes = int(settings.get("reserve_hold_minutes", 60))
+            ttl_minutes = int(settings.get("reserve_hold_minutes", 1440))
             expires_at = now + timedelta(minutes=ttl_minutes)
             pickup_code = generate_pickup_code()
         else:
@@ -402,6 +423,8 @@ def create_customer_order(
                 cur.execute("UPDATE orders SET status = 'CANCELLED' WHERE id = %s;", (order_id,))
             raise PlatformError(f"Could not initialize payment: {e}")
 
+    display_id = compute_order_display_id(store_slug, order_id)
+
     return {
         "order": {
             "id": order_id,
@@ -417,6 +440,8 @@ def create_customer_order(
             "sgst_paise": total_sgst_paise,
             "payment_status": payment_status,
             "pickup_code": pickup_code,
+            "display_id": display_id,
+            "short_code": display_id,
             "expires_at": expires_at.isoformat() if expires_at else None,
             "items": order_items_data,
         },
@@ -583,7 +608,7 @@ def get_order_details(conn, order_id: str, customer_id: Optional[str] = None) ->
                 s.lat as store_lat,
                 s.lng as store_lng
             FROM orders o
-            JOIN stores s ON s.id = o.store_id
+            LEFT JOIN identity.stores s ON s.id = o.store_id
             WHERE o.id = %s
         """
         params = [order_id]
@@ -607,7 +632,14 @@ def get_order_details(conn, order_id: str, customer_id: Optional[str] = None) ->
             """,
             (order_id,),
         )
-        items = [dict(it) for it in cur.fetchall()]
+        items = []
+        for r in cur.fetchall():
+            it = dict(r)
+            it["product_name"] = it.get("name_snapshot") or "Product"
+            it["total_paise"] = it.get("line_total_paise") or (it.get("unit_price_paise", 0) * it.get("qty", 1))
+            items.append(it)
+        order["items"] = items
+        order["lines"] = items
 
         # Load events
         cur.execute(
@@ -652,5 +684,7 @@ def get_order_details(conn, order_id: str, customer_id: Optional[str] = None) ->
     order["items"] = items
     order["lines"] = items
     order["events"] = events
-    order["display_id"] = order.get("short_code") or order["id"][-4:].upper()
+    display_id = compute_order_display_id(order.get("store_name") or order.get("store_slug"), order["id"])
+    order["display_id"] = display_id
+    order["short_code"] = display_id
     return order

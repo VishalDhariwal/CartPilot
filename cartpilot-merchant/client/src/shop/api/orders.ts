@@ -7,7 +7,8 @@ export interface CreateOrderPayload {
   store_slug?: string;
   store_id?: string;
   fulfillment: "pickup" | "delivery" | "reserve";
-  items: Array<{ product_id: string; qty: number }>;
+  payment_method?: "online" | "pay_at_store" | "cash" | "counter";
+  items: Array<{ product_id: string; qty: number; pack_qty?: number }>;
   idempotency_key: string;
   phone?: string;
   name?: string;

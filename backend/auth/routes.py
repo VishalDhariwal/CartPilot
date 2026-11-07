@@ -45,6 +45,12 @@ class StaffLoginRequest(BaseModel):
     password: str
 
 
+class CustomerLoginRequest(BaseModel):
+    phone: str = Field(..., pattern=r"^\+?[0-9]{10,14}$")
+    password: str = Field(..., min_length=1)
+    name: Optional[str] = None
+
+
 class OtpRequest(BaseModel):
     phone: str = Field(..., pattern=r"^\+?[0-9]{10,14}$")
 
@@ -294,6 +300,73 @@ def verify_customer_otp(req: OtpVerifyRequest):
 
     token = create_access_token(subject=customer_row["id"], kind="customer")
     return AuthTokenResponse(token=token, customer=dict(customer_row))
+
+
+@router.post("/customer/login", response_model=AuthTokenResponse)
+def customer_login(req: CustomerLoginRequest):
+    """
+    Direct buyer login with Mobile Number (ID) and Password.
+    """
+    phone = req.phone.strip()
+    if not phone.startswith("+"):
+        digits = "".join(filter(str.isdigit, phone))
+        phone = f"+91{digits}" if len(digits) == 10 else f"+{digits}"
+
+    cust_id = new_id("cst")
+    pw_hash = hash_password(req.password)
+
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, phone, name, email, default_address, password_hash
+                FROM identity.customers
+                WHERE phone = %s;
+                """,
+                (phone,),
+            )
+            customer = cur.fetchone()
+
+            if customer:
+                existing_hash = customer.get("password_hash")
+                if existing_hash:
+                    if not verify_password(req.password, existing_hash):
+                        raise UnauthorizedError("Incorrect password. Please try again.", code="INVALID_CREDENTIALS")
+                else:
+                    cur.execute(
+                        "UPDATE identity.customers SET password_hash = %s, updated_at = now() WHERE id = %s;",
+                        (pw_hash, customer["id"]),
+                    )
+
+                if req.name and not customer.get("name"):
+                    cur.execute(
+                        "UPDATE identity.customers SET name = %s, updated_at = now() WHERE id = %s RETURNING id, phone, name, email, default_address;",
+                        (req.name.strip(), customer["id"]),
+                    )
+                    customer = cur.fetchone() or customer
+            else:
+                cust_name = req.name.strip() if req.name else ""
+                cur.execute(
+                    """
+                    INSERT INTO identity.customers (id, phone, name, password_hash, created_at, updated_at)
+                    VALUES (%s, %s, %s, %s, now(), now())
+                    RETURNING id, phone, name, email, default_address;
+                    """,
+                    (cust_id, phone, cust_name, pw_hash),
+                )
+                customer = cur.fetchone()
+
+        conn.commit()
+
+    customer_info = {
+        "id": customer["id"],
+        "phone": customer["phone"],
+        "name": customer.get("name") or "",
+        "email": customer.get("email") or "",
+        "default_address": customer.get("default_address"),
+    }
+    token = create_access_token(subject=customer["id"], kind="customer")
+    return AuthTokenResponse(token=token, customer=customer_info)
 
 
 @router.get("/me")

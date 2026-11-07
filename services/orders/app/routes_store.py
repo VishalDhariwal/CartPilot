@@ -8,7 +8,7 @@ from backend.core.auth import StoreContext, require_store_access
 from backend.core.db import transaction
 from backend.core.errors import ConflictError, NotFoundError
 from services.orders.app.config import OUTBOX_SCHEMA
-from services.orders.app.service import get_order_details
+from services.orders.app.service import get_order_details, compute_order_display_id
 from services.orders.app.state_machine import ACTOR_STAFF, transition_order
 
 router = APIRouter(prefix="/api/stores/{store_id}/orders", tags=["Store Orders"])
@@ -96,13 +96,13 @@ def list_store_orders(
     if tab:
         t = tab.lower()
         if t == "new":
-            conditions.append("o.status IN ('CONFIRMED', 'RESERVED')")
+            conditions.append("o.status IN ('CONFIRMED', 'RESERVED', 'PENDING_PAYMENT')")
         elif t == "packing":
             conditions.append("o.status = 'PICKING'")
         elif t == "ready":
             conditions.append("o.status IN ('READY_FOR_PICKUP', 'OUT_FOR_DELIVERY')")
         elif t == "active":
-            conditions.append("o.status IN ('CONFIRMED', 'RESERVED', 'PICKING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY')")
+            conditions.append("o.status IN ('CONFIRMED', 'RESERVED', 'PICKING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY', 'PENDING_PAYMENT')")
         elif t == "done_today":
             conditions.append(
                 f"o.status IN ('COMPLETED', 'CANCELLED', 'EXPIRED') AND (COALESCE(o.updated_at, o.created_at) AT TIME ZONE '{store_tz}')::date = (now() AT TIME ZONE '{store_tz}')::date"
@@ -114,9 +114,12 @@ def list_store_orders(
         params.append(status.strip().upper())
 
     if q:
-        term = f"%{q.strip()}%"
-        conditions.append("(o.id ILIKE %s OR c.name ILIKE %s OR c.phone ILIKE %s)")
-        params.extend([term, term, term])
+        clean_q = q.strip()
+        last_part = clean_q.split("#")[-1].strip()
+        term = f"%{clean_q}%"
+        last_term = f"%{last_part}%" if last_part else term
+        conditions.append("(o.id ILIKE %s OR o.id ILIKE %s OR c.name ILIKE %s OR c.phone ILIKE %s)")
+        params.extend([term, last_term, term, term])
 
     where_sql = " AND ".join(conditions)
     now = datetime.now(timezone.utc)
@@ -155,6 +158,8 @@ def list_store_orders(
                     o.updated_at,
                     c.name as customer_name,
                     c.phone as customer_phone,
+                    s.slug as store_slug,
+                    s.name as store_name,
                     (
                         SELECT json_agg(json_build_object(
                             'product_id', oi.product_id,
@@ -174,6 +179,7 @@ def list_store_orders(
                     ) as items
                 FROM orders.orders o
                 LEFT JOIN identity.customers c ON c.id = o.customer_id
+                LEFT JOIN identity.stores s ON s.id = o.store_id
                 WHERE {where_sql}
                 ORDER BY o.created_at DESC
                 LIMIT %s OFFSET %s;
@@ -194,7 +200,10 @@ def list_store_orders(
         if closed_past_30d and phone:
             r["customer_phone"] = _mask_phone(phone)
 
-        r["short_code"] = r["id"][-4:].upper()
+        store_id_info = r.get("store_name") or r.get("store_slug") or (store_ctx.store or {}).get("name") or (store_ctx.store or {}).get("slug")
+        short_code = compute_order_display_id(store_id_info, r["id"])
+        r["short_code"] = short_code
+        r["display_id"] = short_code
         orders_out.append(r)
 
     return {

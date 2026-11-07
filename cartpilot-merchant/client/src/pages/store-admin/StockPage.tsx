@@ -693,7 +693,7 @@ export default function StockPage() {
             type="button"
             onClick={() => setActiveFilter("all")}
             className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${activeFilter === "all"
-                ? "bg-slate-900 text-white border-slate-900"
+                ? "bg-teal-700 !text-white border-teal-700 shadow-xs"
                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
               }`}
           >
@@ -703,7 +703,7 @@ export default function StockPage() {
             type="button"
             onClick={() => setActiveFilter("expiring")}
             className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${activeFilter === "expiring"
-                ? "bg-amber-600 text-white border-amber-600"
+                ? "bg-amber-600 !text-white border-amber-600 shadow-xs"
                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
               }`}
           >
@@ -713,7 +713,7 @@ export default function StockPage() {
             type="button"
             onClick={() => setActiveFilter("online_off")}
             className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${activeFilter === "online_off"
-                ? "bg-slate-800 text-white border-slate-800"
+                ? "bg-slate-700 !text-white border-slate-700 shadow-xs"
                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
               }`}
           >
@@ -723,7 +723,7 @@ export default function StockPage() {
             type="button"
             onClick={() => setActiveFilter("archived")}
             className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${activeFilter === "archived"
-                ? "bg-slate-800 text-white border-slate-800"
+                ? "bg-slate-700 !text-white border-slate-700 shadow-xs"
                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
               }`}
           >
@@ -746,7 +746,7 @@ export default function StockPage() {
               type="button"
               title="Table View"
               onClick={() => setViewMode("table")}
-              className={`p-1.5 rounded-md text-xs transition-colors ${viewMode === "table" ? "bg-slate-900 text-white shadow-xs" : "text-slate-500 hover:text-slate-900"
+              className={`p-1.5 rounded-md text-xs transition-colors ${viewMode === "table" ? "bg-teal-700 !text-white shadow-xs" : "text-slate-500 hover:text-slate-900"
                 }`}
             >
               <LayoutList className="w-4 h-4" />
@@ -755,7 +755,7 @@ export default function StockPage() {
               type="button"
               title="Cards View"
               onClick={() => setViewMode("cards")}
-              className={`p-1.5 rounded-md text-xs transition-colors ${viewMode === "cards" ? "bg-slate-900 text-white shadow-xs" : "text-slate-500 hover:text-slate-900"
+              className={`p-1.5 rounded-md text-xs transition-colors ${viewMode === "cards" ? "bg-teal-700 !text-white shadow-xs" : "text-slate-500 hover:text-slate-900"
                 }`}
             >
               <LayoutGrid className="w-4 h-4" />
@@ -1127,7 +1127,7 @@ export default function StockPage() {
                       size="sm"
                       onClick={() => handlePageChange(num)}
                       className={`h-8 w-8 p-0 text-xs font-bold rounded-lg transition-all ${isActive
-                          ? "bg-slate-900 text-white shadow-xs"
+                          ? "bg-teal-700 !text-white shadow-xs"
                           : "text-slate-700 hover:bg-slate-100"
                         }`}
                     >
@@ -1687,7 +1687,7 @@ export default function StockPage() {
                             type="button"
                             onClick={() => setPoQty(String(preset))}
                             className={`px-2 py-0.5 text-[10px] font-semibold rounded border transition-colors ${poQty === String(preset)
-                                ? "bg-slate-900 text-white border-slate-900"
+                                ? "bg-teal-700 !text-white border-teal-700"
                                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
                               }`}
                           >
