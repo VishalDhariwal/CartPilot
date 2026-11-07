@@ -43,9 +43,10 @@ export function FilterSidebar({
     minPrice !== undefined ||
     maxPrice !== undefined;
 
-  const filteredBrands = (facets.brands || []).filter((b) =>
-    b.name.toLowerCase().includes(brandSearch.toLowerCase())
-  );
+  const filteredBrands = (facets.brands || []).filter((b: any) => {
+    const brandName = b.brand || b.name || "";
+    return brandName.toLowerCase().includes(brandSearch.toLowerCase());
+  });
 
   const handlePriceApply = (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,7 +135,7 @@ export function FilterSidebar({
                 >
                   <span className="truncate pr-2">{c.name}</span>
                   <span className="text-[10px] text-slate-400 shrink-0 font-normal">
-                    {c.count}
+                    {(c as any).cnt ?? c.count ?? 0}
                   </span>
                 </button>
               );
@@ -164,24 +165,26 @@ export function FilterSidebar({
           )}
 
           <div className="max-h-48 overflow-y-auto space-y-1 pr-1 text-xs">
-            {filteredBrands.map((b) => {
-              const isSelected = selectedBrands.includes(b.name);
+            {filteredBrands.map((b: any) => {
+              const brandName = b.brand || b.name || "";
+              const count = b.cnt ?? b.count ?? 0;
+              const isSelected = selectedBrands.includes(brandName);
               return (
                 <label
-                  key={b.name}
+                  key={brandName}
                   className="flex items-center justify-between p-1 rounded hover:bg-slate-50 cursor-pointer select-none"
                 >
                   <div className="flex items-center gap-2 min-w-0 pr-2">
                     <input
                       type="checkbox"
                       checked={isSelected}
-                      onChange={() => onBrandToggle(b.name)}
+                      onChange={() => onBrandToggle(brandName)}
                       className="rounded border-slate-300 text-teal-700 focus:ring-teal-600 w-3.5 h-3.5"
                     />
-                    <span className="truncate text-slate-700">{b.name}</span>
+                    <span className="truncate text-slate-700">{brandName}</span>
                   </div>
                   <span className="text-[10px] text-slate-400 shrink-0 font-normal">
-                    {b.count}
+                    {count}
                   </span>
                 </label>
               );

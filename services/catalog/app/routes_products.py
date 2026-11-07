@@ -26,6 +26,12 @@ from services.catalog.app.import_service import (
     parse_unit,
 )
 from services.catalog.app.sku import assign_sku
+from cartpilot_common.ai_search import extract_multilingual_tags, generate_embedding
+from cartpilot_common.typesense_client import get_typesense_client, LISTINGS_COLLECTION
+import logging
+
+logger = logging.getLogger("cartpilot.catalog.products")
+
 
 router = APIRouter(prefix="/api/stores/{store_id}", tags=["Catalog Products"])
 
@@ -854,3 +860,220 @@ def restore_store_product(
             )
 
     return {"message": "Product restored", "product_id": product_id}
+
+
+# ---------------------------------------------------------------------------
+# Multilingual Search & Intent Tags (Spec: Local AI Qwen + Typesense)
+# ---------------------------------------------------------------------------
+
+class MultilingualTagsRequest(BaseModel):
+    tags_hi: Optional[List[str]] = None
+    tags_hinglish: Optional[List[str]] = None
+    tags_ta: Optional[List[str]] = None
+    tags_te: Optional[List[str]] = None
+    tags_mr: Optional[List[str]] = None
+    tags_bn: Optional[List[str]] = None
+    tags_gu: Optional[List[str]] = None
+    tags_kn: Optional[List[str]] = None
+    intent_keywords: Optional[List[str]] = None
+    is_reviewed: Optional[bool] = True
+
+
+@router.get("/products/{product_id}/multilingual-tags")
+def get_product_multilingual_tags(
+    store_id: str = Path(...),
+    product_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
+):
+    """Fetch multilingual search tags, intent keywords, and review status."""
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    p.id AS product_id,
+                    p.name,
+                    p.brand,
+                    c.name AS category_name,
+                    p.description,
+                    COALESCE(t.tags_hi, '{}') AS tags_hi,
+                    COALESCE(t.tags_hinglish, '{}') AS tags_hinglish,
+                    COALESCE(t.tags_ta, '{}') AS tags_ta,
+                    COALESCE(t.tags_te, '{}') AS tags_te,
+                    COALESCE(t.tags_mr, '{}') AS tags_mr,
+                    COALESCE(t.tags_bn, '{}') AS tags_bn,
+                    COALESCE(t.tags_gu, '{}') AS tags_gu,
+                    COALESCE(t.tags_kn, '{}') AS tags_kn,
+                    COALESCE(t.intent_keywords, '{}') AS intent_keywords,
+                    COALESCE(t.is_reviewed, false) AS is_reviewed,
+                    t.updated_at
+                FROM products p
+                JOIN categories c ON c.id = p.category_id
+                LEFT JOIN catalog.product_multilingual_tags t ON t.product_id = p.id
+                WHERE p.id = %s;
+                """,
+                (product_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise NotFoundError("Product not found")
+            return dict(row)
+
+
+@router.put("/products/{product_id}/multilingual-tags")
+def update_product_multilingual_tags(
+    req: MultilingualTagsRequest,
+    store_id: str = Path(...),
+    product_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
+):
+    """Store admin manual review and override of multilingual & intent search tags."""
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT name, brand, category_id, description FROM products WHERE id = %s;", (product_id,))
+            prow = cur.fetchone()
+            if not prow:
+                raise NotFoundError("Product not found")
+
+            cur.execute(
+                """
+                INSERT INTO catalog.product_multilingual_tags (
+                    product_id, tags_hi, tags_hinglish, tags_ta, tags_te, tags_mr,
+                    tags_bn, tags_gu, tags_kn, intent_keywords, is_reviewed, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+                ON CONFLICT (product_id) DO UPDATE SET
+                    tags_hi = COALESCE(EXCLUDED.tags_hi, catalog.product_multilingual_tags.tags_hi),
+                    tags_hinglish = COALESCE(EXCLUDED.tags_hinglish, catalog.product_multilingual_tags.tags_hinglish),
+                    tags_ta = COALESCE(EXCLUDED.tags_ta, catalog.product_multilingual_tags.tags_ta),
+                    tags_te = COALESCE(EXCLUDED.tags_te, catalog.product_multilingual_tags.tags_te),
+                    tags_mr = COALESCE(EXCLUDED.tags_mr, catalog.product_multilingual_tags.tags_mr),
+                    tags_bn = COALESCE(EXCLUDED.tags_bn, catalog.product_multilingual_tags.tags_bn),
+                    tags_gu = COALESCE(EXCLUDED.tags_gu, catalog.product_multilingual_tags.tags_gu),
+                    tags_kn = COALESCE(EXCLUDED.tags_kn, catalog.product_multilingual_tags.tags_kn),
+                    intent_keywords = COALESCE(EXCLUDED.intent_keywords, catalog.product_multilingual_tags.intent_keywords),
+                    is_reviewed = EXCLUDED.is_reviewed,
+                    updated_at = now()
+                RETURNING *;
+                """,
+                (
+                    product_id,
+                    req.tags_hi or [],
+                    req.tags_hinglish or [],
+                    req.tags_ta or [],
+                    req.tags_te or [],
+                    req.tags_mr or [],
+                    req.tags_bn or [],
+                    req.tags_gu or [],
+                    req.tags_kn or [],
+                    req.intent_keywords or [],
+                    req.is_reviewed if req.is_reviewed is not None else True,
+                ),
+            )
+            updated_tags = cur.fetchone()
+
+        # Update Typesense document
+        try:
+            ts_client = get_typesense_client()
+            doc_id = f"{store_id}_{product_id}"
+            emb_text = f"{prow['name']} {prow.get('brand') or ''} {' '.join((req.tags_hinglish or [])[:4])} {' '.join((req.intent_keywords or [])[:4])}"
+            emb = generate_embedding(emb_text)
+            update_payload = {
+                "tags_hi": req.tags_hi or [],
+                "tags_hinglish": req.tags_hinglish or [],
+                "tags_ta": req.tags_ta or [],
+                "tags_te": req.tags_te or [],
+                "tags_mr": req.tags_mr or [],
+                "tags_bn": req.tags_bn or [],
+                "tags_gu": req.tags_gu or [],
+                "tags_kn": req.tags_kn or [],
+                "intent_keywords": req.intent_keywords or [],
+            }
+            if emb:
+                update_payload["embedding"] = emb
+            ts_client.collections[LISTINGS_COLLECTION].documents[doc_id].update(update_payload)
+        except Exception as e:
+            logger.debug("Failed updating Typesense document for %s: %s", product_id, e)
+
+    return {"message": "Multilingual tags updated successfully", "tags": dict(updated_tags)}
+
+
+@router.post("/products/{product_id}/multilingual-tags/generate")
+def generate_product_multilingual_tags(
+    store_id: str = Path(...),
+    product_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
+):
+    """Trigger on-demand local AI (Qwen) multilingual tag extraction."""
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT p.name, p.brand, c.name as category_name, p.description
+                FROM products p
+                JOIN categories c ON c.id = p.category_id
+                WHERE p.id = %s;
+                """,
+                (product_id,),
+            )
+            prow = cur.fetchone()
+            if not prow:
+                raise NotFoundError("Product not found")
+
+    extracted = extract_multilingual_tags(
+        product_name=prow["name"],
+        brand=prow.get("brand"),
+        category=prow.get("category_name"),
+        description=prow.get("description"),
+    )
+
+    with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO catalog.product_multilingual_tags (
+                    product_id, tags_hi, tags_hinglish, tags_ta, tags_te, tags_mr,
+                    tags_bn, tags_gu, tags_kn, intent_keywords, is_reviewed, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false, now())
+                ON CONFLICT (product_id) DO UPDATE SET
+                    tags_hi = EXCLUDED.tags_hi,
+                    tags_hinglish = EXCLUDED.tags_hinglish,
+                    tags_ta = EXCLUDED.tags_ta,
+                    tags_te = EXCLUDED.tags_te,
+                    tags_mr = EXCLUDED.tags_mr,
+                    tags_bn = EXCLUDED.tags_bn,
+                    tags_gu = EXCLUDED.tags_gu,
+                    tags_kn = EXCLUDED.tags_kn,
+                    intent_keywords = EXCLUDED.intent_keywords,
+                    is_reviewed = false,
+                    updated_at = now()
+                RETURNING *;
+                """,
+                (
+                    product_id,
+                    extracted.get("tags_hi", []),
+                    extracted.get("tags_hinglish", []),
+                    extracted.get("tags_ta", []),
+                    extracted.get("tags_te", []),
+                    extracted.get("tags_mr", []),
+                    extracted.get("tags_bn", []),
+                    extracted.get("tags_gu", []),
+                    extracted.get("tags_kn", []),
+                    extracted.get("intent_keywords", []),
+                ),
+            )
+            saved = cur.fetchone()
+
+        try:
+            ts_client = get_typesense_client()
+            doc_id = f"{store_id}_{product_id}"
+            emb_text = f"{prow['name']} {prow.get('brand') or ''} {' '.join(extracted.get('tags_hinglish', [])[:4])} {' '.join(extracted.get('intent_keywords', [])[:4])}"
+            emb = generate_embedding(emb_text)
+            update_payload = dict(extracted)
+            if emb:
+                update_payload["embedding"] = emb
+            ts_client.collections[LISTINGS_COLLECTION].documents[doc_id].update(update_payload)
+        except Exception as e:
+            logger.debug("Failed updating Typesense document for %s: %s", product_id, e)
+
+    return {"message": "Tags generated successfully via local Qwen", "tags": dict(saved)}
+

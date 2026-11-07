@@ -7,6 +7,7 @@ import { Footer } from "./Footer";
 import { MobileBottomNav } from "./MobileBottomNav";
 import { MiniCartDrawer } from "./MiniCartDrawer";
 import { StoreConflictDialog } from "../store/StoreConflictDialog";
+import { AssistantChatWidget } from "../assistant/AssistantChatWidget";
 
 interface ShopLayoutProps {
   children: React.ReactNode;
@@ -45,16 +46,8 @@ export function ShopLayout({ children, showCategoryStrip }: ShopLayoutProps) {
         {children}
       </main>
 
-      {/* One entry point to the shopping assistant on desktop (phones use the bottom bar). */}
-      {!isTaskPage && (
-        <Link
-          href="/assistant"
-          className="hidden md:inline-flex fixed bottom-6 right-6 z-30 h-12 pl-4 pr-5 rounded-full bg-slate-900 text-white text-sm font-semibold items-center gap-2 shadow-lg hover:bg-slate-800 transition-colors"
-        >
-          <Sparkles className="w-4 h-4 text-amber-300" />
-          Ask CartPilot
-        </Link>
-      )}
+      {/* Floating Pop-up Chatbot Assistant */}
+      <AssistantChatWidget />
 
       <MiniCartDrawer open={cartDrawerOpen} onOpenChange={setCartDrawerOpen} />
       <StoreConflictDialog />

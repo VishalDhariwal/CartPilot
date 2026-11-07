@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { getCategories } from "../../api/market";
 import { useCustomerLocation } from "../../hooks/useCustomerLocation";
+import { useStoreSelection } from "../../hooks/useStoreSelection";
 import { StoreSelector } from "../store/StoreSelector";
 import type { CategoryItem } from "../../api/types";
 
@@ -12,23 +13,30 @@ import type { CategoryItem } from "../../api/types";
 export function CategoryStrip() {
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [location] = useLocation();
-  const { location: custLoc } = useCustomerLocation();
+  const { location: custLoc, isDefaultLocation } = useCustomerLocation();
+  const { selectedStore } = useStoreSelection();
+  const storeSlug = selectedStore?.slug;
 
   useEffect(() => {
     let alive = true;
-    getCategories({ lat: custLoc.lat, lng: custLoc.lng })
+    getCategories({
+      ...(isDefaultLocation ? {} : { lat: custLoc.lat, lng: custLoc.lng }),
+      store: storeSlug,
+    })
       .then((res) => alive && setCategories(res.categories || []))
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [custLoc.lat, custLoc.lng]);
+  }, [isDefaultLocation, custLoc.lat, custLoc.lng, storeSlug]);
 
   const onAllItems = location === "/search" && !window.location.search.includes("category=");
 
   const chip = (active: boolean) =>
-    `shrink-0 h-8 px-3 rounded-full text-[13px] inline-flex items-center transition-colors ${
-      active ? "bg-slate-900 text-white font-semibold" : "text-slate-700 hover:bg-slate-100 font-medium"
+    `shrink-0 h-8 px-3.5 rounded-full text-[13px] inline-flex items-center transition-all ${
+      active
+        ? "bg-teal-700 !text-white font-bold shadow-xs ring-1 ring-teal-800/20"
+        : "text-slate-700 hover:bg-slate-100 hover:text-slate-900 font-medium"
     }`;
 
   return (

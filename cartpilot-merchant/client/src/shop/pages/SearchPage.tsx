@@ -18,10 +18,17 @@ interface SearchPageProps {
 
 export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
   const params = useParams<{ categoryId?: string }>();
-  const activeCategoryId = propCategoryId || params.categoryId;
+  const [, setLocation] = useLocation();
   const { location: custLoc } = useCustomerLocation();
   const { selectedStore } = useStoreSelection();
   const { searchParams, setParam, setParams } = useSearchParamsState();
+
+  const activeCategoryId =
+    propCategoryId ||
+    params.categoryId ||
+    searchParams.get("category") ||
+    searchParams.get("categoryId") ||
+    undefined;
 
   const q = searchParams.get("q") || "";
   const sort = (searchParams.get("sort") as any) || "relevance";
@@ -93,10 +100,14 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
   };
 
   // Find active category name for sort bar tag
-  const activeCategoryObj = facets.categories.find(
+  const activeCategoryObj = (facets.categories || []).find(
     (c) => c.id === activeCategoryId
   );
-  const activeCategoryName = activeCategoryObj?.name;
+  const activeCategoryName =
+    activeCategoryObj?.name ||
+    (activeCategoryId
+      ? activeCategoryId.replace(/^cat_/, "").replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase())
+      : undefined);
 
   const handleBrandToggle = (brandName: string) => {
     const next = selectedBrands.includes(brandName)
@@ -107,17 +118,17 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
 
   const handleCategoryChange = (catId: string | null) => {
     if (catId) {
-      window.location.href = `/c/${catId}`;
+      setLocation(`/c/${catId}`);
     } else {
-      window.location.href = `/search`;
+      setLocation(`/search`);
     }
   };
 
   const handleClearAll = () => {
     if (activeCategoryId) {
-      window.location.href = `/c/${activeCategoryId}`;
+      setLocation(`/c/${activeCategoryId}`);
     } else {
-      window.location.href = `/search`;
+      setLocation(`/search`);
     }
   };
 

@@ -128,6 +128,9 @@ export const platformApi = {
   async getCustomerMe() {
     return apiRequest("/api/auth/me", { auth: "customer" });
   },
+  async customerLogin(data: { phone: string; password?: string; name?: string }) {
+    return apiRequest("/api/auth/customer/login", { method: "POST", body: JSON.stringify(data) });
+  },
   async requestOtp(phone: string) {
     return apiRequest("/api/auth/otp/request", { method: "POST", body: JSON.stringify({ phone }) });
   },
@@ -184,10 +187,30 @@ export const platformApi = {
       body: JSON.stringify(data),
     });
   },
+  async createProduct(storeId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/products`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
   async bulkListing(storeId: string, data: any) {
     return apiRequest(`/api/stores/${storeId}/products/bulk-listing`, {
       method: "POST",
       body: JSON.stringify(data),
+    });
+  },
+  async getProductMultilingualTags(storeId: string, productId: string) {
+    return apiRequest(`/api/stores/${storeId}/products/${productId}/multilingual-tags`);
+  },
+  async updateProductMultilingualTags(storeId: string, productId: string, data: any) {
+    return apiRequest(`/api/stores/${storeId}/products/${productId}/multilingual-tags`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+  },
+  async generateProductMultilingualTags(storeId: string, productId: string) {
+    return apiRequest(`/api/stores/${storeId}/products/${productId}/multilingual-tags/generate`, {
+      method: "POST",
     });
   },
 
@@ -195,10 +218,18 @@ export const platformApi = {
   async uploadCsv(storeId: string, file: File) {
     const fd = new FormData();
     fd.append("file", file);
-    return apiRequest(`/api/stores/${storeId}/import/csv`, {
+    const data: any = await apiRequest(`/api/stores/${storeId}/import/csv`, {
       method: "POST",
       body: fd,
     });
+    if (!data.job && data.job_id) {
+      data.job = {
+        id: data.job_id,
+        status: data.status,
+        ...(data.summary || {}),
+      };
+    }
+    return data;
   },
   async getImportJob(storeId: string, jobId: string) {
     return apiRequest(`/api/stores/${storeId}/import/jobs/${jobId}`);
@@ -347,11 +378,13 @@ export const platformApi = {
   },
 
   // Store Orders Board
-  async getStoreOrders(storeId: string, params?: { status?: string; tab?: string; search?: string }) {
+  async getStoreOrders(storeId: string, params?: { status?: string; tab?: string; search?: string; page?: number; limit?: number }) {
     const searchParams = new URLSearchParams();
     if (params?.status) searchParams.set("status", params.status);
     if (params?.tab) searchParams.set("tab", params.tab);
     if (params?.search) searchParams.set("search", params.search);
+    if (params?.page) searchParams.set("page", String(params.page));
+    if (params?.limit) searchParams.set("limit", String(params.limit));
     const qs = searchParams.toString() ? `?${searchParams.toString()}` : "";
     return apiRequest(`/api/stores/${storeId}/orders${qs}`);
   },
@@ -648,6 +681,29 @@ export const platformApi = {
     return apiRequest(`/api/stores/${storeId}/ask/consent`, {
       method: "POST",
       body: JSON.stringify({ enabled }),
+    });
+  },
+  async approveCopilotPriceChange(
+    storeId: string,
+    data: { product_id: string; new_price_paise: number; conversation_id?: string }
+  ) {
+    return apiRequest(`/api/stores/${storeId}/ask/actions/approve-price-change`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async approveCopilotPurchaseOrder(
+    storeId: string,
+    data: {
+      supplier_id: string;
+      items: { product_id: string; order_qty: number; unit_cost_paise: number }[];
+      notes?: string;
+      conversation_id?: string;
+    }
+  ) {
+    return apiRequest(`/api/stores/${storeId}/ask/actions/approve-purchase-order`, {
+      method: "POST",
+      body: JSON.stringify(data),
     });
   },
 

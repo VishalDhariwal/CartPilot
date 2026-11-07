@@ -4,9 +4,11 @@ import type { CustomerOrder } from "./types";
 // Mirrors backend CreateOrderRequest (backend/orders/routes_customer.py).
 // No prices are sent: the server re-prices every line and computes fees and totals.
 export interface CreateOrderPayload {
-  store_slug: string;
+  store_slug?: string;
+  store_id?: string;
   fulfillment: "pickup" | "delivery" | "reserve";
-  items: Array<{ product_id: string; qty: number }>;
+  payment_method?: "online" | "pay_at_store" | "cash" | "counter";
+  items: Array<{ product_id: string; qty: number; pack_qty?: number }>;
   idempotency_key: string;
   phone?: string;
   name?: string;

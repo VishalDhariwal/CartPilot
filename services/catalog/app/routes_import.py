@@ -95,12 +95,15 @@ async def upload_catalog_csv(
                 """
                 UPDATE import_jobs
                 SET status = 'awaiting_review', updated_at = now()
-                WHERE id = %s;
+                WHERE id = %s
+                RETURNING *;
                 """,
                 (job_id,),
             )
+            job_record = cur.fetchone()
 
-    return {"job_id": job_id, "summary": summary, "status": "awaiting_review"}
+    job_data = dict(job_record) if job_record else {"id": job_id, "status": "awaiting_review", "summary": summary}
+    return {"job_id": job_id, "summary": summary, "status": "awaiting_review", "job": job_data}
 
 
 @router.get("/import/jobs/{job_id}")

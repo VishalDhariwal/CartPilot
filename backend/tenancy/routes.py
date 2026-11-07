@@ -135,6 +135,7 @@ def create_store(req: CreateStoreRequest, staff: StaffContext = Depends(current_
     base_slug = slugify(f"{req.name}-{req.city}")
 
     default_settings = {
+        "ask_ai_enabled": True,
         "default_online_buffer": 1,
         "few_left_threshold": 5,
         "hide_out_of_stock_online": False,

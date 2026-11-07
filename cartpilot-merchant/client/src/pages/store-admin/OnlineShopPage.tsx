@@ -133,9 +133,9 @@ export default function OnlineShopPage() {
           <h1 className="text-2xl font-display font-extrabold text-slate-900 tracking-tight">
             Online Shop
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500">
+          {/* <p className="text-xs sm:text-sm text-slate-500">
             Control customer ordering status, delivery radius, buffer quantities, and live storefront.
-          </p>
+          </p> */}
         </div>
 
         <div className="flex items-center gap-2">
@@ -173,9 +173,8 @@ export default function OnlineShopPage() {
             </CardTitle>
             <div className="flex items-center gap-2">
               <span
-                className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
-                  onlinePaused ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-900"
-                }`}
+                className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${onlinePaused ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-900"
+                  }`}
               >
                 {onlinePaused ? "Paused" : "Open for Orders"}
               </span>

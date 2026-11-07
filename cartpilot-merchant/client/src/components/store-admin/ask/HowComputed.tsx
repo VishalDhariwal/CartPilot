@@ -117,7 +117,7 @@ export function HowComputed({ how }: HowComputedProps) {
                 <span>
                   Rows:{" "}
                   <strong className="text-slate-700">
-                    {rowCount}
+                    {rowCount === 0 ? "0 (no matches)" : rowCount}
                     {how.truncated ? " (truncated at 200)" : ""}
                   </strong>
                 </span>

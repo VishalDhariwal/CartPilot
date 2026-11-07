@@ -1,4 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
+import { useLocation } from "wouter";
+import { useAuth } from "./AuthContext";
+import { toast } from "sonner";
 
 export interface CartItem {
   productId: string;
@@ -33,7 +36,7 @@ interface CartContextType {
     store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     item: Omit<CartItem, "qty">,
     qty?: number
-  ) => { conflict: boolean; currentStore?: string; newStore?: string };
+  ) => { conflict: boolean; unauthenticated?: boolean; currentStore?: string; newStore?: string };
   clearAndAddToCart: (
     store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     item: Omit<CartItem, "qty">,
@@ -42,7 +45,7 @@ interface CartContextType {
   replaceItems: (
     store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     items: CartItem[]
-  ) => { conflict: boolean; currentStore?: string; newStore?: string };
+  ) => { conflict: boolean; unauthenticated?: boolean; currentStore?: string; newStore?: string };
   clearAndReplaceItems: (
     store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     items: CartItem[]
@@ -66,6 +69,9 @@ export const cartLineKey = (it: { productId: string; packQty?: number }) =>
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated } = useAuth();
+  const [, setLocation] = useLocation();
+
   const [cart, setCart] = useState<StoreCart | null>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -77,25 +83,74 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const [lastValidatedAt, setLastValidatedAt] = useState<number | null>(null);
 
+  // Clear cart if not logged in
   useEffect(() => {
-    if (cart && cart.items.length > 0) {
+    if (!isAuthenticated) {
+      setCart(null);
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {}
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (isAuthenticated && cart && cart.items.length > 0) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(cart));
     } else {
       localStorage.removeItem(STORAGE_KEY);
     }
+  }, [cart, isAuthenticated]);
+
+  // Auto-repair missing storeSlug in existing cart (e.g., from older sessions)
+  useEffect(() => {
+    if (cart && (!cart.storeSlug || cart.storeSlug === "undefined") && cart.items.length > 0) {
+      fetch(`/api/market/products/${cart.items[0].productId}`)
+        .then((r) => r.json())
+        .then((data) => {
+          const offer = data?.offers?.[0];
+          if (offer?.store_slug) {
+            setCart((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    storeSlug: offer.store_slug,
+                    storeName: prev.storeName || offer.store_name || "Local Store",
+                    storeId: prev.storeId || offer.store_id,
+                  }
+                : null
+            );
+          }
+        })
+        .catch(() => {});
+    }
   }, [cart]);
 
+  const promptLogin = () => {
+    toast.error("Please log in to add items to your cart");
+    const current = window.location.pathname + window.location.search;
+    setLocation(`/login?redirect=${encodeURIComponent(current)}`);
+  };
+
   const addToCart = (
-    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
+    store: { slug?: string; store_slug?: string; name?: string; store_name?: string; id?: string; store_id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     item: Omit<CartItem, "qty">,
     qty = 1
   ) => {
+    if (!isAuthenticated) {
+      promptLogin();
+      return { conflict: false, unauthenticated: true };
+    }
+
+    const targetSlug = store.slug || store.store_slug || "";
+    const targetName = store.name || store.store_name || "Store";
+    const targetId = store.id || store.store_id;
+
     // Check single-store restriction (§9.1)
-    if (cart && cart.items.length > 0 && cart.storeSlug !== store.slug) {
+    if (cart && cart.items.length > 0 && cart.storeSlug && targetSlug && cart.storeSlug !== targetSlug) {
       return {
         conflict: true,
         currentStore: cart.storeName,
-        newStore: store.name,
+        newStore: targetName,
       };
     }
 
@@ -115,9 +170,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
 
       return {
-        storeSlug: store.slug,
-        storeName: store.name,
-        storeId: store.id || prev?.storeId,
+        storeSlug: targetSlug || prev?.storeSlug || "",
+        storeName: targetName || prev?.storeName || "",
+        storeId: targetId || prev?.storeId,
         deliveryFeePaise: store.deliveryFeePaise !== undefined ? store.deliveryFeePaise : prev?.deliveryFeePaise ?? null, // null = no delivery, 0 = free
         minOrderPaise: store.minOrderPaise ?? prev?.minOrderPaise ?? 0,
         items: currentItems,
@@ -128,14 +183,22 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   };
 
   const clearAndAddToCart = (
-    store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
+    store: { slug?: string; store_slug?: string; name?: string; store_name?: string; id?: string; store_id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     item: Omit<CartItem, "qty">,
     qty = 1
   ) => {
+    if (!isAuthenticated) {
+      promptLogin();
+      return;
+    }
+    const targetSlug = store.slug || store.store_slug || "";
+    const targetName = store.name || store.store_name || "Store";
+    const targetId = store.id || store.store_id;
+
     setCart({
-      storeSlug: store.slug,
-      storeName: store.name,
-      storeId: store.id,
+      storeSlug: targetSlug,
+      storeName: targetName,
+      storeId: targetId,
       deliveryFeePaise: store.deliveryFeePaise ?? null, // null = no delivery, 0 = free
       minOrderPaise: store.minOrderPaise ?? 0,
       items: [{ ...item, qty }],
@@ -146,6 +209,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     items: CartItem[]
   ) => {
+    if (!isAuthenticated) {
+      promptLogin();
+      return { conflict: false, unauthenticated: true };
+    }
     if (cart && cart.items.length > 0 && cart.storeSlug !== store.slug) {
       return {
         conflict: true,
@@ -169,6 +236,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     store: { slug: string; name: string; id?: string; deliveryFeePaise?: number | null; minOrderPaise?: number },
     items: CartItem[]
   ) => {
+    if (!isAuthenticated) {
+      promptLogin();
+      return;
+    }
     setCart({
       storeSlug: store.slug,
       storeName: store.name,
@@ -181,6 +252,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   /** key = cartLineKey(item); for packed goods that is just the productId. */
   const updateQty = (key: string, qty: number) => {
+    if (!isAuthenticated) {
+      promptLogin();
+      return;
+    }
     setCart((prev) => {
       if (!prev) return null;
       if (qty <= 0) {

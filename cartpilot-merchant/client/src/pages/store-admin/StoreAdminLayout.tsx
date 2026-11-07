@@ -11,7 +11,6 @@ import {
   Globe,
   Users,
   Settings,
-  Wand2,
   ExternalLink,
   LogOut,
   Sparkles,
@@ -27,6 +26,8 @@ import {
   ChevronRight,
   PanelLeftClose,
   PanelLeftOpen,
+  MoreHorizontal,
+  X,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -81,15 +82,13 @@ export const MAIN_NAV_ITEMS: NavItem[] = [
   { label: "Orders", path: "/store-admin/orders", icon: ClipboardList, badgeKey: "newOrders", minRole: "staff" },
   { label: "Stock", path: "/store-admin/stock", icon: Package, badgeKey: "stockAlerts", minRole: "staff" },
   { label: "Stock ledger", path: "/store-admin/stock-ledger", icon: FileSpreadsheet, minRole: "manager" },
-  { label: "Money", path: "/store-admin/money", icon: IndianRupee, badgeKey: "yesterdayUnclosed", minRole: "manager" },
 ];
 
 export const SECONDARY_NAV_ITEMS: NavItem[] = [
-  { label: "Buying", path: "/store-admin/buying", icon: Truck, minRole: "manager" },
+  { label: "Purchase", path: "/store-admin/buying", icon: Truck, minRole: "manager" },
   { label: "Online shop", path: "/store-admin/online-shop", icon: Globe, badgeKey: "onlinePaused", minRole: "manager" },
   { label: "Staff", path: "/store-admin/staff", icon: Users, minRole: "manager" },
   { label: "Settings", path: "/store-admin/settings", icon: Settings, minRole: "owner" },
-  { label: "Setup wizard", path: "/store-admin/onboarding", icon: Wand2, minRole: "owner" },
 ];
 
 export const ALL_ADMIN_NAV_ITEMS = [...MAIN_NAV_ITEMS, ...SECONDARY_NAV_ITEMS];
@@ -98,8 +97,17 @@ const MOBILE_TABS: NavItem[] = [
   { label: "Today", path: "/store-admin", icon: CalendarCheck, exact: true, minRole: "staff" },
   { label: "Billing", path: "/store-admin/pos", icon: ScanBarcode, minRole: "staff" },
   { label: "Orders", path: "/store-admin/orders", icon: ClipboardList, badgeKey: "newOrders", minRole: "staff" },
-  { label: "Stock", path: "/store-admin/stock", icon: Package, minRole: "staff" },
   { label: "Copilot", path: "/store-admin/ask", icon: Sparkles, minRole: "staff" },
+];
+
+export const MORE_NAV_ITEMS: NavItem[] = [
+  { label: "Stock", path: "/store-admin/stock", icon: Package, badgeKey: "stockAlerts", minRole: "staff" },
+  { label: "Sales", path: "/store-admin/sales", icon: TrendingUp, minRole: "staff" },
+  { label: "Stock ledger", path: "/store-admin/stock-ledger", icon: FileSpreadsheet, minRole: "manager" },
+  { label: "Purchase", path: "/store-admin/buying", icon: Truck, minRole: "manager" },
+  { label: "Online shop", path: "/store-admin/online-shop", icon: Globe, badgeKey: "onlinePaused", minRole: "manager" },
+  { label: "Staff", path: "/store-admin/staff", icon: Users, minRole: "manager" },
+  { label: "Settings", path: "/store-admin/settings", icon: Settings, minRole: "owner" },
 ];
 
 function SidebarToggle({ collapsed, onClick }: { collapsed: boolean; onClick: () => void }) {
@@ -166,10 +174,72 @@ export function RequireStoreRole({ path, children }: { path: string; children: R
   );
 }
 
+function OnboardingShell({ children }: { children: React.ReactNode }) {
+  const [, setLocation] = useLocation();
+  const { staff: user, logout: staffLogout } = useStaffAuth();
+
+  const logout = () => {
+    staffLogout();
+    setLocation("/auth");
+  };
+
+  return (
+    <InsideAdminLayout.Provider value={true}>
+      <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
+        {/* Focused Top Header */}
+        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between shrink-0 sticky top-0 z-30 shadow-2xs">
+          <div className="flex items-center gap-3">
+            <span className="w-9 h-9 rounded-xl bg-teal-800 text-white grid place-items-center font-display font-extrabold text-sm shadow-xs">
+              CP
+            </span>
+            <div>
+              <span className="font-display font-bold text-slate-900 text-base leading-tight block">
+                CartPilot
+              </span>
+              <span className="text-[11px] text-teal-700 font-semibold uppercase tracking-wider block">
+                Store Setup & Launch
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {user && (
+              <span className="hidden sm:inline-flex text-xs text-slate-500 font-medium">
+                Signed in as <strong className="ml-1 text-slate-800 font-semibold">{user.name || user.email}</strong>
+              </span>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={logout}
+              className="text-xs text-slate-500 hover:text-rose-600 gap-1.5"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign out</span>
+            </Button>
+          </div>
+        </header>
+
+        {/* Main Onboarding Container */}
+        <main className="flex-1 py-8 px-4 sm:px-6 lg:px-8 max-w-4xl mx-auto w-full">
+          {children}
+        </main>
+      </div>
+    </InsideAdminLayout.Provider>
+  );
+}
+
 export default function StoreAdminLayout({ children }: StoreAdminLayoutProps) {
   const nested = useContext(InsideAdminLayout);
   if (nested) return <>{children}</>;
   const activeStoreId = useActiveStoreId();
+  const [location] = useLocation();
+  const isOnboarding = location.startsWith("/store-admin/onboarding");
+
+  if (isOnboarding) {
+    return <OnboardingShell>{children}</OnboardingShell>;
+  }
+
   return (
     <OrderInboxProvider storeId={activeStoreId}>
       <AdminShell>{children}</AdminShell>
@@ -274,6 +344,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
     if (saved && !stores.some((s) => s.id === saved)) {
       if (refreshedFor.current === saved) {
         if (stores.length > 0) setActiveStoreId(stores[0].id);
+        else setActiveStoreId("");
         return;
       }
       refreshedFor.current = saved;
@@ -284,7 +355,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
   }, [stores, refresh]);
 
   const loadExtraCounts = useCallback(async () => {
-    if (!activeStoreId) return;
+    if (!activeStoreId || location.startsWith("/store-admin/onboarding")) return;
     try {
       const todayData = await platformApi.getToday(activeStoreId);
       setExtraCounts({
@@ -295,7 +366,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
-  }, [activeStoreId]);
+  }, [activeStoreId, location]);
 
   useEffect(() => {
     loadExtraCounts();
@@ -303,21 +374,40 @@ function AdminShell({ children }: { children: React.ReactNode }) {
     return () => clearInterval(t);
   }, [loadExtraCounts, location]);
 
+  useEffect(() => setMobileNavOpen(false), [location]);
 
   const activeStore = stores.find((s) => s.id === activeStoreId);
   const role = activeStore?.role;
+
+  // Onboarding gate: For all new / future stores, require setup to be completed before using the app.
+  // Stores that are not live yet (or users with no store yet) must complete onboarding first.
+  useEffect(() => {
+    if (!location.startsWith("/store-admin/onboarding")) {
+      if (stores.length === 0) {
+        setLocation("/store-admin/onboarding");
+      } else if (activeStore && activeStore.status !== "live") {
+        setLocation("/store-admin/onboarding");
+      }
+    }
+  }, [stores, activeStore, location, setLocation]);
 
   const logout = () => {
     staffLogout();
     setLocation("/auth");
   };
 
-  useEffect(() => setMobileNavOpen(false), [location]);
   const isPosPage = location === "/store-admin/pos";
   const isAskPage = location.startsWith("/store-admin/ask");
   const currentNavLabel =
     ALL_ADMIN_NAV_ITEMS.find((it) => (it.exact ? location === it.path : location === it.path || location.startsWith(`${it.path}/`)))
       ?.label || "";
+  const isMoreActive = MORE_NAV_ITEMS.some((item) =>
+    item.exact ? location === item.path : location === item.path || location.startsWith(`${item.path}/`)
+  );
+  const moreHasBadge =
+    extraCounts.stockAlerts > 0 ||
+    extraCounts.yesterdayUnclosed ||
+    extraCounts.onlinePaused;
 
   const renderBadge = (key?: string) => {
     if (key === "newOrders" && waitingCount > 0) {
@@ -648,15 +738,97 @@ function AdminShell({ children }: { children: React.ReactNode }) {
           </main>
         </div>
 
-        {/* Phone menu: the same sidebar with every page */}
+        {/* Phone "More" sheet: expands and displays other pages (Stock, Sales, Money, Staff, Settings, etc.) */}
         <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          <SheetContent side="left" className="p-0 w-72">
-            <SheetTitle className="sr-only">Menu</SheetTitle>
-            {sidebar}
+          <SheetContent
+            side="bottom"
+            className="p-0 rounded-t-3xl max-h-[85vh] bg-white border-t border-slate-200 flex flex-col overflow-hidden shadow-2xl z-50"
+          >
+            <div className="w-10 h-1 rounded-full bg-slate-300 mx-auto mt-2.5 mb-1 shrink-0" />
+            <div className="px-5 pt-1 pb-3 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <div>
+                <SheetTitle className="font-display font-bold text-base text-slate-900">
+                  More Pages
+                </SheetTitle>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Store management, reports & settings
+                </p>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              <div className="grid grid-cols-2 gap-2.5">
+                {MORE_NAV_ITEMS.filter((item) => hasRole(role, item.minRole)).map((item) => {
+                  const Icon = item.icon;
+                  const active = item.exact
+                    ? location === item.path
+                    : location === item.path || location.startsWith(`${item.path}/`);
+                  return (
+                    <Link
+                      key={item.path}
+                      href={item.path}
+                      onClick={() => setMobileNavOpen(false)}
+                      className={`flex items-center gap-3 p-3 rounded-2xl border transition-all active:scale-95 ${
+                        active
+                          ? "bg-teal-50 border-teal-200 text-teal-900 font-bold shadow-xs"
+                          : "bg-slate-50/90 hover:bg-slate-100 border-slate-200/80 text-slate-800"
+                      }`}
+                    >
+                      <div
+                        className={`w-10 h-10 rounded-xl grid place-items-center shrink-0 ${
+                          active
+                            ? "bg-teal-700 text-white"
+                            : "bg-white text-slate-700 border border-slate-200/60 shadow-2xs"
+                        }`}
+                      >
+                        <Icon className="w-5 h-5" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-semibold truncate flex items-center gap-1.5">
+                          <span>{item.label}</span>
+                          {renderBadge(item.badgeKey)}
+                        </div>
+                        <div className="text-[10px] text-slate-400 capitalize truncate">
+                          {item.minRole === "owner" ? "Owner only" : item.minRole === "manager" ? "Manager" : "Staff"}
+                        </div>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* User footer in bottom sheet */}
+            <div className="border-t border-slate-100 p-3 bg-slate-50/80 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 grid place-items-center text-xs font-bold shrink-0">
+                  {(user?.name || user?.email || "U").slice(0, 1).toUpperCase()}
+                </span>
+                <div className="min-w-0">
+                  <span className="block text-xs font-semibold text-slate-900 truncate">
+                    {user?.name || "Staff"}
+                  </span>
+                  <span className="block text-[10px] text-slate-500 capitalize leading-tight">
+                    {role || "staff"}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  logout();
+                }}
+                className="h-8 px-3 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign out</span>
+              </button>
+            </div>
           </SheetContent>
         </Sheet>
 
-        {/* Mobile bottom tabs: Today · Billing · Orders · Stock · Ask */}
+        {/* Mobile bottom tabs: Today · Billing · Orders · Copilot · More */}
         <nav
           className="md:hidden fixed bottom-0 inset-x-0 h-14 bg-white border-t border-slate-200 flex items-center justify-around z-40 px-1 shadow-lg"
           aria-label="Mobile navigation"
@@ -682,6 +854,22 @@ function AdminShell({ children }: { children: React.ReactNode }) {
               </Link>
             );
           })}
+
+          {/* More Tab */}
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            aria-label="More store pages"
+            className={`relative flex flex-col items-center justify-center flex-1 h-full py-1 text-[10px] font-medium transition-colors cursor-pointer ${
+              isMoreActive || mobileNavOpen ? "text-teal-700 font-bold" : "text-slate-500 hover:text-slate-900"
+            }`}
+          >
+            <MoreHorizontal className="w-5 h-5 mb-0.5" />
+            <span>More</span>
+            {moreHasBadge && (
+              <span className="absolute top-1.5 right-[calc(50%-14px)] w-2 h-2 rounded-full bg-rose-600" />
+            )}
+          </button>
         </nav>
 
         {/* Change Password Dialog (Enforced when must_change_password is true) */}

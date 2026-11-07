@@ -109,13 +109,14 @@ def get_marketplace_categories(
     lat: Optional[float] = Query(None, description="Customer latitude"),
     lng: Optional[float] = Query(None, description="Customer longitude"),
     radius_km: float = Query(25.0, ge=1.0, le=100.0),
+    store: Optional[str] = Query(None, description="Optional store slug"),
 ):
     """
     Top-level category tree with visible, in-stock item counts.
     Hides empty categories.
     """
     with public_transaction() as conn:
-        categories = list_marketplace_categories(conn, lat=lat, lng=lng, radius_km=radius_km)
+        categories = list_marketplace_categories(conn, lat=lat, lng=lng, radius_km=radius_km, store_slug=store)
     return {"categories": categories, "count": len(categories)}
 
 

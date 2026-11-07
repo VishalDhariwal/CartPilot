@@ -9,7 +9,7 @@ __pycache__/
 coverage/
 htmlcov/
 tests/*
-
+/evals*
 # Node / Frontend
 node_modules/
 dist/
@@ -36,3 +36,5 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+graphify-out
+PRODUCT.md

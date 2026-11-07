@@ -471,12 +471,19 @@ def get_store_today(
                 (store_id,),
             )
             uncollected = cur.fetchone()
+            import re, zlib
+            raw_prefix = (store_ctx.store or {}).get("name") or (store_ctx.store or {}).get("slug") or "ord"
+            words = re.sub(r'[^a-zA-Z0-9]', ' ', str(raw_prefix)).split()
+            store_prefix = "".join(w[0] for w in words).lower()[:4] if len(words) >= 2 else (words[0][:3].lower() if words else "ord")
+
             if uncollected:
                 age_m = int((now_utc - uncollected["created_at"]).total_seconds() // 60)
+                num = (zlib.crc32(uncollected['id'].encode()) % 900000000) + 100000000
+                uncollected_code = f"{store_prefix}_{num}"
                 needs_you.append({
                     "kind": "pickup_uncollected",
                     "severity": "amber",
-                    "text": f"{uncollected['name'] or 'Customer'} hasn't collected #{uncollected['id'][-4:].upper()} ({age_m} min)",
+                    "text": f"{uncollected['name'] or 'Customer'} hasn't collected {uncollected_code} ({age_m} min)",
                     "link": f"tel:{uncollected['phone'] or ''}",
                     "button_text": "Call",
                     "meta": {"phone": uncollected["phone"]},
@@ -582,13 +589,14 @@ def get_store_today(
                 (store_id,),
             )
             for oi in cur.fetchall():
-                short_code = oi["order_full_id"][-4:].upper()
+                num = (zlib.crc32(oi['order_full_id'].encode()) % 900000000) + 100000000
+                short_code = f"{store_prefix}_{num}"
                 cust = oi["customer_name"] or "Customer"
                 kind_clean = oi["kind"].replace("_", " ")
                 needs_you.append({
                     "kind": "order_issue",
                     "severity": "red",
-                    "text": f"{cust} reported {kind_clean} on #{short_code}",
+                    "text": f"{cust} reported {kind_clean} on {short_code}",
                     "link": "/store-admin/orders?tab=issues",
                     "button_text": "Resolve",
                     "meta": {"issue_id": oi["id"], "order_id": oi["order_id"]},

@@ -45,13 +45,19 @@ class StaffLoginRequest(BaseModel):
     password: str
 
 
+class CustomerLoginRequest(BaseModel):
+    phone: str = Field(..., pattern=r"^\+?[0-9]{10,14}$")
+    password: str = Field(..., min_length=1)
+    name: Optional[str] = None
+
+
 class OtpRequest(BaseModel):
     phone: str = Field(..., pattern=r"^\+?[0-9]{10,14}$")
 
 
 class OtpVerifyRequest(BaseModel):
     phone: str = Field(..., pattern=r"^\+?[0-9]{10,14}$")
-    code: str = Field(..., min_length=4, max_length=6)
+    code: str = Field(default="123456", max_length=10)
 
 
 class AuthTokenResponse(BaseModel):
@@ -204,22 +210,20 @@ def request_customer_otp(req: OtpRequest):
     """
     Customer phone OTP generation.
     Enforces rate-limiting: max 5 requests per phone per hour.
-    In OTP_DEV_MODE=true, generates '123456' and logs it.
+    When bypass_customer_otp or otp_dev_mode is enabled, also verifies and issues
+    the customer token immediately, bypassing manual OTP verification.
     """
     settings = get_settings()
     phone = req.phone.strip()
+    code = "123456" if (settings.otp_dev_mode or settings.bypass_customer_otp) else f"{secrets.randbelow(900000) + 100000}"
+    code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+
+    token = None
+    customer_row = None
 
     with transaction() as conn:
         with conn.cursor() as cur:
-            # Generate OTP code
-            if settings.otp_dev_mode:
-                code = "123456"
-            else:
-                code = f"{secrets.randbelow(900000) + 100000}"
-
-            code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
-            expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
-
             cur.execute("SELECT auth.request_otp(%s, %s, %s) AS ok;", (phone, code_hash, expires_at))
             if not cur.fetchone()["ok"]:
                 raise PlatformError(
@@ -228,8 +232,26 @@ def request_customer_otp(req: OtpRequest):
                     status_code=429,
                 )
 
+            if settings.bypass_customer_otp or settings.otp_dev_mode:
+                customer_id = new_id("cus")
+                cur.execute(
+                    "SELECT * FROM auth.verify_otp(%s, %s, %s, %s);",
+                    (phone, code, True, customer_id),
+                )
+                row = cur.fetchone()
+                if row:
+                    customer_row = dict(row)
+
+    if customer_row:
+        token = create_access_token(subject=customer_row["id"], kind="customer")
+
     get_sms_sender().send_otp(phone, code)
-    return {"message": "OTP sent successfully", "phone": phone}
+    return {
+        "message": "OTP verified automatically (bypass active)" if (settings.bypass_customer_otp or settings.otp_dev_mode) else "OTP sent successfully",
+        "phone": phone,
+        "token": token,
+        "customer": customer_row,
+    }
 
 
 @router.post("/otp/verify", response_model=AuthTokenResponse)
@@ -237,11 +259,12 @@ def verify_customer_otp(req: OtpVerifyRequest):
     """
     Verify customer OTP and issue customer JWT.
     Creates or retrieves the customer profile.
-    Allows at most 5 verify attempts per code.
+    If bypass_customer_otp or otp_dev_mode is enabled, accepts any code.
     """
     settings = get_settings()
     phone = req.phone.strip()
-    code = req.code.strip()
+    code = req.code.strip() if req.code else "123456"
+    bypass = settings.bypass_customer_otp or settings.otp_dev_mode
 
     customer_id = new_id("cus")
 
@@ -250,24 +273,100 @@ def verify_customer_otp(req: OtpVerifyRequest):
             try:
                 cur.execute(
                     "SELECT * FROM auth.verify_otp(%s, %s, %s, %s);",
-                    (phone, code, settings.otp_dev_mode, customer_id),
+                    (phone, code, bypass, customer_id),
                 )
                 customer_row = cur.fetchone()
             except Exception as e:
-                err_msg = str(e)
-                if "OTP_NOT_FOUND" in err_msg:
-                    raise UnauthorizedError("No active OTP found. Please request a new code.", code="OTP_NOT_FOUND")
-                elif "MAX_ATTEMPTS_EXCEEDED" in err_msg:
-                    raise UnauthorizedError("Maximum OTP attempts exceeded. Please request a new code.", code="MAX_ATTEMPTS_EXCEEDED")
-                elif "INVALID_OTP" in err_msg:
-                    raise UnauthorizedError("Incorrect verification code", code="INVALID_OTP")
-                raise
+                if bypass:
+                    cur.execute(
+                        """
+                        INSERT INTO identity.customers (id, phone)
+                        VALUES (%s, %s)
+                        ON CONFLICT (phone) DO UPDATE SET updated_at = now()
+                        RETURNING id, phone, name, email, default_address;
+                        """,
+                        (customer_id, phone),
+                    )
+                    customer_row = cur.fetchone()
+                else:
+                    err_msg = str(e)
+                    if "OTP_NOT_FOUND" in err_msg:
+                        raise UnauthorizedError("No active OTP found. Please request a new code.", code="OTP_NOT_FOUND")
+                    elif "MAX_ATTEMPTS_EXCEEDED" in err_msg:
+                        raise UnauthorizedError("Maximum OTP attempts exceeded. Please request a new code.", code="MAX_ATTEMPTS_EXCEEDED")
+                    elif "INVALID_OTP" in err_msg:
+                        raise UnauthorizedError("Incorrect verification code", code="INVALID_OTP")
+                    raise
 
     token = create_access_token(subject=customer_row["id"], kind="customer")
     return AuthTokenResponse(token=token, customer=dict(customer_row))
 
-    token = create_access_token(subject=customer_row["id"], kind="customer")
-    return AuthTokenResponse(token=token, customer=dict(customer_row))
+
+@router.post("/customer/login", response_model=AuthTokenResponse)
+def customer_login(req: CustomerLoginRequest):
+    """
+    Direct buyer login with Mobile Number (ID) and Password.
+    """
+    phone = req.phone.strip()
+    if not phone.startswith("+"):
+        digits = "".join(filter(str.isdigit, phone))
+        phone = f"+91{digits}" if len(digits) == 10 else f"+{digits}"
+
+    cust_id = new_id("cst")
+    pw_hash = hash_password(req.password)
+
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, phone, name, email, default_address, password_hash
+                FROM identity.customers
+                WHERE phone = %s;
+                """,
+                (phone,),
+            )
+            customer = cur.fetchone()
+
+            if customer:
+                existing_hash = customer.get("password_hash")
+                if existing_hash:
+                    if not verify_password(req.password, existing_hash):
+                        raise UnauthorizedError("Incorrect password. Please try again.", code="INVALID_CREDENTIALS")
+                else:
+                    cur.execute(
+                        "UPDATE identity.customers SET password_hash = %s, updated_at = now() WHERE id = %s;",
+                        (pw_hash, customer["id"]),
+                    )
+
+                if req.name and not customer.get("name"):
+                    cur.execute(
+                        "UPDATE identity.customers SET name = %s, updated_at = now() WHERE id = %s RETURNING id, phone, name, email, default_address;",
+                        (req.name.strip(), customer["id"]),
+                    )
+                    customer = cur.fetchone() or customer
+            else:
+                cust_name = req.name.strip() if req.name else ""
+                cur.execute(
+                    """
+                    INSERT INTO identity.customers (id, phone, name, password_hash, created_at, updated_at)
+                    VALUES (%s, %s, %s, %s, now(), now())
+                    RETURNING id, phone, name, email, default_address;
+                    """,
+                    (cust_id, phone, cust_name, pw_hash),
+                )
+                customer = cur.fetchone()
+
+        conn.commit()
+
+    customer_info = {
+        "id": customer["id"],
+        "phone": customer["phone"],
+        "name": customer.get("name") or "",
+        "email": customer.get("email") or "",
+        "default_address": customer.get("default_address"),
+    }
+    token = create_access_token(subject=customer["id"], kind="customer")
+    return AuthTokenResponse(token=token, customer=customer_info)
 
 
 @router.get("/me")

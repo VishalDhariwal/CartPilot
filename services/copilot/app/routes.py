@@ -23,6 +23,13 @@ from .auth import StoreContext, require_store_access
 from .executor import is_copilot_configured, run_copilot_self_test
 from .metadata import get_schema_overview
 from .service import process_ask_question
+from backend.engine.llm import (
+    is_ollama_available,
+    get_active_provider,
+    get_active_model,
+    get_available_providers,
+)
+import os
 from cartpilot_common.db import transaction
 from cartpilot_common.errors import ForbiddenError, NotFoundError
 
@@ -67,6 +74,19 @@ class FeedbackRequest(BaseModel):
 
 class ConsentRequest(BaseModel):
     enabled: bool
+
+
+class ApprovePriceChangeRequest(BaseModel):
+    product_id: str
+    new_price_paise: int
+    conversation_id: Optional[str] = None
+
+
+class ApprovePurchaseOrderRequest(BaseModel):
+    supplier_id: str
+    items: List[Dict[str, Any]]
+    notes: Optional[str] = None
+    conversation_id: Optional[str] = None
 
 
 @router.post("", summary="Ask a question about the store")
@@ -302,6 +322,10 @@ def get_copilot_status(
         "role": store_ctx.role,
         "can_see_money": can_see_money,
         "is_owner": store_ctx.role == "owner",
+        "provider": get_active_provider(),
+        "model": get_active_model(),
+        "available_providers": get_available_providers(),
+        "ollama_available": is_ollama_available(),
     }
 
 
@@ -316,3 +340,67 @@ def toggle_copilot_consent(
         with conn.cursor() as cur:
             cur.execute("SELECT auth.set_store_ai_consent(%s, %s);", (store_id, req.enabled))
     return {"ok": True, "ask_ai_enabled": req.enabled}
+
+
+@router.post("/actions/approve-price-change", summary="Approve and execute product price change (Owner only)")
+def approve_price_change_endpoint(
+    req: ApprovePriceChangeRequest,
+    store_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner"})),
+):
+    """
+    Applies an owner-approved price update for a stock item.
+    Enforces strict RBAC: only users with role='owner' can execute this.
+    """
+    from .actions import execute_price_update, _pending_actions
+    try:
+        res = execute_price_update(
+            store_id=store_id,
+            tenant_id=store_ctx.tenant_id,
+            product_id=req.product_id,
+            new_price_paise=req.new_price_paise,
+            actor_user_id=store_ctx.user_id,
+            actor_name=getattr(store_ctx, "user_name", None) or "Store Owner",
+            role=store_ctx.role,
+        )
+        if req.conversation_id:
+            _pending_actions.pop(req.conversation_id, None)
+        return res
+    except (ForbiddenError, NotFoundError) as fe:
+        raise HTTPException(status_code=403 if isinstance(fe, ForbiddenError) else 404, detail=str(fe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to update price: {str(e)}")
+
+
+@router.post("/actions/approve-purchase-order", summary="Approve and execute purchase order creation (Owner/Manager only)")
+def approve_purchase_order_endpoint(
+    req: ApprovePurchaseOrderRequest,
+    store_id: str = Path(...),
+    store_ctx: StoreContext = Depends(require_store_access({"owner", "manager"})),
+):
+    """
+    Applies an owner- or manager-approved purchase order creation.
+    Enforces strict RBAC: only users with role='owner' or 'manager' can execute this.
+    """
+    from .actions import execute_po_creation, _pending_actions
+    try:
+        res = execute_po_creation(
+            store_id=store_id,
+            tenant_id=store_ctx.tenant_id,
+            supplier_id=req.supplier_id,
+            items=req.items,
+            notes=req.notes,
+            actor_user_id=store_ctx.user_id,
+            actor_name=getattr(store_ctx, "user_name", None) or "Store Admin",
+            role=store_ctx.role,
+        )
+        if req.conversation_id:
+            _pending_actions.pop(req.conversation_id, None)
+        return res
+    except ForbiddenError as fe:
+        raise HTTPException(status_code=403, detail=str(fe))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to create purchase order: {str(e)}")
+

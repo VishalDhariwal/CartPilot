@@ -241,8 +241,9 @@ def generate_cart_proposal(
     """
     openai_key = os.getenv("OPENAI_API_KEY")
     gemini_key = os.getenv("GEMINI_API_KEY")
-    if not openai_key and not gemini_key:
-        raise ValueError("Neither OPENAI_API_KEY nor GEMINI_API_KEY is set in .env")
+    from backend.engine.llm import get_available_providers
+    if not openai_key and not gemini_key and not get_available_providers():
+        raise ValueError("No LLM provider configured (neither Ollama, OpenAI, nor Gemini).")
 
     spend_cap_paise = custom_spend_cap_paise or get_current_policy_spend_cap()
 

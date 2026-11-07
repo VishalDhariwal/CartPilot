@@ -92,7 +92,7 @@ class InventoryClient:
                 if row:
                     schemas = row.get("current_schemas") or []
                     user = row.get("current_user")
-                    return user == "svc_inventory" or "inventory" in schemas
+                    return user in ("svc_inventory", "cp_system")
         except Exception:
             pass
         return False

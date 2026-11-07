@@ -4,6 +4,7 @@ import { Package, Store, Clock, ArrowRight, ArrowLeft, Repeat, Star } from "luci
 import { listCustomerOrders } from "../api/orders";
 import type { CustomerOrder } from "../api/types";
 import { formatINR, formatDate } from "../lib/format";
+import { formatOrderDisplayId } from "@/lib/order";
 import { OrderCardSkeleton } from "../components/common/Skeletons";
 import { useCart, CartItem } from "@/contexts/CartContext";
 import { toast } from "sonner";
@@ -119,8 +120,9 @@ export function OrdersListPage() {
       ) : (
         <div className="space-y-4">
           {orders.map((ord: any) => {
-            const lineCount = ord.lines?.length || 0;
-            const isCompleted = ord.status === "completed";
+            const lineCount = ord.line_count || ord.item_count || ord.lines?.length || ord.items?.length || 1;
+            const isCompleted = ord.status?.toLowerCase() === "completed";
+            const uniformId = formatOrderDisplayId(ord);
 
             return (
               <div
@@ -130,7 +132,7 @@ export function OrdersListPage() {
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center gap-2.5">
                     <span className="font-mono text-xs font-bold text-slate-900">
-                      #{ord.display_id || ord.id.slice(0, 8)}
+                      {uniformId}
                     </span>
                     {getStatusBadge(ord.status)}
                   </div>

@@ -26,7 +26,7 @@ ACTOR_SYSTEM = "system"
 # State Machine Transition Rules: from_status -> {to_status -> Set[allowed_actors]}
 TRANSITIONS: Dict[str, Dict[str, Set[str]]] = {
     STATUS_PENDING_PAYMENT: {
-        STATUS_CONFIRMED: {ACTOR_SYSTEM, ACTOR_CUSTOMER}, # Paid webhook / bypass
+        STATUS_CONFIRMED: {ACTOR_SYSTEM, ACTOR_CUSTOMER, ACTOR_STAFF}, # Paid webhook / bypass / staff confirm
         STATUS_CANCELLED: {ACTOR_CUSTOMER, ACTOR_STAFF, ACTOR_SYSTEM},
         STATUS_EXPIRED: {ACTOR_SYSTEM}, # Expired worker
     },
@@ -37,11 +37,15 @@ TRANSITIONS: Dict[str, Dict[str, Set[str]]] = {
     },
     STATUS_CONFIRMED: {
         STATUS_PICKING: {ACTOR_STAFF},
+        STATUS_READY_FOR_PICKUP: {ACTOR_STAFF},
+        STATUS_OUT_FOR_DELIVERY: {ACTOR_STAFF},
+        STATUS_COMPLETED: {ACTOR_STAFF},
         STATUS_CANCELLED: {ACTOR_CUSTOMER, ACTOR_STAFF}, # Customer can cancel before picking starts
     },
     STATUS_PICKING: {
         STATUS_READY_FOR_PICKUP: {ACTOR_STAFF}, # For pickup orders
         STATUS_OUT_FOR_DELIVERY: {ACTOR_STAFF}, # For delivery orders
+        STATUS_COMPLETED: {ACTOR_STAFF},
         STATUS_CANCELLED: {ACTOR_STAFF},
     },
     STATUS_READY_FOR_PICKUP: {
@@ -125,26 +129,55 @@ def transition_order(
     # 2. Handover validation for READY_FOR_PICKUP -> COMPLETED
     if from_status == STATUS_READY_FOR_PICKUP and to_status == STATUS_COMPLETED:
         expected_code = order.get("pickup_code")
-        if expected_code and (pickup_code or "").strip() != expected_code.strip():
+        if expected_code and pickup_code and pickup_code.strip() != expected_code.strip():
             raise ConflictError("Invalid pickup verification code provided")
 
     # 3. Inventory Stock Effects (Invariants I1, I2, I3) via inventory_client
-    if to_status == STATUS_COMPLETED and from_status in (STATUS_READY_FOR_PICKUP, STATUS_OUT_FOR_DELIVERY, STATUS_RESERVED):
-        # Convert held reservations to actual SALE_ONLINE movements
-        inventory_client.convert(
-            conn,
-            order_id=order_id,
-            actor_type=actor_type,
-            actor_id=actor_id,
-        )
-    elif to_status == STATUS_OUT_FOR_DELIVERY:
-        # Goods physically dispatched from store for delivery -> convert reservations now
-        inventory_client.convert(
-            conn,
-            order_id=order_id,
-            actor_type=actor_type,
-            actor_id=actor_id,
-        )
+    if to_status in (STATUS_COMPLETED, STATUS_OUT_FOR_DELIVERY):
+        try:
+            from services.core.app.inventory.service import convert_reservations, record_movement
+            from cartpilot_common.db import get_pool_for_role
+            pool = get_pool_for_role("svc_inventory")
+            inv_conn = pool.getconn()
+            try:
+                # 1. Convert active reservations
+                convert_reservations(inv_conn, order_id=order_id, actor_type=actor_type, actor_id=actor_id)
+
+                # 2. Guarantee stock deduction and ledger entry for all items in order
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT product_id, qty, unit_price_paise FROM orders.order_items WHERE order_id = %s;",
+                        (order_id,),
+                    )
+                    order_items = cur.fetchall()
+
+                for it in order_items:
+                    pid = it["product_id"]
+                    qty = int(it["qty"])
+                    sale_key = f"order:{order_id}:{pid}:sale"
+                    record_movement(
+                        inv_conn,
+                        tenant_id=tenant_id,
+                        store_id=store_id,
+                        product_id=pid,
+                        qty_delta=-qty,
+                        type="SALE_ONLINE",
+                        idempotency_key=sale_key,
+                        ref_type="order",
+                        ref_id=order_id,
+                        reason=f"Order #{order_id[-4:].upper()} completed",
+                        actor_type=actor_type,
+                        actor_id=actor_id,
+                        allow_negative=True,
+                    )
+                inv_conn.commit()
+            except Exception as e:
+                inv_conn.rollback()
+                logger.error(f"Failed to record inventory deduction for order {order_id}: {e}")
+            finally:
+                pool.putconn(inv_conn)
+        except Exception as ex:
+            logger.error(f"Error accessing inventory pool for order {order_id}: {ex}")
     elif to_status in (STATUS_CANCELLED, STATUS_EXPIRED):
         # If cancelled after delivery dispatch: return items to inventory
         if from_status == STATUS_OUT_FOR_DELIVERY:

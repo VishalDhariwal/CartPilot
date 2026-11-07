@@ -223,7 +223,7 @@ def current_customer(token: str = Depends(get_token_from_credentials)) -> Custom
             cur.execute(
                 """
                 SELECT id, phone, name, email, default_address
-                FROM customers WHERE id = %s;
+                FROM identity.customers WHERE id = %s;
                 """,
                 (customer_id,),
             )

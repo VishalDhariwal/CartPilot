@@ -16,7 +16,6 @@ import OnboardingWizard from "./pages/store-admin/OnboardingWizard";
 import TodayPage from "./pages/store-admin/TodayPage";
 import StockPage from "./pages/store-admin/StockPage";
 import StockLedgerPage from "./pages/store-admin/StockLedgerPage";
-import MoneyPage from "./pages/store-admin/MoneyPage";
 import SalesPage from "./pages/store-admin/SalesPage";
 import BuyingPage from "./pages/store-admin/BuyingPage";
 import OnlineShopPage from "./pages/store-admin/OnlineShopPage";
@@ -43,6 +42,15 @@ import { LoginPage } from "./shop/pages/LoginPage";
 import { AccountPage } from "./shop/pages/AccountPage";
 import { HelpPage } from "./shop/pages/HelpPage";
 import { NotFoundPage } from "./shop/pages/NotFoundPage";
+
+function AssistantPopupRedirect() {
+  const [, setLocation] = useLocation();
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("cartpilot-open-assistant"));
+    setLocation("/");
+  }, [setLocation]);
+  return null;
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -96,7 +104,6 @@ const AdminPos = adminPage("/store-admin/pos", PosScreen);
 const AdminOrders = adminPage("/store-admin/orders", StoreOrdersBoard);
 const AdminStock = adminPage("/store-admin/stock", StockPage);
 const AdminStockLedger = adminPage("/store-admin/stock-ledger", StockLedgerPage);
-const AdminMoney = adminPage("/store-admin/money", MoneyPage);
 const AdminBuying = adminPage("/store-admin/buying", BuyingPage);
 const AdminOnlineShop = adminPage("/store-admin/online-shop", OnlineShopPage);
 const AdminStaff = adminPage("/store-admin/staff", StaffPage);
@@ -118,7 +125,7 @@ function StoreAdminRoutes() {
           <Route path="/store-admin/orders" component={AdminOrders} />
           <Route path="/store-admin/stock" component={AdminStock} />
           <Route path="/store-admin/stock-ledger" component={AdminStockLedger} />
-          <Route path="/store-admin/money" component={AdminMoney} />
+          <Route path="/store-admin/money"><Redirect to="/store-admin/sales" /></Route>
           <Route path="/store-admin/buying" component={AdminBuying} />
           <Route path="/store-admin/online-shop" component={AdminOnlineShop} />
           <Route path="/store-admin/staff" component={AdminStaff} />
@@ -152,8 +159,8 @@ function ShopRoutes() {
         <Route path="/market"><Redirect to="/" /></Route>
         <Route path="/buyer"><Redirect to="/" /></Route>
         <Route path="/buyer/*"><Redirect to="/" /></Route>
-        <Route path="/search">{() => <SearchPage />}</Route>
-        <Route path="/c/:categoryId">{(params) => <SearchPage categoryId={params.categoryId} />}</Route>
+        <Route path="/search" component={SearchPage} />
+        <Route path="/c/:categoryId" component={SearchPage} />
         <Route path="/p/:productId" component={ProductPage} />
         <Route path="/s/:slug" component={StorePage} />
         <Route path="/cart" component={CartPage} />
@@ -168,7 +175,7 @@ function ShopRoutes() {
             <OrdersListPage />
           </RequireCustomer>
         </Route>
-        <Route path="/assistant" component={AssistantPage} />
+        <Route path="/assistant" component={AssistantPopupRedirect} />
         <Route path="/login" component={LoginPage} />
         <Route path="/account">
           <RequireCustomer>

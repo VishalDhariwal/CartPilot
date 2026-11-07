@@ -7,7 +7,7 @@ from backend.core.activity import log_activity
 from backend.core.auth import StoreContext, require_store_access
 from backend.core.db import transaction
 from backend.core.errors import ConflictError, NotFoundError
-from backend.orders.service import get_order_details
+from services.core.app.orders.service import get_order_details, compute_order_display_id
 from backend.orders.state_machine import ACTOR_STAFF, transition_order
 
 router = APIRouter(prefix="/api/stores/{store_id}/orders", tags=["Store Orders"])
@@ -105,9 +105,11 @@ def get_orders_inbox_summary(
 @router.get("")
 def list_store_orders(
     store_id: str = Path(...),
-    tab: Optional[str] = Query(None, description="Filter tab: active | new | packing | ready | done_today"),
+    tab: Optional[str] = Query(None, description="Filter tab: active | new | packing | ready | done_today | completed"),
     status: Optional[str] = Query(None, description="Direct status filter"),
     q: Optional[str] = Query(None, description="Search by short code, customer name or phone"),
+    page: Optional[int] = Query(None, ge=1, description="Page number"),
+    limit: Optional[int] = Query(None, ge=1, le=100, description="Items per page"),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
     """
@@ -120,38 +122,55 @@ def list_store_orders(
     if tab:
         t = tab.lower()
         if t == "new":
-            conditions.append("o.status IN ('CONFIRMED', 'RESERVED')")
+            conditions.append("o.status IN ('CONFIRMED', 'RESERVED', 'PENDING_PAYMENT')")
         elif t == "packing":
             conditions.append("o.status = 'PICKING'")
         elif t == "ready":
             conditions.append("o.status IN ('READY_FOR_PICKUP', 'OUT_FOR_DELIVERY')")
         elif t == "active":
             # live board: everything the shop still has to act on
-            conditions.append("o.status IN ('CONFIRMED', 'RESERVED', 'PICKING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY')")
+            conditions.append("o.status IN ('CONFIRMED', 'RESERVED', 'PICKING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY', 'PENDING_PAYMENT')")
         elif t == "done_today":
             conditions.append(
                 f"o.status IN ('COMPLETED', 'CANCELLED', 'EXPIRED') AND (COALESCE(o.updated_at, o.created_at) AT TIME ZONE '{store_tz}')::date = (now() AT TIME ZONE '{store_tz}')::date"
             )
+        elif t in ("completed", "done", "history"):
+            conditions.append("o.status IN ('COMPLETED', 'CANCELLED', 'EXPIRED')")
     elif status:
         conditions.append("o.status = %s")
         params.append(status.strip().upper())
 
     if q:
-        term = f"%{q.strip()}%"
-        conditions.append("(o.id ILIKE %s OR c.name ILIKE %s OR c.phone ILIKE %s)")
-        params.extend([term, term, term])
+        clean_q = q.strip()
+        last_part = clean_q.split("#")[-1].strip()
+        term = f"%{clean_q}%"
+        last_term = f"%{last_part}%" if last_part else term
+        conditions.append("(o.id ILIKE %s OR o.id ILIKE %s OR c.name ILIKE %s OR c.phone ILIKE %s)")
+        params.extend([term, last_term, term, term])
 
     where_sql = " AND ".join(conditions)
     now = datetime.now(timezone.utc)
 
+    limit_val = limit if limit is not None else 100
+    page_val = page if page is not None else 1
+    offset_val = (page_val - 1) * limit_val
+
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
+            cur.execute(
+                f"SELECT COUNT(*) AS total_count FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE {where_sql};",
+                tuple(params),
+            )
+            count_res = cur.fetchone()
+            total_count = (count_res.get("total_count") if isinstance(count_res, dict) else count_res[0]) or 0
+
             cur.execute(
                 f"""
                 SELECT
                     o.id,
                     o.status,
                     o.fulfillment,
+                    o.fulfillment as fulfillment_type,
                     o.subtotal_paise,
                     o.delivery_fee_paise,
                     o.total_paise,
@@ -166,16 +185,20 @@ def list_store_orders(
                     o.updated_at,
                     c.name as customer_name,
                     c.phone as customer_phone,
+                    s.slug as store_slug,
+                    s.name as store_name,
                     (
                         SELECT json_agg(json_build_object(
                             'product_id', oi.product_id,
                             'name', oi.name_snapshot,
+                            'product_name', oi.name_snapshot,
                             'qty', oi.qty,
                             'unit_price_paise', oi.unit_price_paise,
+                            'price_paise', oi.unit_price_paise,
                             'line_total_paise', oi.line_total_paise,
                             'pack_label', oi.pack_label,
                             'price_unit_qty', oi.price_unit_qty,
-                            'unit', p.unit
+                            'unit', COALESCE(p.unit, 'piece')
                         ))
                         FROM order_items oi
                         JOIN products p ON p.id = oi.product_id
@@ -183,11 +206,12 @@ def list_store_orders(
                     ) as items
                 FROM orders o
                 LEFT JOIN customers c ON c.id = o.customer_id
+                LEFT JOIN identity.stores s ON s.id = o.store_id
                 WHERE {where_sql}
                 ORDER BY o.created_at DESC
-                LIMIT 100;
+                LIMIT %s OFFSET %s;
                 """,
-                tuple(params),
+                tuple(params + [limit_val, offset_val]),
             )
             raw_rows = [dict(r) for r in cur.fetchall()]
 
@@ -203,10 +227,19 @@ def list_store_orders(
         if closed_past_30d and phone:
             r["customer_phone"] = _mask_phone(phone)
 
-        r["short_code"] = r["id"][-4:].upper()
+        store_id_info = r.get("store_name") or r.get("store_slug") or (store_ctx.store or {}).get("name") or (store_ctx.store or {}).get("slug")
+        short_code = compute_order_display_id(store_id_info, r["id"])
+        r["short_code"] = short_code
+        r["display_id"] = short_code
         orders_out.append(r)
 
-    return {"orders": orders_out, "count": len(orders_out)}
+    return {
+        "orders": orders_out,
+        "count": len(orders_out),
+        "total": total_count,
+        "page": page_val,
+        "limit": limit_val,
+    }
 
 
 @router.get("/{order_id}")

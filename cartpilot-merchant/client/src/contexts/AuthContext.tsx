@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo } from "react";
 import { platformApi } from "@/lib/api/platform";
+import { setActiveStoreId } from "@/lib/activeStore";
 import {
   CustomerSession,
   StaffSession,
@@ -61,7 +62,20 @@ export function useAuth() {
     };
   }, [session]);
 
-  const requestOtp = useCallback((phone: string) => platformApi.requestOtp(phone), []);
+  const loginCustomer = useCallback(async (phone: string, password?: string, name?: string) => {
+    const res: any = await platformApi.customerLogin({ phone, password: password || "123456", name });
+    if (!res?.token || !res?.customer) throw new Error("Sign-in failed. Please check your credentials.");
+    setCustomerSession({ token: res.token, customer: res.customer });
+    return res.customer;
+  }, []);
+
+  const requestOtp = useCallback(async (phone: string) => {
+    const res: any = await platformApi.requestOtp(phone);
+    if (res?.token && res?.customer) {
+      setCustomerSession({ token: res.token, customer: res.customer });
+    }
+    return res;
+  }, []);
 
   const verifyOtp = useCallback(async (phone: string, code: string) => {
     const res: any = await platformApi.verifyOtp(phone, code);
@@ -76,6 +90,7 @@ export function useAuth() {
     user,
     customer: session?.customer ?? null,
     isAuthenticated: !!session,
+    loginCustomer,
     requestOtp,
     verifyOtp,
     logout,
@@ -142,7 +157,10 @@ export function useStaffAuth() {
     return loadStaffSession(current.token);
   }, []);
 
-  const logout = useCallback(() => setStaffSession(null), []);
+  const logout = useCallback(() => {
+    setStaffSession(null);
+    setActiveStoreId("");
+  }, []);
 
   return {
     staff: session?.user ?? null,

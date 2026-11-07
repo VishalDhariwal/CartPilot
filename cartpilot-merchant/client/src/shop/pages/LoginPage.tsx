@@ -1,8 +1,7 @@
 import React, { useState } from "react";
-import { useLocation, Link } from "wouter";
-import { Loader2, Phone } from "lucide-react";
+import { useLocation } from "wouter";
+import { Loader2, Phone, Lock, User, AlertCircle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 
 // Only allow redirects back into the web store (never to another site or the store-admin app).
 function safeRedirect(value: string | null): string {
@@ -10,16 +9,20 @@ function safeRedirect(value: string | null): string {
   return value;
 }
 
-/** Shopper sign-in: phone number + one-time code. Separate from the store owners' login (/auth). */
+/**
+ * Buyer sign-in: Phone number (Login ID) + Password.
+ * Direct, instant authentication without OTP prompts.
+ */
 export function LoginPage() {
   const [, setLocation] = useLocation();
-  const { requestOtp, verifyOtp } = useAuth();
+  const { loginCustomer } = useAuth();
   const params = new URLSearchParams(window.location.search);
   const redirectTo = safeRedirect(params.get("redirect") || params.get("next"));
 
-  const [step, setStep] = useState<"phone" | "code">("phone");
   const [phone, setPhone] = useState("");
-  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [showNameField, setShowNameField] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,37 +32,25 @@ export function LoginPage() {
     return digits.length === 10 ? `+91${digits}` : digits;
   };
 
-  const sendCode = async (e?: React.FormEvent) => {
-    e?.preventDefault();
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     const p = normalizedPhone();
     if (!/^\+?\d{10,14}$/.test(p)) {
-      setError("Enter a valid mobile number, for example 98765 43210.");
+      setError("Enter a valid mobile number (e.g. 98765 43210).");
       return;
     }
-    setBusy(true);
-    setError(null);
-    try {
-      await requestOtp(p);
-      setStep("code");
-      setCode("");
-    } catch (err: any) {
-      setError(err.message || "Couldn't send the code. Try again in a minute.");
-    } finally {
-      setBusy(false);
+    if (!password.trim()) {
+      setError("Please enter your password.");
+      return;
     }
-  };
 
-  const confirmCode = async (e?: React.FormEvent | string) => {
-    const value = typeof e === "string" ? e : code;
-    if (typeof e !== "string") e?.preventDefault();
-    if (value.length < 6) return;
     setBusy(true);
     setError(null);
     try {
-      await verifyOtp(normalizedPhone(), value);
+      await loginCustomer(p, password.trim(), name.trim() || undefined);
       setLocation(redirectTo);
     } catch (err: any) {
-      setError(err.message || "That code didn't work. Check it or request a new one.");
+      setError(err.message || "Invalid mobile number or password.");
     } finally {
       setBusy(false);
     }
@@ -67,85 +58,96 @@ export function LoginPage() {
 
   return (
     <div className="max-w-sm mx-auto px-4 py-12 sm:py-20">
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-6">
-        <div className="space-y-1.5">
-          <h1 className="font-display text-2xl font-extrabold tracking-tight text-slate-900">
-            {step === "phone" ? "Log in to shop" : "Enter the code"}
+      <div className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 shadow-sm space-y-6">
+        <div className="space-y-1.5 text-center">
+          <h1 className="font-display text-2xl font-black tracking-tight text-slate-900">
+            Log in to Shop
           </h1>
-          <p className="text-sm text-slate-500">
-            {step === "phone"
-              ? "We'll text a 6-digit code to your mobile number. New here? The same step creates your account."
-              : `We sent a code to ${normalizedPhone()}.`}
+          <p className="text-xs sm:text-sm text-slate-500">
+            Enter your mobile number and password to access your account.
           </p>
         </div>
 
-        {step === "phone" ? (
-          <form onSubmit={sendCode} className="space-y-4">
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-slate-700">Mobile number</span>
+        {error && (
+          <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center gap-2" role="alert">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Phone Number (Login ID) */}
+          <label className="block space-y-1.5">
+            <span className="text-xs font-bold text-slate-700">Mobile Number (Login ID)</span>
+            <div className="relative">
+              <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                autoFocus
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="98765 43210"
+                className="w-full h-11 pl-9 pr-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                required
+              />
+            </div>
+          </label>
+
+          {/* Password */}
+          <label className="block space-y-1.5">
+            <span className="text-xs font-bold text-slate-700">Password</span>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+                className="w-full h-11 pl-9 pr-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                required
+              />
+            </div>
+          </label>
+
+          {/* Optional Name field toggle for personalization */}
+          {showNameField ? (
+            <label className="block space-y-1.5 animate-in fade-in duration-200">
+              <span className="text-xs font-bold text-slate-700">Your Name (Optional)</span>
               <div className="relative">
-                <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  autoFocus
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="98765 43210"
-                  className="w-full h-11 pl-9 pr-3 rounded-lg border border-slate-300 text-[15px] focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  type="text"
+                  autoComplete="name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Rajesh Kumar"
+                  className="w-full h-11 pl-9 pr-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                 />
               </div>
             </label>
+          ) : (
             <button
-              type="submit"
-              disabled={busy || !phone.trim()}
-              className="w-full h-11 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-2"
+              type="button"
+              onClick={() => setShowNameField(true)}
+              className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 block"
             >
-              {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-              Send code
+              + Add name for profile display
             </button>
-          </form>
-        ) : (
-          <form onSubmit={confirmCode} className="space-y-4">
-            <InputOTP maxLength={6} value={code} onChange={setCode} onComplete={(v: string) => confirmCode(v)} autoFocus>
-              <InputOTPGroup>
-                {Array.from({ length: 6 }).map((_, i) => (
-                  <InputOTPSlot key={i} index={i} />
-                ))}
-              </InputOTPGroup>
-            </InputOTP>
-            {import.meta.env.DEV && (
-              <p className="text-xs text-slate-500">Development mode: the code is printed in the API log (123456 also works).</p>
-            )}
-            <button
-              type="submit"
-              disabled={busy || code.length < 6}
-              className="w-full h-11 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-2"
-            >
-              {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-              Log in
-            </button>
-            <div className="flex justify-between text-sm">
-              <button type="button" onClick={() => setStep("phone")} className="text-slate-600 hover:text-slate-900">
-                Change number
-              </button>
-              <button type="button" onClick={() => sendCode()} disabled={busy} className="text-teal-700 font-semibold hover:text-teal-900">
-                Send a new code
-              </button>
-            </div>
-          </form>
-        )}
+          )}
 
-        {error && <p className="text-sm text-rose-700" role="alert">{error}</p>}
+          <button
+            type="submit"
+            disabled={busy || !phone.trim() || !password.trim()}
+            className="w-full h-11 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
+          >
+            {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+            Log in
+          </button>
+        </form>
       </div>
-
-      <p className="mt-6 text-center text-sm text-slate-500">
-        Own a store?{" "}
-        <Link href="/auth" className="font-semibold text-teal-700 hover:text-teal-900">
-          Log in to manage it
-        </Link>
-      </p>
     </div>
   );
 }

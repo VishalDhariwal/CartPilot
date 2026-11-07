@@ -15,6 +15,7 @@ class Settings:
         self.context_hmac_key = os.getenv("CONTEXT_HMAC_KEY", "c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01")
         self.auto_approve_tenants = os.getenv("AUTO_APPROVE_TENANTS", "true").lower() in ("true", "1")
         self.dev_otp_mode = os.getenv("DEV_OTP_MODE", "true").lower() in ("true", "1")
+        self.bypass_customer_otp = os.getenv("BYPASS_CUSTOMER_OTP", "true").lower() in ("true", "1")
         self.service_token = os.getenv("SERVICE_TOKEN_IDENTITY", "cp_internal_identity_token_secret_2026")
         self.cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",")]
 

@@ -37,10 +37,11 @@ def list_store_issues(
             cur.execute(
                 f"""
                 SELECT oi.*, c.name AS customer_name, c.phone AS customer_phone,
-                       o.id AS order_full_id
+                       o.id AS order_full_id, s.slug AS store_slug, s.name AS store_name
                 FROM orders.order_issues oi
                 JOIN orders.orders o ON o.id = oi.order_id
                 JOIN identity.customers c ON c.id = oi.customer_id
+                LEFT JOIN identity.stores s ON s.id = oi.store_id
                 WHERE oi.store_id = %s {status_clause}
                 ORDER BY oi.created_at DESC;
                 """,
@@ -48,8 +49,10 @@ def list_store_issues(
             )
             rows = [dict(r) for r in cur.fetchall()]
 
+            from services.orders.app.service import compute_order_display_id
             for r in rows:
-                r["short_code"] = r["order_full_id"][-4:].upper()
+                store_info = r.get("store_name") or r.get("store_slug")
+                r["short_code"] = compute_order_display_id(store_info, r["order_full_id"])
                 if r.get("created_at"):
                     r["created_at"] = r["created_at"].isoformat()
                 if r.get("updated_at"):

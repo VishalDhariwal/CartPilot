@@ -32,6 +32,24 @@ from services.orders.app.state_machine import (
 logger = logging.getLogger("cartpilot.orders.service")
 
 
+def compute_order_display_id(store_name_or_slug: Optional[str], order_id: str) -> str:
+    """
+    Conventional order ID format: <store_initials>_<9_digit_number>
+    e.g. ssk_989742514
+    """
+    import re, zlib
+    raw = store_name_or_slug or "ord"
+    words = re.sub(r'[^a-zA-Z0-9]', ' ', str(raw)).split()
+    if len(words) >= 2:
+        prefix = "".join(w[0] for w in words).lower()[:4]
+    elif len(words) == 1:
+        prefix = words[0][:3].lower()
+    else:
+        prefix = "ord"
+    num = (zlib.crc32(order_id.encode()) % 900000000) + 100000000
+    return f"{prefix}_{num}"
+
+
 def create_customer_order(
     conn,
     *,
@@ -39,6 +57,7 @@ def create_customer_order(
     store_slug: str,
     fulfillment: str,
     items: List[Dict[str, Any]],
+    payment_method: str = "online",
     delivery_address: Optional[Dict[str, Any]] = None,
     slot_start: Optional[datetime] = None,
     slot_end: Optional[datetime] = None,
@@ -265,10 +284,12 @@ def create_customer_order(
         order_id = new_id("ord")
         now = datetime.now(timezone.utc)
 
-        if fulfillment == "reserve":
-            initial_status = STATUS_RESERVED
+        is_pay_at_store = (fulfillment == "reserve") or (payment_method in ("cash", "counter", "pay_at_store", "cod"))
+
+        if is_pay_at_store:
+            initial_status = STATUS_CONFIRMED
             payment_status = "pay_at_store"
-            ttl_minutes = int(settings.get("reserve_hold_minutes", 60))
+            ttl_minutes = int(settings.get("reserve_hold_minutes", 1440))
             expires_at = now + timedelta(minutes=ttl_minutes)
             pickup_code = generate_pickup_code()
         else:
@@ -398,16 +419,21 @@ def create_customer_order(
             schema=OUTBOX_SCHEMA,
         )
 
+    display_id = compute_order_display_id(store_slug, order_id)
+
     return {
         "order": {
             "id": order_id,
             "store_id": store_id,
+            "store_slug": store_slug,
             "status": initial_status,
             "subtotal_paise": subtotal_paise,
             "delivery_fee_paise": delivery_fee_paise,
             "total_paise": total_paise,
             "payment_status": payment_status,
             "pickup_code": pickup_code,
+            "display_id": display_id,
+            "short_code": display_id,
             "expires_at": expires_at.isoformat() if expires_at else None,
             "items": order_items_data,
         },
@@ -600,9 +626,13 @@ def get_order_details(conn, order_id: str) -> Optional[Dict[str, Any]]:
             SELECT
                 o.*,
                 c.name AS customer_name,
-                c.phone AS customer_phone
+                c.phone AS customer_phone,
+                s.name AS store_name,
+                s.slug AS store_slug,
+                s.phone AS store_phone
             FROM orders.orders o
             LEFT JOIN identity.customers c ON c.id = o.customer_id
+            LEFT JOIN identity.stores s ON s.id = o.store_id
             WHERE o.id = %s;
             """,
             (order_id,),
@@ -612,6 +642,10 @@ def get_order_details(conn, order_id: str) -> Optional[Dict[str, Any]]:
             return None
         order = dict(order)
 
+        display_id = compute_order_display_id(order.get("store_name") or order.get("store_slug"), order["id"])
+        order["display_id"] = display_id
+        order["short_code"] = display_id
+
         cur.execute(
             """
             SELECT * FROM orders.order_items
@@ -620,7 +654,14 @@ def get_order_details(conn, order_id: str) -> Optional[Dict[str, Any]]:
             """,
             (order_id,),
         )
-        order["items"] = [dict(r) for r in cur.fetchall()]
+        items = []
+        for r in cur.fetchall():
+            item_dict = dict(r)
+            item_dict["product_name"] = item_dict.get("name_snapshot") or item_dict.get("product_name") or "Product"
+            item_dict["total_paise"] = item_dict.get("line_total_paise") or (item_dict.get("unit_price_paise", 0) * item_dict.get("qty", 1))
+            items.append(item_dict)
+        order["items"] = items
+        order["lines"] = items
 
         cur.execute(
             """

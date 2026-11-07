@@ -49,23 +49,11 @@ const iso = (d: Date) => {
   return `${y}-${m}-${day}`;
 };
 
-function presets() {
+function getInitialDates() {
   const t = new Date();
   const today = iso(t);
-  const y = new Date(t);
-  y.setDate(t.getDate() - 1);
-  const monday = new Date(t);
-  monday.setDate(t.getDate() - ((t.getDay() + 6) % 7));
   const monthStart = new Date(t.getFullYear(), t.getMonth(), 1);
-  const lastMonthStart = new Date(t.getFullYear(), t.getMonth() - 1, 1);
-  const lastMonthEnd = new Date(t.getFullYear(), t.getMonth(), 0);
-  return [
-    { label: "Today", from: today, to: today },
-    { label: "Yesterday", from: iso(y), to: iso(y) },
-    { label: "This week", from: iso(monday), to: today },
-    { label: "This month", from: iso(monthStart), to: today },
-    { label: "Last month", from: iso(lastMonthStart), to: iso(lastMonthEnd) },
-  ];
+  return { from: iso(monthStart), to: today };
 }
 
 const fmtQty = (n: number, unit: string) => {
@@ -73,15 +61,21 @@ const fmtQty = (n: number, unit: string) => {
   return `${v} ${unit}`;
 };
 
-const fmtDate = (d: string) =>
-  new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+const fmtDate = (d: string) => {
+  if (!d) return "";
+  try {
+    const s = d.includes("T") ? d.slice(0, 10) : d;
+    return new Date(`${s}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  } catch {
+    return d;
+  }
+};
 
 export default function StockLedgerPage() {
   const storeId = useActiveStoreId();
-  const ranges = useMemo(presets, []);
-  const [from, setFrom] = useState(ranges[3].from);
-  const [to, setTo] = useState(ranges[3].to);
-  const [kind, setKind] = useState<Kind>("all");
+  const initialDates = useMemo(getInitialDates, []);
+  const [from, setFrom] = useState(initialDates.from);
+  const [to, setTo] = useState(initialDates.to);
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -97,10 +91,10 @@ export default function StockLedgerPage() {
     return () => clearTimeout(t);
   }, [q]);
 
-  useEffect(() => setPage(1), [from, to, kind, query]);
+  useEffect(() => setPage(1), [from, to, query]);
 
   const params = (extra: Record<string, string> = {}) => {
-    const p = new URLSearchParams({ from, to, kind, ...extra });
+    const p = new URLSearchParams({ from, to, kind: "all", ...extra });
     if (query) p.set("q", query);
     return p.toString();
   };
@@ -112,7 +106,35 @@ export default function StockLedgerPage() {
     apiRequest(`/api/stores/${storeId}/stock/ledger?${params({ page: String(page), limit: String(limit) })}`)
       .then((r: any) => {
         if (cancelled) return;
-        setRows(r.rows || []);
+        const rawList = r.rows || r.movements || [];
+        const normalized: LedgerRow[] = rawList.map((m: any) => {
+          let dateStr = m.date || "";
+          let timeStr = m.time || "";
+          if (m.time && m.time.includes("T")) {
+            const d = new Date(m.time);
+            dateStr = d.toISOString().slice(0, 10);
+            timeStr = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          }
+          return {
+            id: m.id,
+            date: dateStr,
+            time: timeStr,
+            sku: m.sku || m.item_sku || "",
+            item: m.item || m.item_name || "",
+            brand: m.brand || "",
+            movement: m.movement || m.label || m.type || "",
+            type: m.type || "",
+            channel: m.channel || "",
+            party: m.party || "",
+            reference: m.reference || "",
+            qty_change: m.qty_display ?? m.qty_change ?? m.qty_delta ?? 0,
+            unit: m.unit_label || m.unit || "piece",
+            stock_after: m.balance_display ?? m.stock_after ?? m.balance_after ?? 0,
+            by: m.by || m.recorded_by || "—",
+            note: m.note || m.reason || "",
+          };
+        });
+        setRows(normalized);
         setTotal(r.total || 0);
       })
       .catch((err: any) => !cancelled && toast.error(err.message || "Couldn't load the ledger"))
@@ -121,7 +143,7 @@ export default function StockLedgerPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storeId, from, to, kind, query, page]);
+  }, [storeId, from, to, query, page]);
 
   const download = async () => {
     if (!storeId) return;
@@ -158,88 +180,71 @@ export default function StockLedgerPage() {
   };
 
   const pages = Math.max(1, Math.ceil(total / limit));
-  const activePreset = ranges.find((r) => r.from === from && r.to === to)?.label;
 
   return (
     <div className="space-y-4">
+      {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-display font-extrabold text-slate-900 tracking-tight">Stock ledger</h1>
-          <p className="text-sm text-slate-500">Every item in and out, who bought it, and the stock left after.</p>
+          {/* <p className="text-sm text-slate-500">Every item in and out, who bought it, and the stock left after.</p> */}
         </div>
         <Button
           onClick={download}
           disabled={downloading || total === 0}
-          className="bg-teal-700 hover:bg-teal-800 text-white gap-2 h-10"
+          className="bg-slate-900 hover:bg-slate-800 text-white gap-2 h-9.5 px-4 rounded-xl shadow-2xs font-semibold text-xs"
         >
           <Download className="w-4 h-4" />
           {downloading ? "Preparing…" : "Download Excel"}
         </Button>
       </div>
 
-      {/* Filters */}
-      <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {ranges.map((r) => (
-            <button
-              key={r.label}
-              type="button"
-              onClick={() => {
-                setFrom(r.from);
-                setTo(r.to);
-              }}
-              className={`h-8 px-3 rounded-full text-xs font-semibold border ${
-                activePreset === r.label
-                  ? "bg-slate-900 text-white border-slate-900"
-                  : "border-slate-200 text-slate-600 hover:bg-slate-50"
-              }`}
-            >
-              {r.label}
-            </button>
-          ))}
-          <div className="flex items-center gap-1.5 text-xs text-slate-500">
-            <Input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="h-8 w-[140px] text-xs" />
-            <span>to</span>
-            <Input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} className="h-8 w-[140px] text-xs" />
+      {/* Table with Integrated From & To Date Pickers in Toolbar */}
+      <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+        {/* Table Toolbar */}
+        <div className="p-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-slate-700">From</span>
+              <Input
+                type="date"
+                value={from}
+                max={to}
+                onChange={(e) => setFrom(e.target.value)}
+                className="h-8.5 w-[145px] text-xs font-mono bg-white border-slate-300 rounded-lg shadow-2xs"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-slate-700">To</span>
+              <Input
+                type="date"
+                value={to}
+                min={from}
+                onChange={(e) => setTo(e.target.value)}
+                className="h-8.5 w-[145px] text-xs font-mono bg-white border-slate-300 rounded-lg shadow-2xs"
+              />
+            </div>
+            <span className="text-xs text-slate-300 hidden md:inline">|</span>
+            <span className="text-xs font-medium text-slate-600">
+              {loading ? "Loading movements…" : `${total.toLocaleString("en-IN")} movements`}
+            </span>
           </div>
-        </div>
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <div className="flex gap-1 overflow-x-auto scrollbar-none">
-            {KINDS.map((k) => (
-              <button
-                key={k.key}
-                type="button"
-                onClick={() => setKind(k.key)}
-                className={`h-8 px-3 rounded-lg text-xs whitespace-nowrap ${
-                  kind === k.key ? "bg-teal-50 text-teal-900 font-semibold" : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                {k.label}
-              </button>
-            ))}
-          </div>
-          <div className="relative sm:ml-auto sm:w-64">
-            <Search className="absolute left-2.5 top-2.5 w-4 h-4 text-slate-400" />
+
+          <div className="relative sm:w-64">
+            <Search className="absolute left-2.5 top-2.5 w-3.5 h-3.5 text-slate-400" />
             <Input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Item, customer or supplier"
-              className="pl-8 h-9 text-sm"
+              placeholder="Search item, customer, party..."
+              className="pl-8 h-8.5 text-xs bg-white border-slate-300 rounded-lg"
             />
           </div>
         </div>
-      </div>
 
-      {/* Table */}
-      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-slate-100 text-xs text-slate-500">
-          {loading ? "Loading…" : `${total.toLocaleString("en-IN")} movement${total === 1 ? "" : "s"} · ${fmtDate(from)} – ${fmtDate(to)}`}
-        </div>
-
-        {/* Desktop table */}
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-sm min-w-[800px]">
-            <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
+        {/* Desktop table (Scrollable with sticky header) */}
+        <div className="hidden md:block overflow-x-auto max-h-[580px] overflow-y-auto relative scrollbar-thin">
+          <table className="w-full text-sm min-w-[800px] border-collapse">
+            <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200 shadow-2xs">
               <tr>
                 <th className="text-left font-semibold px-4 py-2">When</th>
                 <th className="text-left font-semibold px-3 py-2">SKU</th>
@@ -286,9 +291,8 @@ export default function StockLedgerPage() {
                     {r.note && <div className="text-xs text-slate-400 line-clamp-1" title={r.note}>{r.note}</div>}
                   </td>
                   <td
-                    className={`px-3 py-2.5 text-right tabular-nums font-semibold whitespace-nowrap ${
-                      r.qty_change < 0 ? "text-rose-700" : "text-emerald-700"
-                    }`}
+                    className={`px-3 py-2.5 text-right tabular-nums font-semibold whitespace-nowrap ${r.qty_change < 0 ? "text-rose-700" : "text-emerald-700"
+                      }`}
                   >
                     {r.qty_change > 0 ? "+" : ""}
                     {fmtQty(r.qty_change, r.unit)}

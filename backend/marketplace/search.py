@@ -747,32 +747,40 @@ def list_marketplace_categories(
     lat: Optional[float] = None,
     lng: Optional[float] = None,
     radius_km: float = 25.0,
+    store_slug: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Returns the category tree with count of visible items. Hides empty categories.
     Cached for 60s.
     """
-    cache_key = f"cat:{round(lat, 2) if lat is not None else None}:{round(lng, 2) if lng is not None else None}:{radius_km}"
+    cache_key = f"cat:{round(lat, 2) if lat is not None else None}:{round(lng, 2) if lng is not None else None}:{radius_km}:{store_slug or 'all'}"
     cached = search_cache.get(cache_key)
     if cached is not None:
         return cached
 
+    query = """
+        SELECT 
+            c.id,
+            c.name,
+            c.parent_id,
+            COUNT(DISTINCT ls.product_id) AS product_count
+        FROM categories c
+        JOIN listing_search ls ON ls.category_id = c.id
+        WHERE ls.visible = true AND ls.store_status = 'live' AND ls.availability != 'out_of_stock'
+    """
+    params: Dict[str, Any] = {}
+    if store_slug:
+        query += " AND ls.store_slug = %(store_slug)s "
+        params["store_slug"] = store_slug
+
+    query += """
+        GROUP BY c.id, c.name, c.parent_id
+        HAVING COUNT(DISTINCT ls.product_id) > 0
+        ORDER BY product_count DESC, c.name ASC;
+    """
+
     with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT 
-                c.id,
-                c.name,
-                c.parent_id,
-                COUNT(DISTINCT ls.product_id) AS product_count
-            FROM categories c
-            JOIN listing_search ls ON ls.category_id = c.id
-            WHERE ls.visible = true AND ls.store_status = 'live' AND ls.availability != 'out_of_stock'
-            GROUP BY c.id, c.name, c.parent_id
-            HAVING COUNT(DISTINCT ls.product_id) > 0
-            ORDER BY product_count DESC, c.name ASC;
-            """
-        )
+        cur.execute(query, params)
         rows = [dict(r) for r in cur.fetchall()]
         search_cache.set(cache_key, rows)
         return rows

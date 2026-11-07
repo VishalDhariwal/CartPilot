@@ -88,7 +88,7 @@ export default function StaffPage() {
     try {
       const res = await platformApi.getStoreMembers(storeId);
       setTeam(res.members || []);
-    } catch {}
+    } catch { }
   }, [storeId]);
 
   const loadActivity = useCallback(async () => {
@@ -126,7 +126,7 @@ export default function StaffPage() {
       setStaffCanReturn(Boolean(settings.staff_can_return));
       setStaffCanSeeMoney(Boolean(settings.staff_can_see_money));
       setVoidAlertPerHour((settings.void_alert_per_hour ?? 3).toString());
-    } catch {}
+    } catch { }
   }, [storeId]);
 
   useEffect(() => {
@@ -241,9 +241,9 @@ export default function StaffPage() {
           <h1 className="text-2xl font-display font-extrabold text-slate-900 tracking-tight">
             Staff & Team
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500">
+          {/* <p className="text-xs sm:text-sm text-slate-500">
             Manage members, review activity audit log, see cashier totals, and set permissions.
-          </p>
+          </p> */}
         </div>
       </div>
 
@@ -319,13 +319,12 @@ export default function StaffPage() {
                       </Select>
                     ) : (
                       <span
-                        className={`text-xs font-bold px-2.5 py-1 rounded-full capitalize ${
-                          m.role === "owner"
+                        className={`text-xs font-bold px-2.5 py-1 rounded-full capitalize ${m.role === "owner"
                             ? "bg-purple-100 text-purple-800"
                             : m.role === "manager"
-                            ? "bg-blue-100 text-blue-800"
-                            : "bg-slate-100 text-slate-800"
-                        }`}
+                              ? "bg-blue-100 text-blue-800"
+                              : "bg-slate-100 text-slate-800"
+                          }`}
                       >
                         {m.role} {m.user_id === staff?.id ? "(You)" : ""}
                       </span>

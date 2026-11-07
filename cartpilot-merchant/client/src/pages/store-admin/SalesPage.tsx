@@ -30,6 +30,9 @@ import {
   Area,
   LineChart,
   Line,
+  BarChart,
+  Bar,
+  Cell,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -66,10 +69,15 @@ export default function SalesPage() {
   const role = activeStore?.role;
   const isOwnerOrManager = hasRole(role, "manager");
 
-  // Time range filter: 'today', 'week' (7d), 'month' (30d), '90d'
-  const [salesRange, setSalesRange] = useState<"today" | "week" | "month" | "90d">("week");
+  // Time range filter: 'today', 'week' (7d), 'month' (30d), '90d', 'year' (365d)
+  const [salesRange, setSalesRange] = useState<"today" | "week" | "month" | "90d" | "year">("week");
   const [salesData, setSalesData] = useState<any>(null);
   const [loadingSales, setLoadingSales] = useState(false);
+
+  // Top 10 Items range filter: '7d' (7 days), '1m' (1 month), '3m' (3 months), '1y' (1 year)
+  const [topItemsRange, setTopItemsRange] = useState<"7d" | "1m" | "3m" | "1y">("7d");
+  const [topItemsData, setTopItemsData] = useState<any[]>([]);
+  const [loadingTopItems, setLoadingTopItems] = useState(false);
 
   // Line Graph Filter states
   const [chartMetric, setChartMetric] = useState<"net_sales" | "channels" | "payments" | "volume">("net_sales");
@@ -96,6 +104,8 @@ export default function SalesPage() {
         fromDate.setDate(now.getDate() - 30);
       } else if (salesRange === "90d") {
         fromDate.setDate(now.getDate() - 90);
+      } else if (salesRange === "year") {
+        fromDate.setDate(now.getDate() - 365);
       }
       const fromStr = fromDate.toISOString().slice(0, 10);
       const toStr = now.toISOString().slice(0, 10);
@@ -108,6 +118,34 @@ export default function SalesPage() {
       setLoadingSales(false);
     }
   }, [storeId, salesRange]);
+
+  // Load dedicated Top 10 Items by chosen range ('7d', '1m', '3m', '1y')
+  const loadTopItems = useCallback(async () => {
+    if (!storeId) return;
+    setLoadingTopItems(true);
+    try {
+      const now = new Date();
+      let fromDate = new Date();
+      if (topItemsRange === "7d") {
+        fromDate.setDate(now.getDate() - 7);
+      } else if (topItemsRange === "1m") {
+        fromDate.setDate(now.getDate() - 30);
+      } else if (topItemsRange === "3m") {
+        fromDate.setDate(now.getDate() - 90);
+      } else if (topItemsRange === "1y") {
+        fromDate.setDate(now.getDate() - 365);
+      }
+      const fromStr = fromDate.toISOString().slice(0, 10);
+      const toStr = now.toISOString().slice(0, 10);
+
+      const res = await platformApi.getMoneySales(storeId, fromStr, toStr);
+      setTopItemsData(res?.top_items || []);
+    } catch (err: any) {
+      console.error("Failed to load top items:", err);
+    } finally {
+      setLoadingTopItems(false);
+    }
+  }, [storeId, topItemsRange]);
 
   // Load Recent Sales / Bills from /api/stores/:id/pos/sales
   const loadRecentBills = useCallback(async () => {
@@ -127,6 +165,10 @@ export default function SalesPage() {
     loadSalesSummary();
     loadRecentBills();
   }, [loadSalesSummary, loadRecentBills]);
+
+  useEffect(() => {
+    loadTopItems();
+  }, [loadTopItems]);
 
   const handleExportCsv = () => {
     if (!storeId) return;
@@ -333,6 +375,72 @@ export default function SalesPage() {
     return <CreditCard className="w-4 h-4 text-blue-600" />;
   };
 
+  // Top 10 Items processed for chart & rankings
+  const effectiveTopItems = topItemsData.length > 0 || loadingTopItems
+    ? topItemsData
+    : (topItemsRange === "7d" && salesRange === "week" ? (topItems || []) : topItemsData);
+
+  const { processedTopItems, top10TotalRevenue } = useMemo(() => {
+    if (!effectiveTopItems || effectiveTopItems.length === 0) {
+      return { processedTopItems: [], top10TotalRevenue: 0 };
+    }
+
+    const totalRev = effectiveTopItems.reduce((acc: number, it: any) => {
+      const rev = Number(it.revenue_paise ?? it.total_revenue_paise ?? 0);
+      return acc + rev;
+    }, 0);
+
+    const items = effectiveTopItems.map((it: any, idx: number) => {
+      const revenuePaise = Number(it.revenue_paise ?? it.total_revenue_paise ?? 0);
+      const revenueRupees = Math.round(revenuePaise / 100);
+      const qty = Number(it.qty ?? it.total_qty ?? 0);
+      const pct = totalRev > 0 ? ((revenuePaise / totalRev) * 100).toFixed(1) : "0";
+      const rawName = it.name || "Item";
+      const shortName = rawName.length > 20 ? `${rawName.slice(0, 18)}…` : rawName;
+
+      return {
+        rank: idx + 1,
+        name: rawName,
+        shortName,
+        unit: it.unit || "pc",
+        qty,
+        revenuePaise,
+        revenueRupees,
+        pct,
+      };
+    });
+
+    return { processedTopItems: items, top10TotalRevenue: totalRev };
+  }, [effectiveTopItems]);
+
+  const CustomTopItemTooltip = ({ active, payload }: any) => {
+    if (!active || !payload || !payload.length) return null;
+    const data = payload[0]?.payload;
+    if (!data) return null;
+
+    return (
+      <div className="bg-slate-900/95 text-white backdrop-blur-md border border-slate-700/80 rounded-xl p-3.5 shadow-2xl min-w-[220px] text-xs">
+        <div className="text-[11px] font-bold text-slate-400 pb-1.5 mb-2 border-b border-slate-800 flex items-center justify-between">
+          <span className="font-mono text-emerald-400 font-bold">Rank #{data.rank}</span>
+          <span className="text-[10px] text-slate-400 font-medium">{data.pct}% of top 10</span>
+        </div>
+        <p className="font-bold text-sm text-white mb-2 leading-tight">{data.name}</p>
+        <div className="space-y-1.5 font-medium text-slate-300">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-slate-400">Revenue:</span>
+            <span className="font-extrabold font-mono text-white">{rupees(data.revenuePaise)}</span>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-slate-400">Quantity Sold:</span>
+            <span className="font-semibold font-mono text-slate-200">
+              {formatQty(data.qty, data.unit)}
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6 pb-12 max-w-7xl mx-auto">
       {/* 1. Header */}
@@ -342,9 +450,9 @@ export default function SalesPage() {
             <TrendingUp className="w-7 h-7 text-emerald-600" />
             Sales & Transactions
           </h1>
-          <p className="text-sm text-slate-500 mt-0.5">
+          {/* <p className="text-sm text-slate-500 mt-0.5">
             Real-time counter and online sales, payment modes, interactive velocity graphs, and bill history.
-          </p>
+          </p> */}
         </div>
 
         <div className="flex items-center gap-2.5">
@@ -365,6 +473,9 @@ export default function SalesPage() {
               </SelectItem>
               <SelectItem value="90d" className="font-semibold text-xs py-2">
                 Last 90 Days
+              </SelectItem>
+              <SelectItem value="year" className="font-semibold text-xs py-2">
+                Last 1 Year
               </SelectItem>
             </SelectContent>
           </Select>
@@ -461,11 +572,11 @@ export default function SalesPage() {
                 Sales Velocity & Trend
               </h2>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
+            {/* <p className="text-xs text-slate-500 mt-0.5">
               {salesRange === "today"
                 ? "Hourly distribution of today's sales and order velocity"
                 : `Daily timeline progression across ${chartData.length} recorded intervals`}
-            </p>
+            </p> */}
           </div>
 
           {/* Metric Selector Pills */}
@@ -474,11 +585,10 @@ export default function SalesPage() {
               <button
                 type="button"
                 onClick={() => setChartMetric("net_sales")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
-                  chartMetric === "net_sales"
-                    ? "bg-white text-emerald-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${chartMetric === "net_sales"
+                  ? "bg-white text-emerald-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+                  }`}
               >
                 <TrendingUp className="w-3.5 h-3.5" />
                 Net Sales
@@ -487,11 +597,10 @@ export default function SalesPage() {
               <button
                 type="button"
                 onClick={() => setChartMetric("channels")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
-                  chartMetric === "channels"
-                    ? "bg-white text-violet-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${chartMetric === "channels"
+                  ? "bg-white text-violet-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+                  }`}
               >
                 <Layers className="w-3.5 h-3.5" />
                 Counter vs Online
@@ -500,11 +609,10 @@ export default function SalesPage() {
               <button
                 type="button"
                 onClick={() => setChartMetric("payments")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
-                  chartMetric === "payments"
-                    ? "bg-white text-indigo-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${chartMetric === "payments"
+                  ? "bg-white text-indigo-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+                  }`}
               >
                 <CreditCard className="w-3.5 h-3.5" />
                 Payment Modes
@@ -513,11 +621,10 @@ export default function SalesPage() {
               <button
                 type="button"
                 onClick={() => setChartMetric("volume")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
-                  chartMetric === "volume"
-                    ? "bg-white text-blue-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${chartMetric === "volume"
+                  ? "bg-white text-blue-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+                  }`}
               >
                 <Receipt className="w-3.5 h-3.5" />
                 Bills Count
@@ -530,9 +637,8 @@ export default function SalesPage() {
                 type="button"
                 title="Area with gradient fill"
                 onClick={() => setChartStyle("area")}
-                className={`px-2.5 py-1.5 rounded-lg font-bold transition-all ${
-                  chartStyle === "area" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
-                }`}
+                className={`px-2.5 py-1.5 rounded-lg font-bold transition-all ${chartStyle === "area" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
+                  }`}
               >
                 Area
               </button>
@@ -540,9 +646,8 @@ export default function SalesPage() {
                 type="button"
                 title="Clean minimal line"
                 onClick={() => setChartStyle("line")}
-                className={`px-2.5 py-1.5 rounded-lg font-bold transition-all ${
-                  chartStyle === "line" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
-                }`}
+                className={`px-2.5 py-1.5 rounded-lg font-bold transition-all ${chartStyle === "line" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
+                  }`}
               >
                 Line
               </button>
@@ -814,81 +919,182 @@ export default function SalesPage() {
         </div>
       </div>
 
-      {/* 4. Payment Modes & Top Products Breakdown */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Payment Modes Card */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
-              <Banknote className="w-4 h-4 text-emerald-600" />
-              Payment Modes Breakdown
-            </h3>
-            <span className="text-xs text-slate-400 font-medium">By collection mode</span>
-          </div>
-
-          <div className="divide-y divide-slate-100 text-xs">
-            {Object.keys(byMode).length === 0 ? (
-              <p className="py-6 text-center text-slate-400 text-xs">No transactions recorded for this period</p>
-            ) : (
-              Object.entries(byMode).map(([mode, paise]: [string, any]) => {
-                const total = totals.sales_paise || 1;
-                const pct = Math.round(((paise || 0) / total) * 100);
-                return (
-                  <div key={mode} className="py-3 flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-slate-50 flex items-center justify-center">
-                        {getModeIcon(mode)}
-                      </div>
-                      <div>
-                        <span className="capitalize font-bold text-slate-800 block text-xs">{mode}</span>
-                        <span className="text-[10px] text-slate-400 font-medium">{pct}% of revenue</span>
-                      </div>
-                    </div>
-                    <span className="font-extrabold font-mono text-sm text-slate-900">
-                      {rupees(paise)}
-                    </span>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        {/* Top 10 Selling Products */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
-              <Package className="w-4 h-4 text-indigo-600" />
+      {/* 4. Top 10 Items by Revenue (Chart & Leaderboard) */}
+      <div className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-slate-100">
+          <div>
+            <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
+              <BarChart3 className="w-5 h-5 text-slate-900" />
               Top 10 Items by Revenue
             </h3>
-            <span className="text-xs text-slate-400 font-medium">Ranked by sales</span>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {/* Visual revenue breakdown of the best-selling products ·{" "} */}
+              {topItemsRange === "7d"
+                ? "Last 7 Days"
+                : topItemsRange === "1m"
+                  ? "Last 1 Month"
+                  : topItemsRange === "3m"
+                    ? "Last 3 Months"
+                    : "Last 1 Year"}
+            </p>
           </div>
 
-          <div className="divide-y divide-slate-100 text-xs max-h-[320px] overflow-y-auto pr-1">
-            {topItems.length === 0 ? (
-              <p className="py-6 text-center text-slate-400 text-xs">No item sales recorded</p>
-            ) : (
-              topItems.map((it: any, idx: number) => (
-                <div key={idx} className="py-2.5 flex items-center justify-between hover:bg-slate-50/60 px-2 rounded-lg transition-colors">
-                  <div className="flex items-center gap-2.5 truncate mr-3">
-                    <span className="w-5 text-center font-extrabold text-slate-400 text-xs shrink-0">
-                      #{idx + 1}
-                    </span>
-                    <div className="truncate">
-                      <span className="font-semibold text-slate-800 block truncate">{it.name}</span>
-                      <span className="text-[11px] text-slate-400 font-medium">
-                        Sold: {formatQty(it.qty, it.unit)}
-                      </span>
-                    </div>
-                  </div>
-                  <span className="font-bold font-mono text-slate-900 shrink-0 text-xs sm:text-sm">
-                    {rupees(it.revenue_paise)}
-                  </span>
-                </div>
-              ))
+          <div className="flex flex-wrap items-center gap-2.5">
+            {processedTopItems.length > 0 && (
+              <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 text-xs shrink-0">
+                <span className="text-slate-500 font-medium">Top 10 Total:</span>
+                <span className="font-extrabold font-mono text-slate-900 text-sm tabular-nums">
+                  {rupees(top10TotalRevenue)}
+                </span>
+              </div>
             )}
+
+            {/* Filter buttons on the right side of the graph: 7 days, 1 month, 3 month, 1 year */}
+            <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/90 gap-0.5 text-xs font-semibold shadow-2xs">
+              {[
+                { key: "7d", label: "7 Days" },
+                { key: "1m", label: "1 Month" },
+                { key: "3m", label: "3 Months" },
+                { key: "1y", label: "1 Year" },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setTopItemsRange(tab.key as any)}
+                  className={`px-3 py-1.5 rounded-lg transition-all ${topItemsRange === tab.key
+                    ? "bg-white text-slate-900 shadow-xs font-bold"
+                    : "text-slate-600 hover:text-slate-900"
+                    }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
+
+        {loadingTopItems ? (
+          <div className="py-16 text-center text-slate-400 text-xs">
+            <div className="flex items-center justify-center gap-2">
+              <div className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-slate-700 animate-spin" />
+              <span>Loading revenue breakdown…</span>
+            </div>
+          </div>
+        ) : processedTopItems.length === 0 ? (
+          <div className="py-14 text-center text-slate-400 text-xs border border-dashed border-slate-200 rounded-xl">
+            <Package className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+            <p className="font-semibold text-slate-600">No item sales recorded for this period</p>
+            <p className="text-slate-400 text-[11px] mt-0.5">Sales will appear here as bills are recorded at the counter or online</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            {/* Visual Horizontal Bar Chart (lg:col-span-7) */}
+            <div className="lg:col-span-7 h-[380px] sm:h-[420px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  layout="vertical"
+                  data={processedTopItems}
+                  margin={{ top: 10, right: 30, left: 10, bottom: 5 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
+                  <XAxis
+                    type="number"
+                    stroke="#94a3b8"
+                    tick={{ fontSize: 11, fill: "#64748b" }}
+                    axisLine={{ stroke: "#e2e8f0" }}
+                    tickLine={false}
+                    tickFormatter={(v) =>
+                      v >= 100000
+                        ? `₹${(v / 100000).toFixed(1)}L`
+                        : v >= 1000
+                          ? `₹${Math.round(v / 1000)}k`
+                          : `₹${v}`
+                    }
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="shortName"
+                    stroke="#94a3b8"
+                    width={150}
+                    tick={{ fontSize: 11, fill: "#334155", fontWeight: 600 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip content={<CustomTopItemTooltip />} />
+                  <Bar
+                    dataKey="revenueRupees"
+                    name="Revenue"
+                    radius={[0, 6, 6, 0]}
+                  >
+                    {processedTopItems.map((it: any, index: number) => (
+                      <Cell
+                        key={`cell-${index}`}
+                        fill={
+                          index === 0
+                            ? "#0f172a"
+                            : index === 1
+                              ? "#1e293b"
+                              : index === 2
+                                ? "#334155"
+                                : index < 5
+                                  ? "#475569"
+                                  : "#64748b"
+                        }
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+
+            {/* Ranked Leaderboard List (lg:col-span-5) */}
+            <div className="lg:col-span-5 divide-y divide-slate-100 text-xs max-h-[420px] overflow-y-auto pr-1">
+              {processedTopItems.map((it: any) => (
+                <div
+                  key={it.rank}
+                  className="py-2.5 px-2 rounded-xl hover:bg-slate-50/80 transition-colors flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${it.rank === 1
+                        ? "bg-slate-900 text-white font-mono"
+                        : it.rank === 2
+                          ? "bg-slate-800 text-white font-mono"
+                          : it.rank === 3
+                            ? "bg-slate-700 text-white font-mono"
+                            : "bg-slate-100 text-slate-600 font-mono"
+                        }`}
+                    >
+                      {it.rank}
+                    </span>
+                    <div className="min-w-0">
+                      <span className="font-semibold text-slate-900 block truncate text-xs">
+                        {it.name}
+                      </span>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
+                        <span>Sold: {formatQty(it.qty, it.unit)}</span>
+                        <span>·</span>
+                        <span className="text-slate-400 font-medium">{it.pct}% of top 10</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <span className="font-bold font-mono text-slate-900 text-xs sm:text-sm block">
+                      {rupees(it.revenuePaise)}
+                    </span>
+                    <div className="w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1 ml-auto">
+                      <div
+                        className="h-full bg-slate-900 rounded-full"
+                        style={{ width: `${Math.min(100, Math.max(8, parseFloat(it.pct) * 2))}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 5. Daily Sales Breakdown Table (Scrollable) */}
@@ -900,7 +1106,7 @@ export default function SalesPage() {
                 <Calendar className="w-4 h-4 text-blue-600" />
                 Daily Sales Breakdown
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">Counter and online revenue distribution per day</p>
+              {/* <p className="text-xs text-slate-500 mt-0.5">Counter and online revenue distribution per day</p> */}
             </div>
             <span className="text-xs font-semibold text-slate-400">{byDay.length} days</span>
           </div>
@@ -947,9 +1153,9 @@ export default function SalesPage() {
               <Receipt className="w-4 h-4 text-emerald-600" />
               Recent Bills & Transactions
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
+            {/* <p className="text-xs text-slate-500 mt-0.5">
               Click any bill to view complete itemized receipt, taxes, and payment confirmation.
-            </p>
+            </p> */}
           </div>
 
           <div className="flex items-center gap-3">
@@ -1002,11 +1208,11 @@ export default function SalesPage() {
                   const timeStr = sale.sold_at || sale.created_at;
                   const dateFormatted = timeStr
                     ? new Date(timeStr).toLocaleString("en-IN", {
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
                     : "—";
 
                   const itemsCount = sale.items?.length || 0;

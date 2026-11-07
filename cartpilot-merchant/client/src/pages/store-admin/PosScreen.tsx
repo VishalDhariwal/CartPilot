@@ -40,6 +40,8 @@ import { platformApi } from "@/lib/api/platform";
 import { saveOfflineSale, getFailedSales, retryFailedSale, removePendingSale, type QueuedSale } from "@/lib/offlineQueue";
 import { amountLineTotal, formatQty, lineTotal, roundToRupee, rupees } from "@/lib/pricing";
 import { NewOrderAlert } from "@/components/store-admin/NewOrderAlert";
+import { useWeighingScale } from "@/hooks/useWeighingScale";
+import { ScaleIndicator } from "@/components/store-admin/pos/ScaleIndicator";
 
 interface HeldBill {
   id: string;
@@ -160,9 +162,12 @@ export default function PosScreen() {
   const [upiConfirmed, setUpiConfirmed] = useState(false);
   const [upiRef, setUpiRef] = useState("");
 
+  // Digital Weighing Scale (Web Serial API & Simulator)
+  const scale = useWeighingScale();
+
   // Loose goods dialog
   const [weighingProduct, setWeighingProduct] = useState<any | null>(null);
-  const [weighingTab, setWeighingTab] = useState<"weight" | "amount">("weight");
+  const [weighingTab, setWeighingTab] = useState<"scale" | "weight" | "amount">("weight");
   const [customWeightGrams, setCustomWeightGrams] = useState<string>("1000");
   const [targetAmountRupees, setTargetAmountRupees] = useState<string>("50");
 
@@ -349,9 +354,12 @@ export default function PosScreen() {
 
     for (const segment of rawSegments) {
       try {
-        // 1. Detect target price / variant (e.g. "20 wale", "10 wala", "50 rupaye ka")
+        // 1. Detect target price / variant or budget amount (e.g. "20 wale", "10 wala", "50 rupaye ka", "50 ka", "₹100")
         let priceHint: number | null = null;
-        const priceMatch = segment.match(/(\d+)\s*(?:wale|wala|wali|rupaye|rs|ka|wali)/i);
+        const priceMatch =
+          segment.match(/(\d+)\s*(?:wale|wala|wali|rupaye|rupayee|rupee|rupees|rs|rupya|ka\b|ki\b|ke\b)/i) ||
+          segment.match(/(?:rupaye|rupee|rupees|rs|₹)\s*(\d+)/i) ||
+          segment.match(/(\d+)\s*(?:ka\s+de\s*do|ka\s+chahiye|bhav)/i);
         if (priceMatch) {
           priceHint = parseInt(priceMatch[1], 10);
         }
@@ -419,7 +427,7 @@ export default function PosScreen() {
 
         // Clean up colloquial fillers
         let queryTerm = strippedSegment
-          .replace(/\b(?:packet|pkt|wale|wala|wali|ka|de\s*do|chahiye|bhaiya|dena|lo|please|item)\b/gi, " ")
+          .replace(/\b(?:packet|pkt|wale|wala|wali|ka|ki|ke|rupaye|rupee|rs|de\s*do|chahiye|bhaiya|dena|lo|please|item)\b/gi, " ")
           .replace(/\s+/g, " ")
           .trim();
 
@@ -439,9 +447,21 @@ export default function PosScreen() {
 
         if (!queryTerm) continue;
 
-        // 3. Query catalog using existing posLookup
-        const res = await platformApi.posLookup(storeId, { q: queryTerm });
-        const results = res.results || [];
+        // 3. Query catalog using posLookup with fallback matching
+        let res = await platformApi.posLookup(storeId, { q: queryTerm });
+        let results = res.results || [];
+
+        // Fallback matching for similar items if full phrase doesn't return results
+        if (results.length === 0 && queryTerm.includes(" ")) {
+          const words = queryTerm.split(/\s+/).filter((w) => w.length > 2);
+          for (const word of words) {
+            const fbRes = await platformApi.posLookup(storeId, { q: word });
+            if (fbRes.results && fbRes.results.length > 0) {
+              results = fbRes.results;
+              break;
+            }
+          }
+        }
 
         if (results.length > 0) {
           let best = results[0];
@@ -459,13 +479,25 @@ export default function PosScreen() {
             best = closest;
           }
 
-          // 4. Add product to cart
+          // 4. Add product to cart (handling loose weight/amount vs packaged items)
           if (best.unit && best.unit !== "piece") {
             // Loose goods
             let weightGrams = qty * 1000;
-            if (unitDetected === "g" || unitDetected === "gm" || unitDetected === "gram") {
+            let enteredMode: "weight" | "amount" = "weight";
+            let reqAmountPaise: number | undefined = undefined;
+
+            // If user specified an amount (e.g. "50 rupaye ka aata", "100 ki cheeni") and no explicit weight unit:
+            if (priceHint != null && !qtyUnitMatch) {
+              const targetAmountPaise = priceHint * 100;
+              const unitQty = best.price_unit_qty || 1000;
+              // Calculate grams matching this amount from DB price
+              weightGrams = Math.max(10, Math.round((targetAmountPaise * unitQty) / best.price_paise));
+              enteredMode = "amount";
+              reqAmountPaise = targetAmountPaise;
+            } else if (unitDetected === "g" || unitDetected === "gm" || unitDetected === "gram") {
               weightGrams = qty;
             }
+
             const price = best.price_paise;
             const unitQty = best.price_unit_qty || 1000;
             const lineTotalPaise = lineTotal(weightGrams, price, unitQty);
@@ -484,7 +516,8 @@ export default function PosScreen() {
                 pricePaise: price,
                 qty: weightGrams,
                 lineTotalPaise,
-                enteredAs: "weight",
+                enteredAs: enteredMode,
+                requestedAmountPaise: reqAmountPaise,
                 onHand: best.on_hand,
               },
             ]);
@@ -497,7 +530,7 @@ export default function PosScreen() {
               timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
             });
           } else {
-            // Packaged item
+            // Packaged item (matched closest variant to price from DB)
             const itemQty = Math.max(1, Math.round(qty));
             setCart((prev) => {
               const existing = prev.find((l) => l.productId === best.product_id && l.unit === "piece" && !l.priceOverridden);
@@ -677,7 +710,8 @@ export default function PosScreen() {
       const presets: number[] = Array.isArray(product.quick_weights) && product.quick_weights.length ? product.quick_weights : DEFAULT_QUICK_WEIGHTS;
       setCustomWeightGrams(String(presets.includes(1000) ? 1000 : presets[0]));
       setTargetAmountRupees("50");
-      setWeighingTab("weight");
+      // If physical scale or simulator is active, default to the live scale tab!
+      setWeighingTab(scale.isConnected ? "scale" : "weight");
     } else {
       addPackToCart(product);
     }
@@ -720,10 +754,17 @@ export default function PosScreen() {
     const unitQty = weighingProduct.price_unit_qty || 1000;
     let qty: number;
     let total: number;
-    let enteredAs: "weight" | "amount" = "weight";
+    let enteredAs: "scale" | "weight" | "amount" = "weight";
     let requested: number | undefined;
 
-    if (weighingTab === "amount") {
+    if (weighingTab === "scale") {
+      qty = scale.reading.weightGrams;
+      if (qty <= 0) {
+        return toast.error("Place the item on the weighing scale (current weight is 0)");
+      }
+      total = lineTotal(qty, price, unitQty);
+      enteredAs = "scale";
+    } else if (weighingTab === "amount") {
       const r = Math.round((parseFloat(targetAmountRupees) || 0) * 100);
       if (r <= 0) return toast.error("Enter the amount the customer asked for");
       const res = amountLineTotal(r, price, unitQty);
@@ -736,6 +777,7 @@ export default function PosScreen() {
       qty = parseInt(customWeightGrams, 10) || 0;
       if (qty <= 0) return toast.error("Enter the weight in grams");
       total = lineTotal(qty, price, unitQty);
+      enteredAs = "weight";
     }
 
     setCart((prev) => [
@@ -779,19 +821,46 @@ export default function PosScreen() {
     );
   };
 
+  const setExactCartLineQty = (lineId: string, rawVal: number | string) => {
+    const val = typeof rawVal === "string" ? parseFloat(rawVal) : rawVal;
+    if (isNaN(val) || val <= 0) return;
+    setCart((prev) =>
+      prev.map((l) => {
+        if (l.lineId !== lineId) return l;
+        if (l.unit !== "piece") {
+          const grams = Math.round(val);
+          return {
+            ...l,
+            qty: grams,
+            lineTotalPaise: lineTotal(grams, l.pricePaise, l.priceUnitQty),
+            enteredAs: "weight" as const,
+            requestedAmountPaise: undefined,
+          };
+        }
+        const pieces = Math.max(1, Math.round(val));
+        return {
+          ...l,
+          qty: pieces,
+          lineTotalPaise: lineTotal(pieces, l.pricePaise, 1),
+          enteredAs: "qty" as const,
+        };
+      })
+    );
+  };
+
   const removeLine = (lineId: string) => setCart((prev) => prev.filter((l) => l.lineId !== lineId));
 
   // ---- Totals: the server's quote when online; the same formulas locally when offline
   const discountPaise = Math.max(0, Math.round((parseFloat(discountRupees) || 0) * 100));
-  const localItemsTotal = cart.reduce((s, l) => s + l.lineTotalPaise, 0);
+  const localItemsTotal = cart.reduce((s, l) => s + (Number(l.lineTotalPaise) || 0), 0);
   const localNet = Math.max(0, localItemsTotal - Math.min(discountPaise, localItemsTotal));
   const sig = useMemo(() => cartSig(cart, discountPaise), [cart, discountPaise]);
-  const quoteValid = !!quote && quote.sig === sig;
-  const billItemsTotal = quoteValid ? quote!.items_total_paise : localItemsTotal;
-  const billDiscount = quoteValid ? quote!.discount_paise : Math.min(discountPaise, localItemsTotal);
-  const billTotal = quoteValid ? quote!.total_paise : roundToRupee(localNet);
-  const billRoundOff = quoteValid ? quote!.round_off_paise : roundToRupee(localNet) - localNet;
-  const billReady = cart.length > 0 && (quoteValid || quoteOffline) && !quoteError;
+  const quoteValid = !!quote && quote.sig === sig && typeof quote.total_paise === "number" && !isNaN(quote.total_paise);
+  const billItemsTotal = quoteValid ? Number(quote!.items_total_paise) || 0 : localItemsTotal;
+  const billDiscount = quoteValid ? Number(quote!.discount_paise) || 0 : Math.min(discountPaise, localItemsTotal);
+  const billTotal = quoteValid ? Number(quote!.total_paise) || 0 : roundToRupee(localNet);
+  const billRoundOff = quoteValid ? Number(quote!.round_off_paise) || 0 : roundToRupee(localNet) - localNet;
+  const billReady = cart.length > 0 && !quoteError;
 
   useEffect(() => {
     if (!storeId || cart.length === 0) {
@@ -1058,580 +1127,516 @@ export default function PosScreen() {
   const amountPreview = amountLineTotal(Math.round((parseFloat(targetAmountRupees) || 0) * 100), weighPrice, weighUnitQty);
   const priceLabel = (p: any) => `${rupees(p.price_paise)}${p.unit && p.unit !== "piece" ? `/${p.unit === "ml" ? "L" : "kg"}` : ""}`;
   const stockLabel = (p: any) => formatQty(p.on_hand || 0, p.unit || "piece");
-  const tenderPresets = Array.from(new Set([100, 200, 500, Math.ceil(billTotal / 50000) * 500].filter((a) => a * 100 >= billTotal))).slice(0, 4);
-  const completeDisabled =
-    cart.length === 0 || submitting || !!quoteError || !billReady || (paymentMode === "upi" && (!storeConfig.upi_vpa || !upiConfirmed));
+
+  // System language setting (from settings / localStorage; default: 'en')
+  const systemLang = typeof window !== "undefined" ? localStorage.getItem("cartpilot_language") || "en" : "en";
+  const isHindi = systemLang === "hi";
+  const t = (en: string, hi?: string) => (isHindi && hi ? `${en} (${hi})` : en);
+
+  const completeDisabled = cart.length === 0 || submitting || !!quoteError || !billReady;
 
   return (
     <StoreAdminLayout>
       <div className="space-y-4 pb-12">
         <NewOrderAlert compact={true} />
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Voice Billing & Barcode/Manual Item Entry */}
-        <div className="lg:col-span-7 space-y-4">
-          {/* 1. Continuous Voice Recognition System (Speech-to-Cart) */}
-          <Card className="border-emerald-200 dark:border-emerald-900 shadow-sm bg-gradient-to-b from-emerald-50/40 to-white dark:from-slate-900 dark:to-slate-900 overflow-hidden">
-            <CardHeader className="pb-3 border-b border-emerald-100 dark:border-slate-800">
-              <CardTitle className="text-base flex items-center justify-between">
-                <div className="flex items-center gap-2 font-extrabold text-slate-900 dark:text-slate-100">
-                  <div className="p-1.5 rounded-lg bg-emerald-600 text-white shadow-xs">
-                    <Mic className="h-4 w-4" />
-                  </div>
-                  <span>Voice Billing (Speech-to-Cart)</span>
-                  {isListening ? (
-                    <Badge className="bg-rose-500 hover:bg-rose-600 text-white animate-pulse text-[10px] font-bold uppercase tracking-wider px-2 py-0.5">
-                      ● Live Listening
-                    </Badge>
-                  ) : (
-                    <Badge variant="outline" className="text-emerald-700 dark:text-emerald-400 border-emerald-300 text-[10px] font-semibold">
-                      Ready to Speak
-                    </Badge>
-                  )}
-                </div>
 
-                <div className="flex items-center gap-1.5 text-xs">
-                  <Button
-                    size="sm"
-                    variant={speechLanguage === "en-IN" ? "default" : "outline"}
-                    className={`h-7 px-2.5 text-[11px] font-bold rounded-lg ${
-                      speechLanguage === "en-IN" ? "bg-emerald-700 text-white" : "text-slate-600"
-                    }`}
-                    onClick={() => setSpeechLanguage("en-IN")}
-                  >
-                    Hinglish / English
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={speechLanguage === "hi-IN" ? "default" : "outline"}
-                    className={`h-7 px-2.5 text-[11px] font-bold rounded-lg ${
-                      speechLanguage === "hi-IN" ? "bg-emerald-700 text-white" : "text-slate-600"
-                    }`}
-                    onClick={() => setSpeechLanguage("hi-IN")}
-                  >
-                    हिन्दी (Hindi)
-                  </Button>
-                </div>
-              </CardTitle>
-            </CardHeader>
+        {/* 1. Top Control Strip: Scale Status & Counter Actions */}
+        <div className="flex items-center justify-between gap-4 bg-white dark:bg-slate-900 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="flex items-center gap-2">
+            <ScaleIndicator scale={scale} />
+            {quoteOffline && (
+              <Badge variant="outline" className="text-[10px] border-amber-300 text-amber-700 font-bold">
+                Offline Mode
+              </Badge>
+            )}
+          </div>
 
-            <CardContent className="pt-4 space-y-4">
-              {/* Mic Activation Studio Banner */}
-              <div
-                className={`p-4 rounded-2xl border transition-all flex flex-col sm:flex-row items-center justify-between gap-4 ${
-                  isListening
-                    ? "bg-rose-50/80 border-rose-300 dark:bg-rose-950/30 dark:border-rose-800 ring-2 ring-rose-400/40"
-                    : "bg-white border-slate-200 dark:bg-slate-800/60 dark:border-slate-700"
-                }`}
+          <div className="flex items-center gap-2.5">
+            {/* Voice Billing Button */}
+            <Button
+              type="button"
+              onClick={toggleListening}
+              className={`h-9 px-3.5 rounded-xl font-bold text-xs gap-2 transition-all shadow-xs ${
+                isListening
+                  ? "bg-rose-600 hover:bg-rose-700 text-white animate-pulse ring-4 ring-rose-400/30"
+                  : "bg-emerald-600 hover:bg-emerald-700 text-white"
+              }`}
+            >
+              {isListening ? (
+                <>
+                  <MicOff className="w-4 h-4" />
+                  <span>{t("Listening...", "बोलें...")}</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="w-4 h-4" />
+                  <span>{t("Use Voice", "बोलकर सामान जोड़ें")}</span>
+                  <kbd className="hidden md:inline-block ml-1 px-1.5 py-0.5 text-[10px] bg-emerald-700/60 rounded">F2</kbd>
+                </>
+              )}
+            </Button>
+
+            {/* Held Bills */}
+            {heldBills.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-9 px-3 text-xs bg-amber-50 text-amber-900 border-amber-300 font-bold rounded-xl"
+                onClick={() => setShowHeldBills(true)}
               >
-                <div className="flex items-center gap-3.5">
-                  <button
-                    type="button"
-                    onClick={toggleListening}
-                    className={`relative w-14 h-14 rounded-2xl flex items-center justify-center transition-all shadow-md group ${
-                      isListening
-                        ? "bg-rose-600 text-white hover:bg-rose-700 scale-105 ring-4 ring-rose-400/30"
-                        : "bg-emerald-600 text-white hover:bg-emerald-700 hover:scale-105"
-                    }`}
-                  >
-                    {isListening ? (
-                      <MicOff className="w-6 h-6 animate-pulse" />
-                    ) : (
-                      <Mic className="w-6 h-6 group-hover:scale-110 transition-transform" />
-                    )}
-                    {isListening && (
-                      <span className="absolute -top-1 -right-1 flex h-3.5 w-3.5">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-rose-500"></span>
-                      </span>
-                    )}
-                  </button>
+                Held ({heldBills.length})
+              </Button>
+            )}
 
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
-                        {isListening ? "Listening Continuously..." : "Start Continuous Voice Billing"}
-                      </span>
-                      {isListening && (
-                        <div className="flex items-end gap-0.5 h-3">
-                          <span className="w-0.5 h-2 bg-rose-500 animate-bounce" style={{ animationDelay: "0ms" }} />
-                          <span className="w-0.5 h-3 bg-rose-500 animate-bounce" style={{ animationDelay: "150ms" }} />
-                          <span className="w-0.5 h-1.5 bg-rose-500 animate-bounce" style={{ animationDelay: "300ms" }} />
-                          <span className="w-0.5 h-2.5 bg-rose-500 animate-bounce" style={{ animationDelay: "75ms" }} />
-                        </div>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {isListening
-                        ? "Speak items freely. System matches and adds them to cart on the fly!"
-                        : "Tap microphone and speak items like 'Parle G 20 wale, Dettol sabun, 2 ltr Amul milk'"}
-                    </p>
-                  </div>
-                </div>
+            {/* Recent bills */}
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-9 px-3 text-xs gap-1.5 rounded-xl border-slate-300 dark:border-slate-700"
+              onClick={openRecent}
+            >
+              <History className="h-4 w-4 text-slate-500" />
+              <span className="hidden sm:inline">Recent</span>
+            </Button>
 
-                <Button
+            {failedSales.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-9 px-3 text-xs gap-1 border-rose-300 text-rose-700 rounded-xl"
+                onClick={() => setShowFailed(true)}
+              >
+                <AlertTriangle className="h-4 w-4" /> {failedSales.length} Sync
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* 2. Fast Scanner / Item Search Row */}
+        <div className="relative">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (barcodeInput.trim()) {
+                handleBarcodeScan(e);
+              } else if (searchResults.length > 0) {
+                handleProductSelection(searchResults[0]);
+                setBarcodeInput("");
+                setSearchQuery("");
+                setSearchResults([]);
+              }
+            }}
+            className="flex gap-2 items-center"
+          >
+            <div className="relative flex-1">
+              <div className="absolute left-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5 text-slate-400 pointer-events-none">
+                <Scan className="w-5 h-5 text-emerald-600" />
+              </div>
+              <Input
+                ref={barcodeInputRef}
+                placeholder={isHindi ? "Scan barcode or search item (बारकोड स्कैन करें या नाम लिखें)..." : "Scan barcode or search item (atta, sugar, parle g)..."}
+                value={barcodeInput || searchQuery}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setBarcodeInput(val);
+                  handleSearch(val);
+                }}
+                className="pl-11 pr-24 h-13 text-base font-medium rounded-2xl border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xs focus-visible:ring-emerald-500"
+                autoFocus
+              />
+              <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                <button
+                  type="button"
                   onClick={toggleListening}
-                  size="sm"
-                  className={`font-bold text-xs h-9 px-4 rounded-xl shrink-0 transition-all ${
+                  title="Speak item name"
+                  className={`p-2 rounded-xl transition-all ${
                     isListening
-                      ? "bg-rose-600 hover:bg-rose-700 text-white shadow-xs"
-                      : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+                      ? "bg-rose-500 text-white animate-pulse"
+                      : "bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-700"
                   }`}
                 >
-                  {isListening ? "Stop Listening" : "Tap to Speak"}
-                </Button>
+                  <Mic className="w-4 h-4" />
+                </button>
               </div>
+            </div>
 
-              {/* Real-time Speech Transcript Bubble */}
-              {(isListening || interimTranscript || isProcessingVoice) && (
-                <div className="p-3 bg-slate-900 text-white rounded-xl text-xs space-y-1.5 border border-slate-700 shadow-md">
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 font-bold uppercase tracking-wider">
-                    <span className="flex items-center gap-1.5">
-                      <Radio className="w-3.5 h-3.5 text-rose-400 animate-pulse" />
-                      Live Audio Stream
-                    </span>
-                    {isProcessingVoice && (
-                      <span className="text-emerald-400 font-mono text-[10px]">Processing items...</span>
-                    )}
-                  </div>
-                  <div className="font-mono text-emerald-300 text-sm italic">
-                    "{interimTranscript || "Listening... speak now..."}"
-                  </div>
-                </div>
+            <Button
+              type="submit"
+              className="h-13 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm shrink-0"
+            >
+              <Plus className="w-4 h-4 mr-1.5" />
+              {t("Add Item", "जोड़ें")}
+            </Button>
+          </form>
+
+          {/* Auto-complete Dropdown */}
+          {(searchResults.length > 0 || (searching && (barcodeInput || searchQuery))) && (
+            <div className="absolute z-40 left-0 right-0 mt-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+              {searching && searchResults.length === 0 && (
+                <div className="px-5 py-4 text-sm text-slate-500">Searching store catalog…</div>
               )}
-
-              {/* Recently Parsed Voice Items Badges */}
-              {voiceParsedItems.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                    <span>Recognized from Speech</span>
-                    <button
-                      type="button"
-                      onClick={() => setVoiceParsedItems([])}
-                      className="text-[10px] text-slate-400 hover:text-slate-600"
-                    >
-                      Clear history
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {voiceParsedItems.map((item, idx) => (
-                      <Badge
-                        key={idx}
-                        className="bg-emerald-100 text-emerald-900 hover:bg-emerald-200 border border-emerald-300 text-xs px-2.5 py-1 font-semibold flex items-center gap-1.5"
-                      >
-                        <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>
-                          {item.qty} {item.unit || "pc"} {item.name} (₹{item.priceRupees})
-                        </span>
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Quick Spoken-Text Input / Paste */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (voiceInputText.trim()) {
-                    processSpokenPhrase(voiceInputText.trim());
-                    setVoiceInputText("");
-                  }
-                }}
-                className="flex gap-2 pt-1"
-              >
-                <div className="relative flex-1">
-                  <Volume2 className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                  <Input
-                    placeholder="Or type/paste items: e.g. parle g 20 wale, detol sabun, 2 ltr amul taja milk"
-                    value={voiceInputText}
-                    onChange={(e) => setVoiceInputText(e.target.value)}
-                    disabled={isProcessingVoice}
-                    className="pl-9 text-xs h-9 bg-slate-50/70 border-slate-200 rounded-xl"
-                  />
-                </div>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={!voiceInputText.trim() || isProcessingVoice}
-                  className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold h-9 px-4 rounded-xl"
+              {searchResults.map((item) => (
+                <div
+                  key={item.product_id}
+                  onClick={() => {
+                    handleProductSelection(item);
+                    setBarcodeInput("");
+                    setSearchQuery("");
+                    setSearchResults([]);
+                  }}
+                  className="px-5 py-3.5 hover:bg-emerald-50/80 dark:hover:bg-slate-800/80 flex items-center justify-between cursor-pointer transition-colors"
                 >
-                  <ListPlus className="w-3.5 h-3.5 mr-1" />
-                  Add to Cart
-                </Button>
-              </form>
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-950 flex items-center justify-center text-emerald-700 font-bold text-xs shrink-0">
+                      {item.unit !== "piece" ? <Scale className="w-4 h-4" /> : <ShoppingBag className="w-4 h-4" />}
+                    </div>
+                    <div>
+                      <div className="font-bold text-base text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                        {item.name}
+                        {item.unit !== "piece" && (
+                          <Badge className="bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300 text-xs px-2 py-0 border-0 font-semibold">
+                            Loose
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
+                        {item.brand && <span>{item.brand}</span>}
+                        {item.brand && <span>&bull;</span>}
+                        <span className="font-medium">Stock: {stockLabel(item)}</span>
+                      </div>
+                    </div>
+                  </div>
 
-              {/* Example Prompts Pill Bar */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-slate-500 text-[11px]">
-                <span className="font-bold text-slate-400 shrink-0">Try saying:</span>
-                {[
-                  "parle g biscut packet 20 wale",
-                  "detol sabun",
-                  "2 ltr amul taja milk",
-                  "tata salt 1 kg",
-                  "sugar 5 kg",
-                ].map((sample, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => processSpokenPhrase(sample)}
-                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-100 hover:text-emerald-900 text-slate-700 whitespace-nowrap transition-colors font-medium border border-slate-200/80"
+                  <div className="text-right">
+                    <div className="font-black text-emerald-600 dark:text-emerald-400 text-base">
+                      {priceLabel(item)}
+                    </div>
+                    <span className="text-[11px] font-bold text-slate-400">Click to add ↵</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* 3. Live Voice Activity Strip (When listening or recently matched items) */}
+        {(isListening || interimTranscript || isProcessingVoice || voiceParsedItems.length > 0) && (
+          <div className="p-3.5 bg-gradient-to-r from-emerald-900 via-slate-900 to-slate-900 text-white rounded-2xl shadow-md border border-emerald-800/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-in fade-in">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="relative shrink-0">
+                <span className="flex h-3 w-3">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
+                </span>
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-xs font-bold text-emerald-400 uppercase tracking-wider">
+                  <span>{t("Voice Recognition", "माइक चालू है")}</span>
+                  {isProcessingVoice && <span className="text-amber-300 animate-pulse font-normal">&bull; Matching from DB...</span>}
+                </div>
+                <div className="text-sm font-medium text-slate-200 truncate mt-0.5">
+                  {interimTranscript ? `"${interimTranscript}"` : isListening ? "Speak items freely: e.g. '2 kg sugar, 10 wala parle g'..." : "Voice ready"}
+                </div>
+              </div>
+            </div>
+
+            {/* Recognized Items Pills */}
+            {voiceParsedItems.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                <span className="text-[11px] font-bold text-slate-400">Added:</span>
+                {voiceParsedItems.slice(0, 3).map((item, idx) => (
+                  <Badge
+                    key={idx}
+                    className="bg-emerald-800/80 text-emerald-200 border border-emerald-600/50 text-xs px-2 py-0.5 font-medium flex items-center gap-1"
                   >
-                    "{sample}"
-                  </button>
+                    <CheckCircle className="w-3 h-3 text-emerald-400" />
+                    <span>{item.qty} {item.unit || "pc"} {item.name} (₹{item.priceRupees})</span>
+                  </Badge>
                 ))}
               </div>
-            </CardContent>
-          </Card>
+            )}
+          </div>
+        )}
 
-          {/* 2. Barcode Scanner & Fast Manual Item Search Card */}
-          <Card className="border-slate-200 dark:border-slate-800 shadow-sm bg-white dark:bg-slate-900">
-            <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800/80">
-              <CardTitle className="text-base flex items-center justify-between">
-                <span className="flex items-center gap-2 font-bold text-slate-800 dark:text-slate-100">
-                  <Scan className="h-5 w-5 text-emerald-600" /> Barcode & Manual Search
+        {/* 4. Spacious Cart Table Card */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+          {/* Table Header Strip with line count and quick actions */}
+          <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-800/50">
+            <div className="flex items-center gap-2.5">
+              <div className="font-extrabold text-base text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <span>{t("Cart Items", "बिल में सामान")}</span>
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
+                  {cart.length} {cart.length === 1 ? "item" : "items"}
                 </span>
-                <div className="flex items-center gap-2">
-                  {failedSales.length > 0 && (
-                    <Button size="sm" variant="outline" className="h-7 text-xs gap-1 border-rose-300 text-rose-700" onClick={() => setShowFailed(true)}>
-                      <AlertTriangle className="h-3.5 w-3.5" /> {failedSales.length} bill{failedSales.length > 1 ? "s" : ""} need attention
-                    </Button>
-                  )}
-                  <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={openRecent}>
-                    <History className="h-3.5 w-3.5" /> Recent bills
-                  </Button>
-                </div>
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="pt-4 space-y-3">
-              {/* Barcode Form */}
-              <form onSubmit={handleBarcodeScan} className="flex gap-2">
-                <div className="relative flex-1">
-                  <Scan className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                  <Input
-                    ref={barcodeInputRef}
-                    placeholder="Scan product barcode (or type EAN/SKU) and press Enter"
-                    value={barcodeInput}
-                    onChange={(e) => setBarcodeInput(e.target.value)}
-                    className="pl-9 font-mono text-sm h-10 border-slate-300 dark:border-slate-700 rounded-xl"
-                    autoFocus
-                  />
-                </div>
-                <Button type="submit" className="bg-emerald-600 hover:bg-emerald-700 h-10 px-5 text-white font-bold rounded-xl">
-                  Add Barcode
-                </Button>
-              </form>
-
-              {/* Manual Search by Name */}
-              <div className="relative">
-                <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                <Input
-                  placeholder="Manual search: atta, toor dal, Parle-G, Amul..."
-                  value={searchQuery}
-                  onChange={(e) => handleSearch(e.target.value)}
-                  className="pl-9 h-10 text-sm rounded-xl border-slate-300 dark:border-slate-700"
-                />
-                {(searchResults.length > 0 || (searching && searchQuery)) && (
-                  <div className="absolute z-30 left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl max-h-72 overflow-y-auto">
-                    {searching && searchResults.length === 0 && <div className="px-4 py-3 text-xs text-slate-400">Searching catalog…</div>}
-                    {searchResults.map((item) => (
-                      <div
-                        key={item.product_id}
-                        onClick={() => handleProductSelection(item)}
-                        className="px-4 py-3 hover:bg-emerald-50/60 dark:hover:bg-slate-800/80 flex items-center justify-between cursor-pointer border-b border-slate-100 dark:border-slate-800/50 last:border-0"
-                      >
-                        <div>
-                          <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                            {item.name}
-                            {item.unit !== "piece" && (
-                              <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 text-[10px] px-1.5 py-0 border-0">
-                                <Scale className="h-2.5 w-2.5 mr-0.5 inline" /> Loose
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
-                            {(item.store_sku || item.sku) && (
-                              <span className="font-mono text-[10px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-1 py-0.2 rounded">
-                                {item.store_sku || item.sku}
-                              </span>
-                            )}
-                            {item.brand && `${item.brand} • `}In stock: {stockLabel(item)}
-                          </div>
-                        </div>
-                        <div className="font-bold text-emerald-600 text-sm">{priceLabel(item)}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
-            </CardContent>
-          </Card>
-        </div>
+            </div>
 
-        {/* Right: bill */}
-        <div className="lg:col-span-5 space-y-4">
-          <Card className="border-slate-200 dark:border-slate-800 shadow-sm bg-white dark:bg-slate-900 sticky top-20">
-            <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800 flex flex-row items-center justify-between">
-              <CardTitle className="text-base font-bold flex items-center gap-2">
-                <ShoppingBag className="h-4 w-4 text-emerald-600" /> Current bill
-                {quoteOffline && (
-                  <Badge variant="outline" className="text-[10px] border-amber-300 text-amber-700">
-                    Offline: will sync later
-                  </Badge>
-                )}
-              </CardTitle>
-              <div className="flex items-center gap-1.5">
-                {heldBills.length > 0 && (
+            <div className="flex items-center gap-2">
+              {cart.length > 0 && (
+                <>
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 text-xs bg-amber-50 text-amber-900 border-amber-300 font-bold"
-                    onClick={() => setShowHeldBills(true)}
-                  >
-                    Held ({heldBills.length})
-                  </Button>
-                )}
-                {cart.length > 0 && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 text-xs text-slate-700"
+                    className="h-8 text-xs font-bold text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-100"
                     onClick={handleHoldBill}
                   >
-                    Hold
+                    {t("Hold Bill", "बिल रोकें")}
                   </Button>
-                )}
-                <Badge variant="secondary" className="font-mono text-xs">
-                  {cart.length} line{cart.length !== 1 ? "s" : ""}
-                </Badge>
-                {cart.length > 0 && (
-                  <Button variant="ghost" size="sm" className="h-7 text-xs text-rose-500 px-2" onClick={resetBill}>
-                    Clear
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 text-xs font-bold text-rose-600 hover:bg-rose-50 hover:text-rose-700 rounded-lg"
+                    onClick={resetBill}
+                  >
+                    {t("Clear All", "सब हटाएं")}
                   </Button>
-                )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Cart Table Content */}
+          {cart.length === 0 ? (
+            <div className="py-16 px-4 flex flex-col items-center justify-center text-center">
+              <div className="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 flex items-center justify-center text-emerald-600 mb-3">
+                <ShoppingBag className="w-8 h-8 opacity-60" />
               </div>
-            </CardHeader>
-            <CardContent className="pt-4 space-y-4">
-              <div className="min-h-[200px] max-h-[320px] overflow-y-auto space-y-2 pr-1">
-                {cart.length === 0 ? (
-                  <div className="h-44 flex flex-col items-center justify-center text-slate-400 text-sm border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
-                    <Scan className="h-8 w-8 mb-2 opacity-40 text-emerald-600" />
-                    <span className="font-medium text-slate-600 dark:text-slate-400">Bill is empty</span>
-                    <span className="text-xs text-slate-400 mt-1">Scan a barcode or tap an item</span>
-                  </div>
-                ) : (
-                  cart.map((line) => {
+              <h3 className="text-lg font-bold text-slate-800 dark:text-slate-200">
+                {t("Bill is empty", "बिल खाली है")}
+              </h3>
+              <p className="text-xs text-slate-500 max-w-sm mt-1">
+                Scan barcode, search item name above, or tap the microphone to speak items.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400 text-xs font-bold uppercase tracking-wider">
+                    <th className="py-3 px-4 w-12 text-center">#</th>
+                    <th className="py-3 px-4">{t("Item Name", "सामान का नाम")}</th>
+                    <th className="py-3 px-4 w-56 text-center">{t("Quantity / Weight", "मात्रा")}</th>
+                    <th className="py-3 px-4 w-32 text-right">{t("Rate", "दर")}</th>
+                    <th className="py-3 px-4 w-36 text-right">{t("Amount", "रुपये")}</th>
+                    <th className="py-3 px-4 w-16 text-center"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {cart.map((line, idx) => {
                     const isLoose = line.unit !== "piece";
                     const short = line.onHand < line.qty;
+
                     return (
-                      <div
+                      <tr
                         key={line.lineId}
-                        className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 flex items-center justify-between text-sm"
+                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors text-slate-800 dark:text-slate-200"
                       >
-                        <div className="flex-1 mr-2 min-w-0">
-                          <div className="font-semibold text-slate-900 dark:text-slate-100 line-clamp-1">{line.name}</div>
-                          <div className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5 flex-wrap">
-                            <span>
-                              {rupees(line.pricePaise)}
-                              {isLoose ? `/${line.unit === "ml" ? "L" : "kg"}` : " each"}
-                            </span>
-                            {line.enteredAs === "amount" && line.requestedAmountPaise && (
-                              <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-[10px] py-0 px-1 border-0">
-                                {rupees(line.requestedAmountPaise)} ka
+                        {/* Row Number */}
+                        <td className="py-4 px-4 text-center font-bold text-slate-400 text-sm">
+                          {idx + 1}
+                        </td>
+
+                        {/* Item Name & Details */}
+                        <td className="py-4 px-4">
+                          <div className="font-bold text-base text-slate-900 dark:text-slate-100 flex items-center gap-2 flex-wrap">
+                            <span>{line.name}</span>
+                            {line.enteredAs === "scale" && (
+                              <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs py-0.5 px-2 border-0 font-bold gap-1 inline-flex items-center">
+                                <Scale className="h-3 w-3 text-emerald-600" /> Scale Weighed
                               </Badge>
                             )}
-                            {short && <span className="text-amber-600">stock shows {formatQty(Math.max(0, line.onHand), line.unit)}</span>}
+                            {line.enteredAs === "amount" && line.requestedAmountPaise && (
+                              <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs py-0.5 px-2 border-0 font-bold">
+                                {rupees(line.requestedAmountPaise)}
+                              </Badge>
+                            )}
+                            {isLoose && line.enteredAs !== "scale" && (
+                              <Badge className="bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300 text-xs py-0.5 px-2 border-0 font-semibold">
+                                Loose
+                              </Badge>
+                            )}
                           </div>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <Button variant="outline" size="sm" className="h-7 w-7 p-0 rounded-md" onClick={() => updateCartLineQty(line.lineId, -1)}>
-                            <Minus className="h-3 w-3" />
-                          </Button>
-                          <span className="min-w-14 text-center font-bold text-sm">{formatQty(line.qty, line.unit)}</span>
-                          <Button variant="outline" size="sm" className="h-7 w-7 p-0 rounded-md" onClick={() => updateCartLineQty(line.lineId, 1)}>
-                            <Plus className="h-3 w-3" />
-                          </Button>
-                        </div>
-                        <div className="w-20 text-right font-extrabold text-slate-900 dark:text-white ml-2">{rupees(line.lineTotalPaise)}</div>
-                        <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-slate-400 hover:text-rose-600 ml-1" onClick={() => removeLine(line.lineId)}>
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
+                          <div className="text-xs text-slate-500 mt-1 flex items-center gap-2 flex-wrap">
+                            {line.brand && <span>{line.brand}</span>}
+                            {line.sku && <span className="font-mono text-slate-400">SKU: {line.sku}</span>}
+                            {short && (
+                              <span className="text-amber-600 font-semibold">
+                                Low Stock: {formatQty(Math.max(0, line.onHand), line.unit)} in shop
+                              </span>
+                            )}
+                          </div>
+                        </td>
 
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                {cart.length > 0 && (
-                  <div className="space-y-1 text-sm">
-                    <div className="flex justify-between text-slate-500">
-                      <span>Items</span>
-                      <span>{rupees(billItemsTotal)}</span>
-                    </div>
-                    <div className="flex justify-between items-center text-slate-500">
-                      <span>Discount (₹)</span>
-                      <Input
-                        type="number"
-                        min={0}
-                        inputMode="decimal"
-                        placeholder="0"
-                        value={discountRupees}
-                        onChange={(e) => setDiscountRupees(e.target.value)}
-                        className="h-7 w-24 text-right text-xs"
-                      />
-                    </div>
-                    {!isManager && discountPaise > storeConfig.max_staff_discount_paise && (
-                      <div className="flex items-center justify-between text-[11px] text-amber-800 bg-amber-50 p-2 rounded-lg border border-amber-200">
-                        <span>Staff limit is {rupees(storeConfig.max_staff_discount_paise)}.</span>
-                        {discountApprovalId ? (
-                          <span className="text-emerald-700 font-bold flex items-center gap-1">
-                            <CheckCircle className="w-3.5 h-3.5" /> Approved
+                        {/* Quantity / Weight Stepper */}
+                        <td className="py-4 px-4">
+                          <div className="flex items-center justify-center gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-9 w-9 p-0 rounded-xl font-bold border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                              onClick={() => updateCartLineQty(line.lineId, -1)}
+                            >
+                              <Minus className="h-4 w-4" />
+                            </Button>
+
+                            <div className="flex items-center justify-center bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 hover:border-emerald-500 focus-within:border-emerald-500 rounded-xl px-2 py-0.5 shadow-xs transition-all">
+                              <input
+                                type="number"
+                                min="1"
+                                step={line.unit === "piece" ? "1" : "50"}
+                                value={line.qty}
+                                onFocus={(e) => e.target.select()}
+                                onChange={(e) => {
+                                  const val = parseFloat(e.target.value);
+                                  if (!isNaN(val) && val > 0) {
+                                    setExactCartLineQty(line.lineId, val);
+                                  }
+                                }}
+                                className="w-14 text-center font-black text-base text-slate-900 dark:text-white bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                title="Click to edit quantity directly"
+                              />
+                              <span className="text-xs font-bold text-slate-500 dark:text-slate-400 select-none pr-1">
+                                {line.unit === "piece" ? (line.qty === 1 ? "pc" : "pcs") : line.unit === "ml" ? "ml" : "g"}
+                              </span>
+                            </div>
+
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-9 w-9 p-0 rounded-xl font-bold border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                              onClick={() => updateCartLineQty(line.lineId, 1)}
+                            >
+                              <Plus className="h-4 w-4" />
+                            </Button>
+
+                            {/* Re-weigh quick action for loose goods */}
+                            {isLoose && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                title="Re-weigh on scale"
+                                className="h-8 px-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 rounded-lg ml-1"
+                                onClick={() => {
+                                  setWeighingProduct({
+                                    product_id: line.productId,
+                                    name: line.name,
+                                    brand: line.brand,
+                                    ean: line.ean,
+                                    sku: line.sku,
+                                    unit: line.unit,
+                                    price_unit_qty: line.priceUnitQty,
+                                    price_paise: line.pricePaise,
+                                    on_hand: line.onHand,
+                                  });
+                                  setCustomWeightGrams(String(line.qty));
+                                  setWeighingTab("scale");
+                                }}
+                              >
+                                <Scale className="h-3.5 w-3.5 mr-1" />
+                                Weigh
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Rate */}
+                        <td className="py-4 px-4 text-right">
+                          <span className="font-semibold text-slate-600 dark:text-slate-300 text-sm">
+                            {rupees(line.pricePaise)}
+                            <span className="text-xs text-slate-400">
+                              {isLoose ? `/${line.unit === "ml" ? "L" : "kg"}` : " each"}
+                            </span>
                           </span>
-                        ) : waitingDiscountApproval ? (
-                          <span className="font-semibold text-amber-800 animate-pulse">Waiting for owner…</span>
-                        ) : (
-                          <button
+                        </td>
+
+                        {/* Line Total Amount */}
+                        <td className="py-4 px-4 text-right">
+                          <span className="font-black text-lg text-emerald-700 dark:text-emerald-400">
+                            {rupees(line.lineTotalPaise)}
+                          </span>
+                        </td>
+
+                        {/* Remove Line */}
+                        <td className="py-4 px-4 text-center">
+                          <Button
                             type="button"
-                            onClick={handleAskDiscountApproval}
-                            className="font-bold underline text-amber-900 hover:text-amber-950"
+                            variant="ghost"
+                            size="sm"
+                            className="h-9 w-9 p-0 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl transition-colors"
+                            onClick={() => removeLine(line.lineId)}
+                            title="Remove item"
                           >
-                            Ask owner
-                          </button>
-                        )}
-                      </div>
-                    )}
-                    {billRoundOff !== 0 && (
-                      <div className="flex justify-between text-slate-500">
-                        <span>Round off</span>
-                        <span>
-                          {billRoundOff > 0 ? "+" : "-"}
-                          {rupees(Math.abs(billRoundOff))}
-                        </span>
-                      </div>
-                    )}
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* 5. Bottom Total & Create Bill Action */}
+        {cart.length > 0 && (
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-6">
+                <div>
+                  <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
+                    {t("Total Bill", "कुल बिल")}
+                  </span>
+                  <div className="text-3xl sm:text-4xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight">
+                    {rupees(billTotal)}
                   </div>
-                )}
-
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 font-medium">To pay</span>
-                  <span className="text-3xl font-black text-emerald-600 dark:text-emerald-400">{rupees(billTotal)}</span>
-                </div>
-                {quoteError && (
-                  <div className="text-xs text-rose-700 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 rounded-lg p-2">{quoteError}</div>
-                )}
-
-                <div className="grid grid-cols-3 gap-2">
-                  {([
-                    ["cash", Banknote, "Cash"],
-                    ["upi", QrCode, "UPI"],
-                    ["card", CreditCard, "Card"],
-                  ] as const).map(([mode, Icon, label]) => (
-                    <Button
-                      key={mode}
-                      type="button"
-                      variant={paymentMode === mode ? "default" : "outline"}
-                      className={`h-10 text-xs font-semibold gap-1.5 ${paymentMode === mode ? "bg-emerald-600 hover:bg-emerald-700 text-white" : ""}`}
-                      onClick={() => setPaymentMode(mode)}
-                    >
-                      <Icon className="h-4 w-4" /> {label}
-                    </Button>
-                  ))}
                 </div>
 
-                {paymentMode === "cash" && cart.length > 0 && (
-                  <div className="p-3 bg-amber-50/60 dark:bg-amber-950/20 rounded-xl border border-amber-200/80 dark:border-amber-900/40 space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-amber-900 dark:text-amber-200">Cash received</span>
-                      <Input
-                        type="number"
-                        placeholder="₹"
-                        value={tenderedAmount}
-                        onChange={(e) => setTenderedAmount(e.target.value)}
-                        className="h-8 w-28 text-right font-bold text-xs bg-white dark:bg-slate-900"
-                      />
-                    </div>
-                    <div className="flex gap-1.5 flex-wrap">
-                      <Button type="button" variant="outline" size="sm" className="h-6 text-[11px] px-2 bg-white dark:bg-slate-900" onClick={() => setTenderedAmount(String(billTotal / 100))}>
-                        Exact
-                      </Button>
-                      {tenderPresets.map((amt) => (
-                        <Button key={amt} type="button" variant="outline" size="sm" className="h-6 text-[11px] px-2 bg-white dark:bg-slate-900" onClick={() => setTenderedAmount(String(amt))}>
-                          ₹{amt}
-                        </Button>
-                      ))}
-                    </div>
-                    {tenderedPaise > 0 && (
-                      <div className="flex items-center justify-between pt-1 border-t border-amber-200/60 text-xs">
-                        <span className="font-medium text-slate-600 dark:text-slate-400">
-                          {tenderedPaise < billTotal ? "Still due" : "Give back"}
-                        </span>
-                        <span className="font-black text-amber-700 dark:text-amber-300 text-sm">
-                          {rupees(tenderedPaise < billTotal ? billTotal - tenderedPaise : changeDuePaise)}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {paymentMode === "upi" && cart.length > 0 && (
-                  <div className="p-4 bg-emerald-50/50 dark:bg-emerald-950/20 rounded-xl border border-emerald-200/80 dark:border-emerald-800/40 flex flex-col items-center text-center space-y-2">
-                    {!storeConfig.upi_vpa ? (
-                      <div className="text-xs text-slate-600 dark:text-slate-300 space-y-2">
-                        <p>No UPI ID set up for this shop yet, so there's no QR to show.</p>
-                        {isManager ? (
-                          <Link href="/store-admin/settings" className="text-emerald-700 font-semibold underline">
-                            Add your UPI ID in Settings
-                          </Link>
-                        ) : (
-                          <p>Ask the owner to add it in Settings. Use your shop's printed QR and pick Cash/Card meanwhile.</p>
-                        )}
-                      </div>
-                    ) : (
-                      <>
-                        <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Scan & pay {rupees(billTotal)}</div>
-                        {qrCodeDataUrl ? (
-                          <div className="p-2 bg-white rounded-lg shadow-sm border border-emerald-100">
-                            <img src={qrCodeDataUrl} alt="UPI QR code" className="w-44 h-44" />
-                          </div>
-                        ) : (
-                          <div className="w-44 h-44 bg-slate-100 animate-pulse rounded-lg" />
-                        )}
-                        <div className="text-[11px] text-slate-500 font-mono">{storeConfig.upi_vpa}</div>
-                        <Input
-                          placeholder="UPI ref / last 4 digits (optional)"
-                          value={upiRef}
-                          onChange={(e) => setUpiRef(e.target.value)}
-                          className="h-8 text-xs bg-white dark:bg-slate-900"
-                        />
-                        <label className="flex items-center gap-2 text-xs font-semibold text-emerald-900 dark:text-emerald-200 cursor-pointer">
-                          <input type="checkbox" checked={upiConfirmed} onChange={(e) => setUpiConfirmed(e.target.checked)} className="h-4 w-4 accent-emerald-600" />
-                          I saw {rupees(billTotal)} arrive in the shop's UPI app
-                        </label>
-                      </>
-                    )}
-                  </div>
-                )}
-
-                <Button
-                  className="w-full h-12 text-base font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/25"
-                  disabled={completeDisabled}
-                  onClick={handleCompleteSale}
-                >
-                  {submitting ? (
-                    "Saving bill…"
-                  ) : cart.length > 0 && !billReady && !quoteError ? (
-                    "Checking prices…"
-                  ) : (
-                    <span className="flex items-center justify-center gap-2">
-                      Complete sale ({rupees(billTotal)}) <ArrowRight className="h-4 w-4" />
+                {/* Optional Quick Discount */}
+                <div className="hidden md:flex items-center gap-2 pl-6 border-l border-slate-200 dark:border-slate-800">
+                  <span className="text-xs font-semibold text-slate-500">Discount (₹):</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    placeholder="0"
+                    value={discountRupees}
+                    onChange={(e) => setDiscountRupees(e.target.value)}
+                    className="h-8 w-20 text-right text-xs rounded-lg"
+                  />
+                  {billRoundOff !== 0 && (
+                    <span className="text-xs text-slate-400 ml-2">
+                      Round off: {billRoundOff > 0 ? "+" : "-"}{rupees(Math.abs(billRoundOff))}
                     </span>
                   )}
-                </Button>
+                </div>
               </div>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
+
+              {quoteError && (
+                <div className="text-xs text-rose-700 bg-rose-50 p-2.5 rounded-xl border border-rose-200 max-w-sm">
+                  {quoteError}
+                </div>
+              )}
+
+              <Button
+                className="h-14 px-8 text-lg font-black bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl shadow-lg shadow-emerald-600/25 transition-all hover:scale-[1.01]"
+                disabled={completeDisabled}
+                onClick={handleCompleteSale}
+              >
+                {submitting ? (
+                  "Creating Bill..."
+                ) : (
+                  <span className="flex items-center justify-center gap-2">
+                    {t("Create Bill", "बिल बनाएं")}
+                    <ArrowRight className="h-5 w-5" />
+                  </span>
+                )}
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Held Bills Dialog */}
@@ -1688,106 +1693,228 @@ export default function PosScreen() {
 
       {/* Loose goods: by weight or by rupees */}
       <Dialog open={!!weighingProduct} onOpenChange={(open) => !open && setWeighingProduct(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-bold flex items-center gap-2">
-              <Scale className="h-5 w-5 text-emerald-600" /> {weighingProduct?.name}
-            </DialogTitle>
-            <p className="text-xs text-slate-500">
-              Rate <span className="font-bold text-emerald-600">{rupees(weighPrice)}</span> per {weighPerLabel} • In stock{" "}
-              {formatQty(weighingProduct?.on_hand || 0, weighUnit)}
-            </p>
-          </DialogHeader>
-
-          <Tabs value={weighingTab} onValueChange={(v) => setWeighingTab(v as any)} className="w-full mt-2">
-            <TabsList className="grid grid-cols-2 w-full">
-              <TabsTrigger value="weight" className="gap-1.5 text-xs font-semibold">
-                <Scale className="h-3.5 w-3.5" /> By weight
-              </TabsTrigger>
-              <TabsTrigger value="amount" className="gap-1.5 text-xs font-semibold">
-                <IndianRupee className="h-3.5 w-3.5" /> By rupees ("₹50 ka")
-              </TabsTrigger>
-            </TabsList>
-
-            <TabsContent value="weight" className="space-y-4 pt-3">
-              <div className="grid grid-cols-4 gap-2">
-                {weighPresets.slice(0, 8).map((w) => (
-                  <Button
-                    key={w}
-                    type="button"
-                    variant={customWeightGrams === String(w) ? "default" : "outline"}
-                    className={`h-9 text-xs font-bold ${customWeightGrams === String(w) ? "bg-emerald-600 text-white" : ""}`}
-                    onClick={() => setCustomWeightGrams(String(w))}
-                  >
-                    {formatQty(w, weighUnit)}
-                  </Button>
-                ))}
-              </div>
-              <div className="relative">
-                <Input
-                  type="number"
-                  value={customWeightGrams}
-                  onChange={(e) => setCustomWeightGrams(e.target.value)}
-                  placeholder="e.g. 750"
-                  className="font-bold text-base h-11 pr-14 font-mono"
-                />
-                <span className="absolute right-3 top-3 text-xs text-slate-400 font-bold">{weighUnit === "ml" ? "ml" : "grams"}</span>
-              </div>
-              <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-800 flex items-center justify-between">
-                <div>
-                  <span className="text-xs text-slate-500">Amount</span>
-                  <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400">{rupees(lineTotal(weighGrams, weighPrice, weighUnitQty))}</div>
+        <DialogContent className="sm:max-w-lg max-h-[88vh] flex flex-col p-0 overflow-hidden rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="p-5 pb-3 border-b border-slate-100 dark:border-slate-800 shrink-0">
+            <DialogHeader className="text-left space-y-1">
+              <DialogTitle className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <div className="p-1.5 rounded-lg bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                  <Scale className="h-4 w-4" />
                 </div>
-                <Badge variant="outline" className="font-mono text-xs border-emerald-300">
-                  {formatQty(weighGrams, weighUnit)}
-                </Badge>
-              </div>
-            </TabsContent>
+                <span className="truncate">{weighingProduct?.name}</span>
+              </DialogTitle>
+              <p className="text-xs text-slate-500">
+                Rate <span className="font-bold text-emerald-600">{rupees(weighPrice)}</span> per {weighPerLabel} • In stock{" "}
+                <span className="font-semibold text-slate-700 dark:text-slate-300">{formatQty(weighingProduct?.on_hand || 0, weighUnit)}</span>
+              </p>
+            </DialogHeader>
+          </div>
 
-            <TabsContent value="amount" className="space-y-4 pt-3">
-              <div className="grid grid-cols-4 gap-2">
-                {[10, 20, 50, 100].map((amt) => (
-                  <Button
-                    key={amt}
-                    type="button"
-                    variant={targetAmountRupees === String(amt) ? "default" : "outline"}
-                    className={`h-9 text-xs font-bold ${targetAmountRupees === String(amt) ? "bg-emerald-600 text-white" : ""}`}
-                    onClick={() => setTargetAmountRupees(String(amt))}
-                  >
-                    ₹{amt}
-                  </Button>
-                ))}
-              </div>
-              <div className="relative">
-                <span className="absolute left-3 top-2.5 text-base font-bold text-slate-400">₹</span>
-                <Input
-                  type="number"
-                  value={targetAmountRupees}
-                  onChange={(e) => setTargetAmountRupees(e.target.value)}
-                  placeholder="e.g. 50"
-                  className="pl-8 font-bold text-base h-11 font-mono"
-                />
-              </div>
-              <div className="p-3 bg-amber-50 dark:bg-amber-950/30 rounded-xl border border-amber-200 dark:border-amber-800 flex items-center justify-between">
-                <div>
-                  <span className="text-xs text-slate-500">Weigh out</span>
-                  <div className="text-2xl font-black text-amber-700 dark:text-amber-300">{formatQty(amountPreview.qty, weighUnit)}</div>
+          <div className="flex-1 min-h-0 overflow-y-auto p-5 py-3 space-y-3.5">
+            <Tabs value={weighingTab} onValueChange={(v) => setWeighingTab(v as any)} className="w-full">
+              <TabsList className="grid grid-cols-3 w-full bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl">
+                <TabsTrigger value="scale" className="gap-1.5 text-xs font-bold relative rounded-lg">
+                  <Scale className={`h-3.5 w-3.5 ${scale.isConnected ? "text-emerald-600" : ""}`} />
+                  <span>Live Scale</span>
+                  {scale.isConnected && (
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse ml-0.5" />
+                  )}
+                </TabsTrigger>
+                <TabsTrigger value="weight" className="gap-1.5 text-xs font-bold rounded-lg">
+                  <Scale className="h-3.5 w-3.5" /> Presets
+                </TabsTrigger>
+                <TabsTrigger value="amount" className="gap-1.5 text-xs font-bold rounded-lg">
+                  <IndianRupee className="h-3.5 w-3.5" /> By rupees
+                </TabsTrigger>
+              </TabsList>
+
+              {/* Live Scale Tab */}
+              <TabsContent value="scale" className="space-y-3.5 pt-2">
+                {scale.isConnected ? (
+                  <div className="space-y-3">
+                    {/* Digital Scale LCD Display */}
+                    <div className="p-4 bg-slate-950 text-emerald-400 rounded-2xl border border-slate-800 shadow-inner flex flex-col items-center justify-center font-mono">
+                      <div className="w-full flex justify-between items-center text-[10px] text-slate-400 uppercase tracking-widest mb-1">
+                        <span className="truncate max-w-[200px]">{scale.portInfo || "Digital Pan"}</span>
+                        <span className={`px-2 py-0.5 rounded text-[9px] font-bold ${scale.reading.isStable ? "bg-emerald-950 text-emerald-300 border border-emerald-800" : "bg-amber-950 text-amber-300 border border-amber-800 animate-pulse"}`}>
+                          {scale.reading.isStable ? "● STABLE" : "○ WEIGHING..."}
+                        </span>
+                      </div>
+                      <div className="text-3xl sm:text-4xl font-black tracking-tight text-emerald-400 py-1 drop-shadow-[0_0_12px_rgba(52,211,153,0.35)]">
+                        {scale.reading.weightKg.toFixed(3)} <span className="text-lg font-bold text-emerald-500/80">kg</span>
+                      </div>
+                      <div className="text-xs text-slate-400 font-sans mt-0.5">
+                        ({scale.reading.weightGrams} grams)
+                      </div>
+                    </div>
+
+                    {/* Calculated Amount preview for scale weight */}
+                    <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-800 flex items-center justify-between">
+                      <div>
+                        <span className="text-xs text-slate-500 font-medium">Calculated bill amount</span>
+                        <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
+                          {rupees(lineTotal(scale.reading.weightGrams, weighPrice, weighUnitQty))}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <Badge variant="outline" className="font-mono text-xs font-bold border-emerald-300 bg-emerald-100/50 text-emerald-800">
+                          {formatQty(scale.reading.weightGrams, weighUnit)}
+                        </Badge>
+                        <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-medium mt-1">
+                          Rate: {rupees(weighPrice)}/{weighPerLabel}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Quick Scale controls (Tare + Simulation presets) */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 text-xs font-bold gap-1.5 text-slate-700 rounded-xl hover:bg-slate-100"
+                        onClick={scale.tare}
+                      >
+                        <Radio className="h-3.5 w-3.5 text-slate-500" /> Zero / Tare
+                      </Button>
+
+                      {scale.isSimulated && (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Demo:</span>
+                          {[250, 500, 1000, 2000].map((g) => (
+                            <Button
+                              key={g}
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2 text-[11px] font-mono font-bold rounded-lg"
+                              onClick={() => scale.setSimulatedWeight(g, true)}
+                            >
+                              {g >= 1000 ? `${g/1000}kg` : `${g}g`}
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-5 border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-2xl text-center space-y-3">
+                    <div className="w-10 h-10 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center mx-auto">
+                      <Scale className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">No Weighing Scale Connected</h4>
+                      <p className="text-xs text-slate-500 max-w-xs mx-auto mt-1">
+                        Connect your counter scale via Wireless Bluetooth or USB cable, or test with the simulator.
+                      </p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2 justify-center pt-1">
+                      {scale.isSupported && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs h-8 rounded-xl"
+                          onClick={() => scale.connect()}
+                        >
+                          Connect USB Scale
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="text-xs h-8 font-semibold rounded-xl"
+                        onClick={() => scale.toggleSimulation(true)}
+                      >
+                        Use Demo Scale Simulator
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </TabsContent>
+
+              <TabsContent value="weight" className="space-y-3.5 pt-2">
+                <div className="grid grid-cols-4 gap-2">
+                  {weighPresets.slice(0, 8).map((w) => (
+                    <Button
+                      key={w}
+                      type="button"
+                      variant={customWeightGrams === String(w) ? "default" : "outline"}
+                      className={`h-9 text-xs font-bold rounded-xl transition-all ${customWeightGrams === String(w) ? "bg-emerald-600 text-white shadow-xs" : ""}`}
+                      onClick={() => setCustomWeightGrams(String(w))}
+                    >
+                      {formatQty(w, weighUnit)}
+                    </Button>
+                  ))}
                 </div>
-                <Badge variant="outline" className="font-mono text-xs border-amber-300">
-                  Charge {rupees(amountPreview.total)}
-                </Badge>
-              </div>
-            </TabsContent>
-          </Tabs>
+                <div className="relative">
+                  <Input
+                    type="number"
+                    value={customWeightGrams}
+                    onChange={(e) => setCustomWeightGrams(e.target.value)}
+                    placeholder="e.g. 750"
+                    className="font-bold text-base h-11 pr-14 font-mono rounded-xl"
+                  />
+                  <span className="absolute right-3 top-3 text-xs text-slate-400 font-bold">{weighUnit === "ml" ? "ml" : "grams"}</span>
+                </div>
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-800 flex items-center justify-between">
+                  <div>
+                    <span className="text-xs text-slate-500 font-medium">Amount</span>
+                    <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400">{rupees(lineTotal(weighGrams, weighPrice, weighUnitQty))}</div>
+                  </div>
+                  <Badge variant="outline" className="font-mono text-xs font-bold border-emerald-300 bg-emerald-100/50 text-emerald-800">
+                    {formatQty(weighGrams, weighUnit)}
+                  </Badge>
+                </div>
+              </TabsContent>
 
-          <DialogFooter className="mt-4">
-            <Button variant="outline" onClick={() => setWeighingProduct(null)}>
+              <TabsContent value="amount" className="space-y-3.5 pt-2">
+                <div className="grid grid-cols-4 gap-2">
+                  {[10, 20, 50, 100].map((amt) => (
+                    <Button
+                      key={amt}
+                      type="button"
+                      variant={targetAmountRupees === String(amt) ? "default" : "outline"}
+                      className={`h-9 text-xs font-bold rounded-xl transition-all ${targetAmountRupees === String(amt) ? "bg-emerald-600 text-white shadow-xs" : ""}`}
+                      onClick={() => setTargetAmountRupees(String(amt))}
+                    >
+                      ₹{amt}
+                    </Button>
+                  ))}
+                </div>
+                <div className="relative">
+                  <span className="absolute left-3 top-2.5 text-base font-bold text-slate-400">₹</span>
+                  <Input
+                    type="number"
+                    value={targetAmountRupees}
+                    onChange={(e) => setTargetAmountRupees(e.target.value)}
+                    placeholder="e.g. 50"
+                    className="pl-8 font-bold text-base h-11 font-mono rounded-xl"
+                  />
+                </div>
+                <div className="p-3 bg-amber-50 dark:bg-amber-950/30 rounded-xl border border-amber-200 dark:border-amber-800 flex items-center justify-between">
+                  <div>
+                    <span className="text-xs text-slate-500 font-medium">Weigh out</span>
+                    <div className="text-2xl font-black text-amber-700 dark:text-amber-300">{formatQty(amountPreview.qty, weighUnit)}</div>
+                  </div>
+                  <Badge variant="outline" className="font-mono text-xs font-bold border-amber-300 bg-amber-100/50 text-amber-800">
+                    Charge {rupees(amountPreview.total)}
+                  </Badge>
+                </div>
+              </TabsContent>
+            </Tabs>
+          </div>
+
+          <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 shrink-0 flex items-center justify-end gap-2.5">
+            <Button variant="outline" className="h-10 px-4 rounded-xl font-bold text-xs" onClick={() => setWeighingProduct(null)}>
               Cancel
             </Button>
-            <Button className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold" onClick={handleAddLooseItem}>
-              Add to bill
+            <Button className="h-10 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs gap-1.5" onClick={handleAddLooseItem}>
+              {weighingTab === "scale" && <Scale className="h-4 w-4" />}
+              {weighingTab === "scale" && scale.isConnected && scale.reading.weightGrams > 0
+                ? `Add Weighed (${formatQty(scale.reading.weightGrams, weighUnit)})`
+                : "Add to bill"}
             </Button>
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
 

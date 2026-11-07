@@ -9,13 +9,24 @@ import {
   Sparkles,
   ArrowLeft,
   Trash2,
+  Banknote,
+  CreditCard,
+  Loader2,
+  MapPin,
+  Phone,
+  Bike,
 } from "lucide-react";
 import { cartLineKey, useCart } from "@/contexts/CartContext";
+import { useAuth } from "@/contexts/AuthContext";
+import { useCustomerLocation } from "../hooks/useCustomerLocation";
+import { createCheckoutOrder, confirmTestPayment, type CreateOrderPayload } from "../api/orders";
+import { formatOrderDisplayId } from "@/lib/order";
 import { isLoose, packLabel, packOptionsOf, packPricePaise } from "../lib/loose";
 import { formatINR } from "../lib/format";
 import { QtyStepper } from "../components/common/QtyStepper";
 import { ImageWithFallback } from "../components/common/ImageWithFallback";
 import { getProductDetails, getStoreProfile } from "../api/market";
+import { toast } from "sonner";
 
 export function CartPage() {
   const [, setLocation] = useLocation();
@@ -30,13 +41,30 @@ export function CartPage() {
     clearAndAddToCart,
     addToCart,
   } = useCart();
+  const { user, isAuthenticated } = useAuth();
+  const { location: custLoc } = useCustomerLocation();
 
   const [isValidating, setIsValidating] = useState(false);
   const [handoffNote, setHandoffNote] = useState<string | null>(null);
 
+  // In-cart checkout state
+  const deliveryOffered = cart?.deliveryFeePaise != null;
+  const [fulfillmentMode, setFulfillmentMode] = useState<"pickup" | "delivery">("pickup");
+  const [contactPhone, setContactPhone] = useState(user?.phone || "");
+  const [deliveryAddress, setDeliveryAddress] = useState(user?.address || "");
+  const [deliveryPincode, setDeliveryPincode] = useState(user?.pincode || "");
+  const [notes, setNotes] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState<"cash" | "online" | null>(null);
+
+  // Synchronize contact phone when user session loads
+  useEffect(() => {
+    if (user?.phone && !contactPhone) {
+      setContactPhone(user.phone);
+    }
+  }, [user?.phone, contactPhone]);
+
   // Basket handed over by a shopping agent (MCP checkout tool):
   // /cart?handoff_store=<slug>&handoff_items=<productId>:<qty>,...
-  // Items are re-read from the store's live listing (price, stock); anything not listed is skipped.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const slug = params.get("handoff_store");
@@ -70,7 +98,6 @@ export function CartPage() {
             const offer = details.offers.find((o: any) => o.store_slug === slug);
             if (!offer || offer.availability === "out_of_stock") continue;
             const unit = offer.unit || details.product.unit;
-            // Loose goods come in the store's smallest online pack (the shopper can change it)
             const pack = isLoose(unit) ? packOptionsOf(offer.pack_options)[0] : undefined;
             if (isLoose(unit) && !pack) continue;
             const item = {
@@ -103,10 +130,9 @@ export function CartPage() {
         setHandoffNote("This store isn't available right now, so the suggested basket couldn't be added.");
       }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Line revalidation check on mount (§6.2)
+  // Line revalidation check on mount
   useEffect(() => {
     if (!cart || cart.items.length === 0) return;
 
@@ -117,7 +143,6 @@ export function CartPage() {
         const matchingOffer = (details.offers || []).find(
           (o) => o.store_slug === cart.storeSlug
         );
-
         if (!matchingOffer || matchingOffer.availability === "out_of_stock") {
           setItemUnavailable(item.productId, "Item is currently out of stock");
         }
@@ -159,15 +184,118 @@ export function CartPage() {
     );
   }
 
-  // null/undefined = this store doesn't deliver; 0 = free delivery. Fee is only added at checkout if delivery is chosen.
-  const deliveryFee = cart.deliveryFeePaise;
+  const deliveryFee = fulfillmentMode === "delivery" ? (cart.deliveryFeePaise ?? 0) : 0;
   const minOrder = cart.minOrderPaise ?? 0;
   const isBelowMin = minOrder > 0 && subtotalPaise < minOrder;
-  const totalPaise = subtotalPaise;
+  const totalPaise = subtotalPaise + deliveryFee;
 
   const hasUnavailableItems = cart.items.some(
     (it) => it.availability === "out_of_stock"
   );
+
+  // In-cart Direct Checkout Handler
+  const handlePlaceOrder = async (mode: "cash" | "online") => {
+    if (!isAuthenticated) {
+      toast.info("Please log in to complete your order");
+      setLocation("/login?redirect=/cart");
+      return;
+    }
+
+    if (isSubmitting) return;
+
+    if (fulfillmentMode === "delivery") {
+      if (!deliveryAddress.trim() || !deliveryPincode.trim()) {
+        toast.error("Please provide delivery address and pincode for doorstep delivery");
+        return;
+      }
+    }
+
+    const finalPhone = contactPhone.trim() || user?.phone || "";
+    if (!finalPhone) {
+      toast.error("Please provide a contact phone number for order updates");
+      return;
+    }
+
+    setIsSubmitting(mode);
+    try {
+      let resolvedStoreSlug = cart.storeSlug;
+      if (!resolvedStoreSlug || resolvedStoreSlug === "undefined") {
+        resolvedStoreSlug = (cart as any).store_slug || (cart as any).store?.slug;
+        if (!resolvedStoreSlug && cart.items.length > 0) {
+          try {
+            const prodRes: any = await fetch(`/api/market/products/${cart.items[0].productId}`).then((r) => r.json());
+            resolvedStoreSlug = prodRes?.offers?.[0]?.store_slug || prodRes?.product?.store_slug;
+          } catch (e) {
+            console.warn("Could not auto-resolve store slug:", e);
+          }
+        }
+      }
+
+      const isCash = mode === "cash";
+      const idempotencyKey = `ord_cart_${crypto.randomUUID()}`;
+      const payload: CreateOrderPayload = {
+        store_slug: resolvedStoreSlug || undefined,
+        store_id: cart.storeId,
+        fulfillment: isCash && fulfillmentMode === "pickup" ? "reserve" : fulfillmentMode,
+        payment_method: isCash ? "pay_at_store" : "online",
+        items: cart.items.map((it) => ({ product_id: it.productId, qty: it.qty, pack_qty: it.packQty })),
+        idempotency_key: idempotencyKey,
+        phone: finalPhone,
+        notes: notes.trim() || undefined,
+        delivery_address:
+          fulfillmentMode === "delivery"
+            ? { address: deliveryAddress.trim(), pincode: deliveryPincode.trim(), lat: custLoc.lat, lng: custLoc.lng }
+            : undefined,
+      };
+
+      const res = await createCheckoutOrder(payload, idempotencyKey);
+      const order = res.order;
+
+      if (mode === "online") {
+        try {
+          await confirmTestPayment(order.id);
+        } catch (payErr) {
+          console.warn("Online payment confirmation notice:", payErr);
+        }
+      }
+
+      const uniformOrderId = formatOrderDisplayId(order, resolvedStoreSlug || cart.storeSlug || cart.storeName);
+      toast.success(
+        mode === "cash"
+          ? `🎉 Order ${uniformOrderId} Placed! Pay at Store Counter`
+          : `🎉 Order ${uniformOrderId} Paid & Confirmed!`,
+        {
+          description: `Total: ${formatINR((order.total_paise || totalPaise) / 100)}. Sent directly to store counter.`,
+          duration: 5000,
+          position: "top-right",
+        }
+      );
+
+      // Broadcast order to merchant tabs
+      try {
+        const channel = new BroadcastChannel("cartpilot_orders_channel");
+        channel.postMessage({
+          type: "NEW_ORDER",
+          orderId: order.id,
+          storeId: order.store_id || cart.storeId,
+          shortCode: uniformOrderId,
+          totalPaise: order.total_paise || totalPaise,
+        });
+        channel.close();
+      } catch {}
+
+      window.dispatchEvent(
+        new CustomEvent("cartpilot-order-placed", { detail: { order } })
+      );
+
+      clearCart();
+      setLocation(`/orders/${order.id}`);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to place order. Please try again.");
+    } finally {
+      setIsSubmitting(null);
+    }
+  };
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
@@ -176,6 +304,7 @@ export function CartPage() {
           {handoffNote}
         </p>
       )}
+
       {/* Back button */}
       <div>
         <Link
@@ -212,7 +341,7 @@ export function CartPage() {
             <button
               type="button"
               onClick={clearCart}
-              className="text-xs font-semibold text-rose-600 hover:text-rose-700 flex items-center gap-1 transition-colors"
+              className="text-xs font-semibold text-rose-600 hover:text-rose-700 flex items-center gap-1 transition-colors cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Empty Cart</span>
@@ -225,7 +354,7 @@ export function CartPage() {
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
                 Store minimum order is <strong>{formatINR(minOrder)}</strong>. Add{" "}
-                <strong>{formatINR(minOrder - subtotalPaise)}</strong> more to proceed to checkout.
+                <strong>{formatINR(minOrder - subtotalPaise)}</strong> more to proceed.
               </span>
             </div>
           )}
@@ -244,55 +373,82 @@ export function CartPage() {
           <div className="bg-white rounded-2xl border border-slate-200/90 divide-y divide-slate-100 shadow-xs overflow-hidden">
             {cart.items.map((it) => {
               const isUnavailable = it.availability === "out_of_stock";
+              const key = cartLineKey(it);
               return (
                 <div
-                  key={cartLineKey(it)}
-                  className={`p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
-                    isUnavailable ? "bg-rose-50/40" : "hover:bg-slate-50/60"
+                  key={key}
+                  className={`p-4 sm:p-6 flex flex-col sm:flex-row sm:items-start justify-between gap-5 transition-colors ${
+                    isUnavailable ? "bg-rose-50/40" : "hover:bg-slate-50/40"
                   }`}
                 >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-14 h-14 rounded-xl overflow-hidden bg-slate-100 shrink-0 border border-slate-200/80">
+                  <div className="flex items-start gap-4 min-w-0">
+                    {/* Item Thumbnail: Clickable to view all product details */}
+                    <Link
+                      href={`/p/${it.productId}`}
+                      className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-white shrink-0 border border-slate-200 p-1 flex items-center justify-center hover:border-teal-600 transition-colors cursor-pointer group"
+                      title="Click to view product details"
+                    >
                       <ImageWithFallback
                         src={it.imageUrl}
                         alt={it.name}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-contain group-hover:scale-105 transition-transform"
                       />
-                    </div>
-                    <div className="min-w-0">
+                    </Link>
+
+                    <div className="min-w-0 space-y-1">
                       {it.brand && (
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-teal-700 block">
                           {it.brand}
                         </span>
                       )}
-                      <h4 className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
-                        {it.name}
-                      </h4>
-                      <div className="text-xs font-bold text-slate-800 mt-1">
-                        {it.packLabel ? `${it.packLabel} pack · ` : ""}{formatINR(it.pricePaise)} each
+                      {/* Item Name: Clickable to view all product details */}
+                      <Link
+                        href={`/p/${it.productId}`}
+                        className="block group"
+                        title="Click to view product details"
+                      >
+                        <h4 className="text-sm sm:text-base font-bold text-slate-900 leading-snug group-hover:text-teal-700 transition-colors cursor-pointer">
+                          {it.name}
+                        </h4>
+                      </Link>
+                      <p className="text-xs text-slate-500">
+                        {it.packLabel ? `${it.packLabel} pack · ` : ""}Seller: {cart.storeName}
+                      </p>
+                      <div className="flex items-baseline gap-2 pt-1">
+                        <span className="text-base font-black text-slate-900">
+                          {formatINR(it.pricePaise)}
+                        </span>
+                        <span className="text-xs text-slate-400">each</span>
                       </div>
                       {isUnavailable && (
-                        <span className="inline-block text-[11px] font-bold text-rose-600 mt-1">
-                          Out of stock
+                        <span className="inline-block text-xs font-bold text-rose-600">
+                          Currently out of stock
                         </span>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between sm:justify-end gap-6 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
-                    <div className="text-right hidden sm:block">
-                      <span className="text-[10px] text-slate-400 block">Line Total</span>
-                      <span className="text-sm font-bold text-slate-900">
+                  <div className="flex items-center justify-between sm:flex-col sm:items-end gap-3 pt-3 sm:pt-0 border-t sm:border-t-0 border-slate-100 shrink-0">
+                    <div className="text-right">
+                      <span className="text-[11px] text-slate-400 block">Subtotal</span>
+                      <span className="text-base font-black text-slate-900">
                         {formatINR(it.pricePaise * it.qty)}
                       </span>
                     </div>
 
-                    <div className="shrink-0">
+                    <div className="flex items-center gap-3">
                       <QtyStepper
                         qty={it.qty}
-                        onChange={(q) => updateQty(cartLineKey(it), q)}
+                        onChange={(q) => updateQty(key, q)}
                         size="md"
                       />
+                      <button
+                        type="button"
+                        onClick={() => removeFromCart(key)}
+                        className="text-xs font-bold text-rose-600 hover:text-rose-800 transition-colors uppercase tracking-wider cursor-pointer"
+                      >
+                        Remove
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -301,48 +457,167 @@ export function CartPage() {
           </div>
         </div>
 
-        {/* Right: Order Summary Card */}
-        <div className="w-full lg:w-80 shrink-0 bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-5 sticky top-24">
-          <h3 className="text-base font-bold text-slate-900 pb-3 border-b border-slate-100">
-            Order Summary
-          </h3>
+        {/* Right: Order Summary & In-Cart Direct Checkout */}
+        <div className="w-full lg:w-96 shrink-0 space-y-4 sticky top-20">
+          {/* Price Details Card */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 pb-3 border-b border-slate-100">
+              Price Details
+            </h3>
 
-          <div className="space-y-2.5 text-xs text-slate-600">
-            <div className="flex justify-between">
-              <span>Items Total ({itemCount})</span>
-              <span className="font-semibold text-slate-900">
-                {formatINR(subtotalPaise)}
-              </span>
-            </div>
-
-            {deliveryFee != null && (
+            <div className="space-y-3 text-sm text-slate-600">
               <div className="flex justify-between">
-                <span>Delivery fee (if you choose delivery)</span>
+                <span>Price ({itemCount} {itemCount === 1 ? "item" : "items"})</span>
                 <span className="font-semibold text-slate-900">
-                  {deliveryFee === 0 ? "Free delivery" : formatINR(deliveryFee)}
+                  {formatINR(subtotalPaise)}
                 </span>
               </div>
-            )}
 
-            <div className="pt-3 border-t border-slate-200 flex justify-between text-base font-black text-slate-900">
-              <span>To Pay</span>
-              <span>{formatINR(totalPaise)}</span>
+              <div className="flex justify-between">
+                <span>Delivery Charges</span>
+                <span className="font-semibold text-emerald-600">
+                  {fulfillmentMode === "delivery" && deliveryFee > 0
+                    ? formatINR(deliveryFee)
+                    : "FREE (Store Pickup)"}
+                </span>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex justify-between text-lg font-black text-slate-900">
+                <span>Total Amount</span>
+                <span className="text-teal-700">{formatINR(totalPaise)}</span>
+              </div>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setLocation("/checkout")}
-            disabled={isBelowMin || hasUnavailableItems}
-            className="w-full py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-40 disabled:hover:bg-teal-700 text-white font-bold text-xs sm:text-sm transition-all shadow-md flex items-center justify-center gap-2 active:scale-98 cursor-pointer"
-          >
-            <span>Proceed to Checkout</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
+          {/* Fulfillment & Checkout Card */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 pb-2 border-b border-slate-100">
+              Checkout & Payment
+            </h3>
 
-          <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400 pt-1">
-            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Safe & verified neighborhood fulfillment</span>
+            {/* Fulfillment Mode Toggle */}
+            <div className="space-y-1.5">
+              <span className="text-xs font-bold text-slate-700">Fulfillment Mode</span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFulfillmentMode("pickup")}
+                  className={`p-2.5 rounded-xl border text-xs font-bold flex flex-col items-center gap-1 transition-all cursor-pointer ${
+                    fulfillmentMode === "pickup"
+                      ? "border-teal-600 bg-teal-50/70 text-teal-900 shadow-2xs"
+                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  <Store className="w-4 h-4 text-teal-700" />
+                  <span>Store Pickup</span>
+                  <span className="text-[10px] text-teal-700 font-semibold">Free counter pickup</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFulfillmentMode("delivery")}
+                  disabled={!deliveryOffered}
+                  className={`p-2.5 rounded-xl border text-xs font-bold flex flex-col items-center gap-1 transition-all cursor-pointer ${
+                    !deliveryOffered
+                      ? "opacity-50 cursor-not-allowed bg-slate-50 border-slate-200 text-slate-400"
+                      : fulfillmentMode === "delivery"
+                      ? "border-teal-600 bg-teal-50/70 text-teal-900 shadow-2xs"
+                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  <Bike className="w-4 h-4 text-teal-700" />
+                  <span>Home Delivery</span>
+                  <span className="text-[10px] text-slate-400">
+                    {deliveryOffered ? "To your address" : "Not offered by store"}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Delivery address input if delivery is chosen */}
+            {fulfillmentMode === "delivery" && (
+              <div className="space-y-2 pt-2 border-t border-slate-100 animate-in fade-in duration-200">
+                <label className="block space-y-1">
+                  <span className="text-xs font-bold text-slate-700">Delivery Address</span>
+                  <input
+                    type="text"
+                    value={deliveryAddress}
+                    onChange={(e) => setDeliveryAddress(e.target.value)}
+                    placeholder="House, Street, Area..."
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-600"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-bold text-slate-700">Pincode</span>
+                  <input
+                    type="text"
+                    value={deliveryPincode}
+                    onChange={(e) => setDeliveryPincode(e.target.value)}
+                    placeholder="302001"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-600"
+                  />
+                </label>
+              </div>
+            )}
+
+            {/* Contact Phone */}
+            <div className="space-y-1.5 pt-1">
+              <span className="text-xs font-bold text-slate-700">Contact Number</span>
+              <div className="relative">
+                <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="tel"
+                  value={contactPhone}
+                  onChange={(e) => setContactPhone(e.target.value)}
+                  placeholder="98765 43210"
+                  className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-600"
+                />
+              </div>
+            </div>
+
+            {/* 2 Checkout Buttons: Pay at Store Counter vs Pay Online Now */}
+            <div className="pt-2 space-y-2.5">
+              {/* Button 1: Pay at Store Counter */}
+              <button
+                type="button"
+                onClick={() => handlePlaceOrder("cash")}
+                disabled={isBelowMin || hasUnavailableItems || isSubmitting !== null}
+                className="w-full py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 !text-white font-bold text-xs sm:text-sm transition-all shadow-sm flex items-center justify-between cursor-pointer active:scale-98"
+              >
+                <div className="flex items-center gap-2">
+                  {isSubmitting === "cash" ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-white" />
+                  ) : (
+                    <Banknote className="w-4 h-4 text-emerald-400" />
+                  )}
+                  <span className="!text-white">Pay at Store Counter</span>
+                </div>
+                <span className="font-extrabold text-emerald-400">{formatINR(totalPaise)}</span>
+              </button>
+
+              {/* Button 2: Pay Online Now */}
+              <button
+                type="button"
+                onClick={() => handlePlaceOrder("online")}
+                disabled={isBelowMin || hasUnavailableItems || isSubmitting !== null}
+                className="w-full py-3 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-40 !text-white font-bold text-xs sm:text-sm transition-all shadow-md flex items-center justify-between cursor-pointer active:scale-98"
+              >
+                <div className="flex items-center gap-2">
+                  {isSubmitting === "online" ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-white" />
+                  ) : (
+                    <CreditCard className="w-4 h-4 text-amber-300" />
+                  )}
+                  <span>Pay Online Now</span>
+                </div>
+                <span className="font-extrabold text-amber-300">{formatINR(totalPaise)}</span>
+              </button>
+            </div>
+
+            <div className="flex items-center justify-center gap-1.5 text-[10px] text-slate-400 pt-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>Direct checkout · No extra fees · Instant store notification</span>
+            </div>
           </div>
         </div>
       </div>

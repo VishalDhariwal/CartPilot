@@ -76,10 +76,8 @@ export function Header({ onOpenCart }: HeaderProps) {
                     type="button"
                     className="hidden md:inline-flex h-10 px-3 rounded-lg hover:bg-slate-100 text-slate-800 text-sm font-semibold items-center gap-2 transition-colors"
                   >
-                    <span className="w-7 h-7 rounded-full bg-teal-700 text-white grid place-items-center text-xs font-bold">
-                      {(user?.name || user?.phone?.slice(-2) || "U")[0].toUpperCase()}
-                    </span>
-                    <span className="max-w-[110px] truncate">{user?.name?.split(" ")[0] || "Account"}</span>
+                    <User className="w-4 h-4 text-teal-700" />
+                    <span className="max-w-[140px] truncate">{user?.name?.trim() || user?.phone || "Account"}</span>
                     <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                   </button>
                 </DropdownMenuTrigger>
@@ -100,12 +98,6 @@ export function Header({ onOpenCart }: HeaderProps) {
                     <HelpCircle className="w-4 h-4 mr-2 text-slate-500" />
                     Help & FAQs
                   </DropdownMenuItem>
-                  {isStaff && (
-                    <DropdownMenuItem onClick={() => setLocation("/store-admin")} className="cursor-pointer text-sm">
-                      <Store className="w-4 h-4 mr-2 text-slate-500" />
-                      Manage my store
-                    </DropdownMenuItem>
-                  )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={logout} className="cursor-pointer text-sm text-rose-600">
                     <LogOut className="w-4 h-4 mr-2" />
@@ -123,10 +115,9 @@ export function Header({ onOpenCart }: HeaderProps) {
               </Link>
             )}
 
-            {/* Cart */}
-            <button
-              type="button"
-              onClick={onOpenCart}
+            {/* Cart - Dedicated Page Link */}
+            <Link
+              href="/cart"
               className="relative h-10 pl-3 pr-3.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors"
               aria-label={`Open cart, ${itemCount} item${itemCount === 1 ? "" : "s"}`}
             >
@@ -141,7 +132,7 @@ export function Header({ onOpenCart }: HeaderProps) {
                   {itemCount}
                 </span>
               )}
-            </button>
+            </Link>
           </div>
         </div>
 

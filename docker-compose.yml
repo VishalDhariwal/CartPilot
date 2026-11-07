@@ -95,6 +95,12 @@ services:
       - DATABASE_URL=postgresql://svc_identity:svc_identity_secret_pass@db:5432/cartpilot
       - DATABASE_IDENTITY_URL=postgresql://svc_identity:svc_identity_secret_pass@db:5432/cartpilot
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+      - DEV_OTP_MODE=true
+      - BYPASS_CUSTOMER_OTP=true
+    volumes:
+      - ./packages:/app/packages
+      - ./services/identity:/app/services/identity
+      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -134,9 +140,19 @@ services:
       - CP_IDENTITY_URL=http://identity:8001
       - CP_SERVICE_TOKEN=cartpilot_internal_service_secret_2026
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+      - LLM_PROVIDER=${LLM_PROVIDER:-qwen}
+      - OLLAMA_HOST=${OLLAMA_HOST:-http://host.docker.internal:11434}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen3.5:9b}
+      - QWEN_MODEL=${QWEN_MODEL:-qwen3.5:9b}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
+      - OLLAMA_THINK=${OLLAMA_THINK:-false}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./services/copilot:/app/services/copilot
       - ./packages/cartpilot_common:/app/packages/cartpilot_common
+      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -175,13 +191,24 @@ services:
       - DATABASE_PUBLIC_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
       - DATABASE_CUSTOMER_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
       - CP_IDENTITY_URL=http://identity:8001
+      - TYPESENSE_URL=http://typesense:8108
+      - TYPESENSE_API_KEY=cartpilot_typesense_secret_key_2026
+      - OLLAMA_HOST=http://host.docker.internal:11434
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./packages:/app/packages
+      - ./services/market:/app/services/market
+      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
       db:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      typesense:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8003/readyz"]
@@ -276,7 +303,16 @@ services:
       - DATABASE_CATALOG_URL=postgresql://svc_catalog:svc_catalog_secret_pass@db:5432/cartpilot
       - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
       - REDIS_URL=redis://redis:6379/0
+      - TYPESENSE_URL=http://typesense:8108
+      - TYPESENSE_API_KEY=cartpilot_typesense_secret_key_2026
+      - OLLAMA_HOST=http://host.docker.internal:11434
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./packages:/app/packages
+      - ./services/catalog:/app/services/catalog
+      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -316,6 +352,11 @@ services:
       - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
       - REDIS_URL=redis://redis:6379/0
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    volumes:
+      - ./packages:/app/packages
+      - ./services/orders:/app/services/orders
+      - ./services/core:/app/services/core
+      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -355,6 +396,11 @@ services:
       - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
       - REDIS_URL=redis://redis:6379/0
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    volumes:
+      - ./packages:/app/packages
+      - ./services/orders:/app/services/orders
+      - ./services/core:/app/services/core
+      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -391,12 +437,19 @@ services:
       - CP_SERVICE_ROLE=svc_orders
       - DATABASE_URL=postgresql://svc_orders:svc_orders_secret_pass@db:5432/cartpilot
       - DATABASE_ORDERS_URL=postgresql://svc_orders:svc_orders_secret_pass@db:5432/cartpilot
+      - DATABASE_CUSTOMER_URL=postgresql://cp_customer:cp_customer_secret_pass@db:5432/cartpilot
+      - DATABASE_INVENTORY_URL=postgresql://svc_inventory:svc_inventory_secret_pass@db:5432/cartpilot
       - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
       - REDIS_URL=redis://redis:6379/0
       - INVENTORY_SERVICE_URL=http://inventory:8006
       - CATALOG_SERVICE_URL=http://catalog:8005
       - CP_IDENTITY_URL=http://identity:8001
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    volumes:
+      - ./packages:/app/packages
+      - ./services/orders:/app/services/orders
+      - ./services/core:/app/services/core
+      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -443,6 +496,11 @@ services:
       - CATALOG_SERVICE_URL=http://catalog:8005
       - CP_IDENTITY_URL=http://identity:8001
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    volumes:
+      - ./packages:/app/packages
+      - ./services/orders:/app/services/orders
+      - ./services/core:/app/services/core
+      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -529,13 +587,24 @@ services:
       - DATABASE_ORDERS_URL=postgresql://svc_orders:svc_orders_secret_pass@db:5432/cartpilot
       - DATABASE_POS_URL=postgresql://svc_pos:svc_pos_secret_pass@db:5432/cartpilot
       - DATABASE_MARKET_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
+      - TYPESENSE_URL=http://typesense:8108
+      - TYPESENSE_API_KEY=cartpilot_typesense_secret_key_2026
+      - OLLAMA_HOST=http://host.docker.internal:11434
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./packages:/app/packages
+      - ./services/workers:/app/services/workers
+      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
       db:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      typesense:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import sys; from backend.core.db import system_transaction; conn=system_transaction().__enter__(); cur=conn.cursor(); cur.execute(\"SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM worker_heartbeats WHERE name='main'\"); r=cur.fetchone(); sys.exit(0 if r and r['age'] is not None and float(r['age']) < 90 else 1)"]
@@ -570,11 +639,37 @@ services:
       retries: 3
       start_period: 5s
 
+  # ---------------------------------------------------------------------------
+  # 11. Typesense Fast In-Memory Search Engine (:8108)
+  # ---------------------------------------------------------------------------
+  typesense:
+    image: typesense/typesense:27.1
+    container_name: cartpilot-typesense
+    restart: unless-stopped
+    ports:
+      - "8108:8108"
+    environment:
+      - TYPESENSE_DATA_DIR=/data
+      - TYPESENSE_API_KEY=cartpilot_typesense_secret_key_2026
+      - TYPESENSE_ENABLE_CORS=true
+    volumes:
+      - typesense_data:/data
+    networks:
+      - cartpilot_net
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/8108' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
 volumes:
   postgres_data:
     name: cartpilot_postgres_data
   redis_data:
     name: cartpilot_redis_data
+  typesense_data:
+    name: cartpilot_typesense_data
 
 networks:
   cartpilot_net:

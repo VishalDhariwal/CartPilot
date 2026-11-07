@@ -8,6 +8,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 from cartpilot_common.errors import ConflictError, ForbiddenError, NotFoundError, PlatformError, UnauthorizedError
 from cartpilot_common.ids import new_id
+from cartpilot_common.outbox import emit
 from .auth import (
     CustomerContext,
     StaffContext,
@@ -44,13 +45,19 @@ class StaffLoginRequest(BaseModel):
     password: str
 
 
+class CustomerLoginRequest(BaseModel):
+    phone: str = Field(..., pattern=r"^\+?[0-9]{10,14}$")
+    password: str = Field(..., min_length=1)
+    name: Optional[str] = None
+
+
 class OtpRequest(BaseModel):
     phone: str = Field(..., pattern=r"^\+?[0-9]{10,14}$")
 
 
 class OtpVerifyRequest(BaseModel):
     phone: str = Field(..., pattern=r"^\+?[0-9]{10,14}$")
-    code: str = Field(..., min_length=4, max_length=6)
+    code: str = Field(default="123456", max_length=10)
 
 
 class AuthTokenResponse(BaseModel):
@@ -100,25 +107,6 @@ def staff_signup(req: StaffSignupRequest):
                 res = cur.fetchone()["res"]
                 tenant_row = res["tenant"]
                 user_row = res["user"]
-
-                # Emit tenant.created event to identity.outbox
-                emit(
-                    conn,
-                    aggregate_type="tenant",
-                    aggregate_id=tenant_id,
-                    event_type="tenant.created",
-                    payload={
-                        "event_id": new_id("evt"),
-                        "event_type": "tenant.created",
-                        "event_version": 1,
-                        "occurred_at": datetime.utcnow().isoformat() + "Z",
-                        "tenant_id": tenant_id,
-                        "key": tenant_id,
-                        "business_name": biz_name,
-                        "owner_user_id": user_id,
-                    },
-                    schema="identity",
-                )
             except Exception as e:
                 if "already exists" in str(e):
                     raise ConflictError("An account with this email already exists", code="EMAIL_ALREADY_EXISTS")
@@ -222,33 +210,71 @@ def logout_all_sessions(staff: StaffContext = Depends(current_staff)):
 def request_otp(req: OtpRequest):
     """
     Generates and records phone OTP code for shopper login.
+    When bypass_customer_otp or dev_otp_mode is enabled, also verifies and issues
+    the customer token immediately, bypassing manual OTP verification.
     """
     settings = get_settings()
-    code = "123456" if settings.dev_otp_mode else f"{secrets.randbelow(900000) + 100000}"
+    phone = req.phone.strip()
+    code = "123456" if (settings.dev_otp_mode or settings.bypass_customer_otp) else f"{secrets.randbelow(900000) + 100000}"
     code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
 
+    token = None
+    customer = None
+
     with get_db_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT auth.request_otp(%s, %s, %s) AS ok;",
-                (req.phone, code_hash, expires_at),
-            )
-            res = cur.fetchone()
-            if not res or not res["ok"]:
-                raise HTTPException(status_code=429, detail={"code": "TOO_MANY_REQUESTS", "message": "Too many OTP requests. Try again later."})
+            if settings.bypass_customer_otp or settings.dev_otp_mode:
+                try:
+                    cur.execute(
+                        "SELECT auth.request_otp(%s, %s, %s) AS ok;",
+                        (phone, code_hash, expires_at),
+                    )
+                except Exception:
+                    pass
+                cust_id = new_id("cst")
+                cur.execute(
+                    """
+                    SELECT id, phone, name, email, default_address
+                    FROM auth.verify_otp(%s, %s, %s, %s);
+                    """,
+                    (phone, code, True, cust_id),
+                )
+                row = cur.fetchone()
+                if row:
+                    customer = dict(row)
+            else:
+                cur.execute(
+                    "SELECT auth.request_otp(%s, %s, %s) AS ok;",
+                    (phone, code_hash, expires_at),
+                )
+                res = cur.fetchone()
+                if not res or not res["ok"]:
+                    raise HTTPException(status_code=429, detail={"code": "TOO_MANY_REQUESTS", "message": "Too many OTP requests. Try again later."})
         conn.commit()
 
-    return {"message": "OTP sent successfully", "dev_code": code if settings.dev_otp_mode else None}
+    if customer:
+        token = create_access_token(subject=customer["id"], kind="customer")
+
+    return {
+        "message": "OTP verified automatically (bypass active)" if (settings.bypass_customer_otp or settings.dev_otp_mode) else "OTP sent successfully",
+        "dev_code": code if (settings.dev_otp_mode or settings.bypass_customer_otp) else None,
+        "token": token,
+        "customer": customer,
+    }
 
 
 @router.post("/otp/verify", response_model=AuthTokenResponse)
 def verify_otp(req: OtpVerifyRequest):
     """
     Verifies phone OTP and returns customer JWT token.
+    If bypass_customer_otp or dev_otp_mode is active, any code is accepted.
     """
     settings = get_settings()
     cust_id = new_id("cst")
+    phone = req.phone.strip()
+    code = req.code.strip() if req.code else "123456"
+    bypass = settings.bypass_customer_otp or settings.dev_otp_mode
 
     with get_db_connection() as conn:
         with conn.cursor() as cur:
@@ -258,22 +284,104 @@ def verify_otp(req: OtpVerifyRequest):
                     SELECT id, phone, name, email, default_address
                     FROM auth.verify_otp(%s, %s, %s, %s);
                     """,
-                    (req.phone, req.code, settings.dev_otp_mode, cust_id),
+                    (phone, code, bypass, cust_id),
                 )
                 customer = cur.fetchone()
             except Exception as e:
-                err_str = str(e)
-                if "INVALID_OTP" in err_str:
-                    raise UnauthorizedError("Invalid verification code", code="INVALID_CODE")
-                elif "OTP_NOT_FOUND" in err_str:
-                    raise NotFoundError("Verification code expired or not requested", code="CODE_EXPIRED")
-                elif "MAX_ATTEMPTS_EXCEEDED" in err_str:
-                    raise HTTPException(status_code=429, detail={"code": "MAX_ATTEMPTS", "message": "Max verification attempts exceeded"})
-                raise
+                if bypass:
+                    cur.execute(
+                        """
+                        INSERT INTO identity.customers (id, phone)
+                        VALUES (%s, %s)
+                        ON CONFLICT (phone) DO UPDATE SET updated_at = now()
+                        RETURNING id, phone, name, email, default_address;
+                        """,
+                        (cust_id, phone),
+                    )
+                    customer = cur.fetchone()
+                else:
+                    err_str = str(e)
+                    if "INVALID_OTP" in err_str:
+                        raise UnauthorizedError("Invalid verification code", code="INVALID_CODE")
+                    elif "OTP_NOT_FOUND" in err_str:
+                        raise NotFoundError("Verification code expired or not requested", code="CODE_EXPIRED")
+                    elif "MAX_ATTEMPTS_EXCEEDED" in err_str:
+                        raise HTTPException(status_code=429, detail={"code": "MAX_ATTEMPTS", "message": "Max verification attempts exceeded"})
+                    raise
         conn.commit()
 
     token = create_access_token(subject=customer["id"], kind="customer")
     return AuthTokenResponse(token=token, customer=dict(customer))
+
+
+@router.post("/customer/login", response_model=AuthTokenResponse)
+def customer_login(req: CustomerLoginRequest):
+    """
+    Direct buyer login with Mobile Number (ID) and Password.
+    If buyer exists and has password, validates password.
+    If buyer exists without password, sets the password.
+    If buyer does not exist, registers new buyer with phone and password.
+    """
+    phone = req.phone.strip()
+    if not phone.startswith("+"):
+        digits = "".join(filter(str.isdigit, phone))
+        phone = f"+91{digits}" if len(digits) == 10 else f"+{digits}"
+
+    cust_id = new_id("cst")
+    pw_hash = hash_password(req.password)
+
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, phone, name, email, default_address, password_hash
+                FROM identity.customers
+                WHERE phone = %s;
+                """,
+                (phone,),
+            )
+            customer = cur.fetchone()
+
+            if customer:
+                existing_hash = customer.get("password_hash")
+                if existing_hash:
+                    if not verify_password(req.password, existing_hash):
+                        raise UnauthorizedError("Incorrect password. Please try again.", code="INVALID_CREDENTIALS")
+                else:
+                    cur.execute(
+                        "UPDATE identity.customers SET password_hash = %s, updated_at = now() WHERE id = %s;",
+                        (pw_hash, customer["id"]),
+                    )
+
+                if req.name and not customer.get("name"):
+                    cur.execute(
+                        "UPDATE identity.customers SET name = %s, updated_at = now() WHERE id = %s RETURNING id, phone, name, email, default_address;",
+                        (req.name.strip(), customer["id"]),
+                    )
+                    customer = cur.fetchone() or customer
+            else:
+                cust_name = req.name.strip() if req.name else ""
+                cur.execute(
+                    """
+                    INSERT INTO identity.customers (id, phone, name, password_hash, created_at, updated_at)
+                    VALUES (%s, %s, %s, %s, now(), now())
+                    RETURNING id, phone, name, email, default_address;
+                    """,
+                    (cust_id, phone, cust_name, pw_hash),
+                )
+                customer = cur.fetchone()
+
+        conn.commit()
+
+    customer_info = {
+        "id": customer["id"],
+        "phone": customer["phone"],
+        "name": customer.get("name") or "",
+        "email": customer.get("email") or "",
+        "default_address": customer.get("default_address"),
+    }
+    token = create_access_token(subject=customer["id"], kind="customer")
+    return AuthTokenResponse(token=token, customer=customer_info)
 
 
 @router.get("/me")

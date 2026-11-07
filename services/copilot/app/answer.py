@@ -20,7 +20,7 @@ from .metadata import get_column_kind
 from .prompt import ANSWER_SYSTEM_PROMPT, AnswerOutput, ChartHint, ColumnSpec
 
 VALID_KINDS = {"money", "qty", "number", "percent", "date", "text", "bool"}
-MAX_ROWS_FOR_ANSWER = 40
+MAX_ROWS_FOR_ANSWER = 10
 
 
 # --------------------------------------------------------------------------- formatting
@@ -178,10 +178,42 @@ def unsupported_numbers(text: str, allowed: Set[float]) -> List[str]:
 
 # --------------------------------------------------------------------------- answer
 
-def _fallback_text(rows: List[Dict[str, str]], cols: List[Dict[str, Any]], plan: str, language: str, total: int) -> str:
+def _fallback_text(
+    rows: List[Dict[str, str]],
+    cols: List[Dict[str, Any]],
+    question: str,
+    plan: str,
+    language: str,
+    total: int,
+) -> str:
     hi = language in ("hi-latn", "hi")
     if not rows:
-        return ("Is sawaal ke liye koi data nahi mila." if hi else "Nothing found for this.") + (f" ({plan})" if plan else "")
+        q_lower = (question or "").lower()
+        if any(w in q_lower for w in ("unsold", "haven't sold", "haven't been sold", "not sold", "bika nahi", "nahi bika")):
+            return (
+                "Aapke sabhi active items pichle samay mein bike hain — koi unsold item nahi mila."
+                if hi
+                else "All active items have recorded sales in this period — no unsold items were found."
+            )
+        if any(w in q_lower for w in ("low stock", "running low", "kam stock", "khatam", "reorder")):
+            return (
+                "Filhal koi bhi item low stock ya khatam nahi hai."
+                if hi
+                else "No items are currently running low or out of stock."
+            )
+        if any(w in q_lower for w in ("expir", "purana")):
+            return (
+                "Is samay mein koi bhi item expire nahi ho raha hai."
+                if hi
+                else "No items are expiring within this period."
+            )
+        if any(w in q_lower for w in ("due", "baki", "udhaar", "owe")):
+            return "Koi pending dues nahi hain." if hi else "No pending supplier dues found."
+        return (
+            "Is sawaal ke liye aapki shop ke data mein koi record nahi mila."
+            if hi
+            else "No matching records found in your shop data for this request."
+        )
     if total == 1:
         parts = [f"{c['label']}: {rows[0][c['name']]}" for c in cols if rows[0].get(c["name"]) not in (None, "—")][:5]
         return "; ".join(parts) + "."
@@ -192,6 +224,12 @@ def _fallback_text(rows: List[Dict[str, str]], cols: List[Dict[str, Any]], plan:
 
 def build_follow_up_suggestions(views_used: List[str]) -> List[str]:
     v = " ".join(views_used).lower()
+    if "suppliers" in v and "items" in v:
+        return [
+            "Order 25 packets of Amul Taaza 1L and 20 of Mother Dairy Cow Milk",
+            "Order 30 packets of Amul Taaza 1L",
+            "Check supplier dues",
+        ]
     if "daily_sales" in v or "counter_bills" in v:
         return ["Sales by hour today", "Top 10 items this week", "Compare with last week"]
     if "items" in v or "bill_lines" in v or "order_lines" in v:
@@ -232,7 +270,7 @@ def build_answer(
     sample = formatted[:MAX_ROWS_FOR_ANSWER]
     data_lines = (
         "\n".join("- " + " | ".join(f"{c['label']}: {fr[c['name']]}" for c in cols) for fr in sample)
-        if sample else "(no rows)"
+        if sample else "(no rows matching query)"
     )
     prompt = (
         f"QUESTION: {question}\nPLAN: {plan}\nLANGUAGE: {language}\n"
@@ -244,6 +282,7 @@ def build_answer(
     summary_rejected = False
     text: Optional[str] = None
     headline_col: Optional[str] = None
+
     for attempt in range(2):
         try:
             out: AnswerOutput = generate_structured(prompt=prompt, schema=AnswerOutput, system_prompt=ANSWER_SYSTEM_PROMPT)
@@ -259,16 +298,18 @@ def build_answer(
             "Rewrite it using only numbers exactly as they appear in DATA."
         )
     if not text:
-        text = _fallback_text(formatted, cols, plan, language, len(rows))
+        text = _fallback_text(formatted, cols, question, plan, language, len(rows))
 
     # ---- headline value for single-row answers
     big_value = None
     if len(rows) == 1 and cols:
         names = [c["name"] for c in cols]
-        if headline_col not in names:
+        col_by_name = {c["name"]: c for c in cols}
+        # Headline KPI should prioritize money, qty, number, percent over arbitrary date or text
+        if not headline_col or headline_col not in names or col_by_name.get(headline_col, {}).get("kind") in ("date", "text"):
             headline_col = next((c["name"] for c in cols if c["kind"] == "money"), None) or next(
                 (c["name"] for c in cols if c["kind"] in ("qty", "number", "percent")), None
-            )
+            ) or headline_col
         if headline_col and formatted[0].get(headline_col) not in (None, "—"):
             big_value = formatted[0][headline_col]
 

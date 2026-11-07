@@ -163,7 +163,7 @@ def main():
         async def frontend_healthz():
             return {"status": "ok", "service": "frontend"}
 
-        @frontend_app.get("/{full_path:path}")
+        @frontend_app.api_route("/{full_path:path}", methods=["GET", "HEAD"])
         async def serve_spa(full_path: str):
             fpath = static_root / full_path
             if full_path and fpath.is_file():
