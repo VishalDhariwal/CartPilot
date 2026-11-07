@@ -201,10 +201,18 @@ export const platformApi = {
   async uploadCsv(storeId: string, file: File) {
     const fd = new FormData();
     fd.append("file", file);
-    return apiRequest(`/api/stores/${storeId}/import/csv`, {
+    const data: any = await apiRequest(`/api/stores/${storeId}/import/csv`, {
       method: "POST",
       body: fd,
     });
+    if (!data.job && data.job_id) {
+      data.job = {
+        id: data.job_id,
+        status: data.status,
+        ...(data.summary || {}),
+      };
+    }
+    return data;
   },
   async getImportJob(storeId: string, jobId: string) {
     return apiRequest(`/api/stores/${storeId}/import/jobs/${jobId}`);

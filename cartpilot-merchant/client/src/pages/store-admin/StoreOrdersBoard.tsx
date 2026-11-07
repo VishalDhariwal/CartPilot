@@ -3,13 +3,19 @@ import {
   Search,
   Phone,
   MessageCircle,
-  ChevronDown,
   AlertTriangle,
   Eye,
   Package,
   ShoppingBag,
   Truck,
   CheckCircle2,
+  Clock,
+  RotateCw,
+  X,
+  CreditCard,
+  Banknote,
+  Inbox,
+  Check,
 } from "lucide-react";
 import { toast } from "sonner";
 import { platformApi } from "@/lib/api/platform";
@@ -32,9 +38,9 @@ import { OrderDetailsDialog } from "@/components/store-admin/orders/OrderDetails
 import { rupees } from "@/lib/pricing";
 
 /**
- * Live orders board: one screen that shows every order the shop still has to act on, in the order
- * it has to be handled (new → packing → ready), with a tag on each card instead of tabs.
- * New arrivals slide in highlighted. Finished orders sit in a collapsed "Done today" list.
+ * Live orders board: one high-density, real-time screen that shows every order
+ * the store needs to act on (new → packing → ready), with clear action controls,
+ * instant WhatsApp/phone customer links, and a historical previous orders ledger.
  */
 
 interface IssueItem {
@@ -58,12 +64,12 @@ const isOrderReady = (s: string) =>
 const stageRank = (s: string) => (isOrderReady(s) ? 1 : 0);
 
 const ISSUE_KIND: Record<string, string> = {
-  missing_item: "Missing item",
-  wrong_item: "Wrong item",
-  damaged_item: "Damaged item",
-  quality: "Quality",
-  late: "Late",
-  other: "Problem",
+  missing_item: "Missing Item",
+  wrong_item: "Wrong Item",
+  damaged_item: "Damaged Item",
+  quality: "Quality Issue",
+  late: "Late Delivery",
+  other: "Customer Note",
 };
 
 const waNumber = (p?: string) => {
@@ -112,7 +118,7 @@ export default function StoreOrdersBoard() {
   const [selectedOrder, setSelectedOrder] = useState<StoreOrder | null>(null);
   const [stageFilter, setStageFilter] = useState<"new" | "ready" | null>(null);
   const [livePage, setLivePage] = useState(1);
-  const [liveLimit, setLiveLimit] = useState(10);
+  const [liveLimit] = useState(10);
   const [quickFinishOrder, setQuickFinishOrder] = useState<StoreOrder | null>(null);
   const [quickCollectedMode, setQuickCollectedMode] = useState<"cash" | "upi" | "card">("cash");
   const [submittingFinish, setSubmittingFinish] = useState(false);
@@ -122,15 +128,29 @@ export default function StoreOrdersBoard() {
   const [completedTotal, setCompletedTotal] = useState(0);
   const [completedLoading, setCompletedLoading] = useState(false);
   const [completedPage, setCompletedPage] = useState(1);
-  const [completedLimit, setCompletedLimit] = useState(10);
+  const [completedLimit] = useState(10);
   const [completedSearch, setCompletedSearch] = useState("");
   const [debouncedCompletedSearch, setDebouncedCompletedSearch] = useState("");
 
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const knownIds = useRef<Set<string> | null>(null);
 
+  // Keyboard shortcut to focus search
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "/" && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
   // ---- data
-  const loadActive = useCallback(async () => {
+  const loadActive = useCallback(async (isInitial = false) => {
     if (!storeId) return;
+    if (isInitial) setLoading(true);
     try {
       const res = await platformApi.getStoreOrders(storeId, { tab: "active" });
       const list: StoreOrder[] = res.orders || [];
@@ -150,11 +170,10 @@ export default function StoreOrdersBoard() {
       setSelectedOrder((prev) => (prev ? list.find((o) => o.id === prev.id) || prev : null));
       setUpdatedAt(Date.now());
     } catch (err: any) {
-      if (loading) toast.error(err.message || "Couldn't load orders");
+      if (isInitial) toast.error(err.message || "Couldn't load orders");
     } finally {
-      setLoading(false);
+      if (isInitial) setLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storeId]);
 
   const loadIssues = useCallback(async () => {
@@ -170,17 +189,20 @@ export default function StoreOrdersBoard() {
     }
   }, [storeId]);
 
+  const prevSearchRef = useRef(completedSearch);
   useEffect(() => {
+    if (prevSearchRef.current === completedSearch && debouncedCompletedSearch === completedSearch.trim()) return;
     const t = setTimeout(() => {
+      prevSearchRef.current = completedSearch;
       setDebouncedCompletedSearch(completedSearch.trim());
       setCompletedPage(1);
     }, 300);
     return () => clearTimeout(t);
-  }, [completedSearch]);
+  }, [completedSearch, debouncedCompletedSearch]);
 
-  const loadCompletedOrders = useCallback(async () => {
+  const loadCompletedOrders = useCallback(async (isInitial = false) => {
     if (!storeId) return;
-    setCompletedLoading(true);
+    if (isInitial) setCompletedLoading(true);
     try {
       const res = await platformApi.getStoreOrders(storeId, {
         tab: "completed",
@@ -195,29 +217,34 @@ export default function StoreOrdersBoard() {
     } catch {
       /* ignore */
     } finally {
-      setCompletedLoading(false);
+      if (isInitial) setCompletedLoading(false);
     }
   }, [storeId, debouncedCompletedSearch, completedPage, completedLimit]);
 
   useEffect(() => {
-    loadCompletedOrders();
+    loadCompletedOrders(true);
   }, [loadCompletedOrders]);
 
+  // Initial load and steady background polling (silent, no skeleton flicker)
   useEffect(() => {
+    if (!storeId) return;
     knownIds.current = null;
-    setLoading(true);
-    loadActive();
+    loadActive(true);
     loadIssues();
     const t = setInterval(() => {
-      loadActive();
+      loadActive(false);
       loadIssues();
     }, POLL_MS);
     return () => clearInterval(t);
-  }, [loadActive, loadIssues]);
+  }, [storeId, loadActive, loadIssues]);
 
-  // the global inbox noticed something: refresh right away
+  // When global inbox detects a change, silently refresh
+  const prevWaitingCountRef = useRef(waitingCount);
   useEffect(() => {
-    loadActive();
+    if (prevWaitingCountRef.current !== waitingCount) {
+      prevWaitingCountRef.current = waitingCount;
+      loadActive(false);
+    }
   }, [waitingCount, loadActive]);
 
   // keep "7 min ago" labels ticking
@@ -228,7 +255,7 @@ export default function StoreOrdersBoard() {
 
   // ---- actions
   const afterChange = async () => {
-    await Promise.all([loadActive(), refreshInbox(), loadCompletedOrders()]);
+    await Promise.all([loadActive(false), refreshInbox(), loadCompletedOrders(false)]);
   };
 
   const handleTransition = async (orderId: string, nextStatus: string, payload: any = {}) => {
@@ -264,7 +291,7 @@ export default function StoreOrdersBoard() {
       await platformApi.updateIssue(storeId, iss.id, { status: "in_progress" });
       loadIssues();
     } catch (err: any) {
-      toast.error(err.message || "Couldn't update");
+      toast.error(err.message || "Couldn't update issue status");
     }
   };
 
@@ -280,8 +307,9 @@ export default function StoreOrdersBoard() {
       setResolving(null);
       setResolveNote("");
       loadIssues();
+      toast.success("Customer issue marked as resolved");
     } catch (err: any) {
-      toast.error(err.message || "Couldn't save");
+      toast.error(err.message || "Couldn't save resolution");
     } finally {
       setSavingIssue(false);
     }
@@ -395,23 +423,26 @@ export default function StoreOrdersBoard() {
         <div className="flex items-center gap-3">
           <span className="relative flex h-3 w-3 shrink-0">
             <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
-            <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-500" />
+            <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-600" />
           </span>
           <div>
             <h1 className="text-2xl font-display font-extrabold text-slate-900 tracking-tight leading-none">
-              Live orders
+              Live Orders
             </h1>
-            <p className="text-xs text-slate-500 mt-1">
-              {secondsAgo === null ? "Connecting…" : secondsAgo < 10 ? "Updated just now" : `Updated ${secondsAgo}s ago`}
-              {" · "}new orders appear here automatically
+            <p className="text-xs text-slate-600 mt-1 flex items-center gap-1.5 font-medium">
+              <span>
+                {secondsAgo === null ? "Connecting…" : secondsAgo < 5 ? "Synced just now" : `Synced ${secondsAgo}s ago`}
+              </span>
+              <span className="text-slate-300">·</span>
+              <span>Incoming customer orders ring & appear automatically</span>
             </p>
           </div>
         </div>
 
         {/* Right: Stage filters + Search input */}
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
-          {/* Stage Filter Segmented Group (only New and Ready for incoming orders) */}
-          <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 gap-1 text-xs font-semibold">
+          {/* Stage Filter Segmented Group */}
+          <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/90 gap-1 text-xs font-semibold shadow-2xs">
             <button
               type="button"
               onClick={() => setStageFilter(null)}
@@ -428,15 +459,15 @@ export default function StoreOrdersBoard() {
               onClick={() => setStageFilter((f) => (f === "new" ? null : "new"))}
               className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all ${
                 stageFilter === "new"
-                  ? "bg-rose-600 text-white shadow-xs font-bold"
+                  ? "bg-amber-600 text-white shadow-xs font-bold"
                   : counts.new > 0
-                  ? "text-rose-700 bg-rose-50 hover:bg-rose-100"
-                  : "text-slate-400 hover:text-slate-600"
+                  ? "text-amber-800 bg-amber-50 hover:bg-amber-100"
+                  : "text-slate-500 hover:text-slate-700"
               }`}
             >
               <span
                 className={`w-2 h-2 rounded-full ${
-                  stageFilter === "new" ? "bg-white" : counts.new > 0 ? "bg-rose-500" : "bg-slate-300"
+                  stageFilter === "new" ? "bg-white" : counts.new > 0 ? "bg-amber-500" : "bg-slate-300"
                 }`}
               />
               <span>{counts.new} new</span>
@@ -449,7 +480,7 @@ export default function StoreOrdersBoard() {
                   ? "bg-emerald-600 text-white shadow-xs font-bold"
                   : counts.ready > 0
                   ? "text-emerald-800 bg-emerald-50 hover:bg-emerald-100"
-                  : "text-slate-400 hover:text-slate-600"
+                  : "text-slate-500 hover:text-slate-700"
               }`}
             >
               <span
@@ -462,74 +493,98 @@ export default function StoreOrdersBoard() {
           </div>
 
           {/* Search Box */}
-          <div className="relative w-full sm:w-60 md:w-64">
+          <div className="relative w-full sm:w-64">
             <Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 pointer-events-none" />
             <Input
+              ref={searchInputRef}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search phone, name, order #..."
-              className="pl-9 pr-7 h-9 text-xs sm:text-sm bg-white border-slate-200 rounded-xl"
+              placeholder="Search phone, name, #code..."
+              className="pl-9 pr-8 h-9 text-xs sm:text-sm bg-white border-slate-200 rounded-xl focus-visible:ring-1 focus-visible:ring-slate-400"
             />
-            {search && (
+            {search ? (
               <button
                 type="button"
                 onClick={() => setSearch("")}
                 className="absolute right-2.5 top-2 text-xs text-slate-400 hover:text-slate-600 w-5 h-5 flex items-center justify-center rounded-full hover:bg-slate-100"
                 title="Clear search"
               >
-                ✕
+                <X className="w-3.5 h-3.5" />
               </button>
+            ) : (
+              <kbd className="absolute right-2.5 top-2.5 text-[10px] text-slate-400 border border-slate-200 rounded px-1.5 py-0.5 pointer-events-none font-mono">
+                /
+              </kbd>
             )}
           </div>
         </div>
       </div>
 
-      {/* Customer problems (only when there are some) */}
+      {/* Customer problems (only when there are active issues) */}
       {issues.length > 0 && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3 space-y-2">
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-2.5 shadow-2xs">
           <div className="flex items-center gap-2 text-sm font-bold text-amber-900">
-            <AlertTriangle className="w-4 h-4" />
-            {issues.length} customer problem{issues.length > 1 ? "s" : ""} to sort out
+            <AlertTriangle className="w-4 h-4 text-amber-600" />
+            <span>
+              {issues.length} customer problem{issues.length > 1 ? "s" : ""} requiring attention
+            </span>
           </div>
           {issues.map((iss) => (
-            <div key={iss.id} className="flex flex-col md:flex-row md:items-center gap-2 bg-white rounded-xl border border-amber-100 px-3 py-2">
+            <div
+              key={iss.id}
+              className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 bg-white rounded-xl border border-amber-100/90 px-3.5 py-2.5 shadow-2xs"
+            >
               <div className="flex-1 min-w-0 text-sm">
-                <span className="font-mono font-bold text-slate-900 mr-2">#{iss.short_code || iss.order_id.slice(-4).toUpperCase()}</span>
+                <span className="font-mono font-bold text-slate-900 mr-2 tabular-nums">
+                  #{iss.short_code || iss.order_id.slice(-4).toUpperCase()}
+                </span>
                 <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 mr-2">
                   {ISSUE_KIND[iss.kind] || "Problem"}
                 </span>
                 {iss.status === "in_progress" && (
                   <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 mr-2">
-                    Working on it
+                    In Progress
                   </span>
                 )}
-                <span className="text-slate-700">{iss.customer_name || "Customer"}</span>
-                <span className="text-slate-500"> · {iss.message}</span>
+                <span className="font-semibold text-slate-800">{iss.customer_name || "Customer"}</span>
+                <span className="text-slate-600"> · {iss.message}</span>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-2 shrink-0">
                 {iss.customer_phone && (
                   <>
-                    <a href={`tel:${iss.customer_phone}`} className="h-8 px-2.5 rounded-lg flex items-center gap-1 text-xs font-semibold border border-slate-200 hover:bg-slate-50">
-                      <Phone className="w-3.5 h-3.5" /> Call
+                    <a
+                      href={`tel:${iss.customer_phone}`}
+                      className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs transition-colors"
+                    >
+                      <Phone className="w-3.5 h-3.5 text-slate-500" /> Call
                     </a>
                     <a
                       href={`https://wa.me/${waNumber(iss.customer_phone)}?text=${encodeURIComponent(
-                        `Namaste ${iss.customer_name || ""}, this is ${storeName} about the problem on your order #${iss.short_code || ""}.`
+                        `Namaste ${iss.customer_name || ""}, this is ${storeName} regarding your order #${iss.short_code || ""}.`
                       )}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="h-8 px-2.5 rounded-lg flex items-center gap-1 text-xs font-semibold border border-slate-200 hover:bg-slate-50"
+                      className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 shadow-2xs transition-colors"
                     >
-                      <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                      <MessageCircle className="w-3.5 h-3.5 text-emerald-600" /> WhatsApp
                     </a>
                   </>
                 )}
                 {iss.status === "open" && (
-                  <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => startIssue(iss)}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs font-semibold"
+                    onClick={() => startIssue(iss)}
+                  >
                     Start
                   </Button>
                 )}
-                <Button size="sm" className="h-8 text-xs bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg" onClick={() => setResolving(iss)}>
+                <Button
+                  size="sm"
+                  className="h-8 text-xs bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg shadow-2xs"
+                  onClick={() => setResolving(iss)}
+                >
                   Resolve
                 </Button>
               </div>
@@ -538,42 +593,68 @@ export default function StoreOrdersBoard() {
         </div>
       )}
 
-      {/* The queue */}
+      {/* The Live Queue Table */}
       {loading ? (
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-xs p-6 space-y-4">
-          <div className="h-6 bg-slate-100 rounded-md w-1/3 animate-pulse" />
-          <div className="space-y-3">
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+          <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+            <div className="h-5 bg-slate-100 rounded-md w-48 animate-pulse" />
+            <div className="h-5 bg-slate-100 rounded-md w-24 animate-pulse" />
+          </div>
+          <div className="divide-y divide-slate-100">
             {[0, 1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-10 bg-slate-50 rounded-lg animate-pulse" />
+              <div key={i} className="p-4 flex items-center justify-between gap-4 animate-pulse">
+                <div className="h-4 bg-slate-100 rounded w-16" />
+                <div className="h-4 bg-slate-100 rounded w-20" />
+                <div className="h-4 bg-slate-100 rounded w-36" />
+                <div className="h-4 bg-slate-100 rounded w-16" />
+                <div className="h-4 bg-slate-100 rounded w-20" />
+                <div className="h-7 bg-slate-100 rounded w-24" />
+              </div>
             ))}
           </div>
         </div>
       ) : queue.length === 0 ? (
-        <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white py-20 text-center">
-          <div className="mx-auto mb-4 relative flex h-4 w-4">
-            <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" />
-            <span className="relative inline-flex h-4 w-4 rounded-full bg-emerald-500" />
+        <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white py-16 px-4 text-center">
+          <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-500 mx-auto flex items-center justify-center mb-3">
+            <Inbox className="w-6 h-6" />
           </div>
-          <p className="text-lg font-bold text-slate-800">{q ? "No matching orders" : "Waiting for orders"}</p>
-          <p className="text-sm text-slate-500 mt-1">
-            {q ? "Try another order number or name." : "New online orders will pop up here and ring."}
+          <h3 className="text-base font-bold text-slate-800 font-display">
+            {q ? "No matching live orders" : "No live orders waiting"}
+          </h3>
+          <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+            {q
+              ? "No orders match your filter. Try clearing the search or checking previous orders below."
+              : "When customers place orders via the web shop, they will alert here for packing and counter pickup."}
           </p>
+          {q && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSearch("");
+                setStageFilter(null);
+              }}
+              className="mt-4 text-xs font-semibold"
+            >
+              Clear filters
+            </Button>
+          )}
         </div>
       ) : (
-        /* Table View (Scrollable) */
+        /* Table View */
         <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
-          <div className="overflow-x-auto max-h-[380px] sm:max-h-[420px] overflow-y-auto relative scrollbar-thin">
-            <table className="w-full text-sm text-left border-collapse min-w-[800px]">
+          <div className="overflow-x-auto max-h-[500px] overflow-y-auto relative scrollbar-thin">
+            <table className="w-full text-sm text-left border-collapse min-w-[840px]">
               <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200 shadow-2xs">
                 <tr>
                   <th className="py-3.5 px-4 font-semibold">Order</th>
                   <th className="py-3.5 px-3 font-semibold">Type</th>
-                  <th className="py-3.5 px-3 font-semibold">Customer</th>
-                  <th className="py-3.5 px-3 font-semibold">Items</th>
-                  <th className="py-3.5 px-3 font-semibold text-right">Bill Total</th>
-                  <th className="py-3.5 px-4 font-semibold text-center">Action</th>
+                  <th className="py-3.5 px-4 font-semibold">Customer</th>
+                  <th className="py-3.5 px-3 font-semibold text-center">Items</th>
+                  <th className="py-3.5 px-4 font-semibold text-right">Bill Total</th>
+                  <th className="py-3.5 px-4 font-semibold text-center">Status & Action</th>
                   <th className="py-3.5 px-3 font-semibold text-center">Placed</th>
-                  <th className="py-3.5 px-4 font-semibold text-right">Details</th>
+                  <th className="py-3.5 px-4 font-semibold text-right">Inspect</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -598,7 +679,7 @@ export default function StoreOrdersBoard() {
                       key={o.id}
                       onClick={() => setSelectedOrder(o)}
                       className={`hover:bg-slate-50/80 cursor-pointer transition-colors group ${
-                        isNew ? "bg-rose-50/40" : ""
+                        isNew ? "bg-amber-50/50" : ""
                       }`}
                     >
                       {/* Order */}
@@ -606,11 +687,11 @@ export default function StoreOrdersBoard() {
                         <div className="flex items-center gap-2">
                           {isNew && (
                             <span className="relative flex h-2 w-2">
-                              <span className="absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75 animate-ping" />
-                              <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-500" />
+                              <span className="absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75 animate-ping" />
+                              <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-500" />
                             </span>
                           )}
-                          <span className="font-mono text-sm font-bold text-slate-900 group-hover:text-slate-700 transition-colors">
+                          <span className="font-mono text-sm font-bold text-slate-900 group-hover:text-indigo-600 transition-colors tabular-nums">
                             #{o.short_code}
                           </span>
                         </div>
@@ -618,27 +699,35 @@ export default function StoreOrdersBoard() {
 
                       {/* Type */}
                       <td className="py-3.5 px-3 whitespace-nowrap">
-                        <span className="text-[11px] font-medium px-2 py-0.5 rounded-md inline-flex items-center gap-1 bg-slate-100 text-slate-700 border border-slate-200">
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-md inline-flex items-center gap-1 border ${
+                            (o.fulfillment_type || (o as any).fulfillment) === "delivery"
+                              ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                              : "bg-slate-100 text-slate-700 border-slate-200"
+                          }`}
+                        >
                           {(o.fulfillment_type || (o as any).fulfillment) === "delivery" ? (
                             <>
-                              <Truck className="w-3 h-3" /> Delivery
+                              <Truck className="w-3 h-3 text-indigo-600" />
+                              <span>Delivery</span>
                             </>
                           ) : (
                             <>
-                              <ShoppingBag className="w-3 h-3" /> Pickup
+                              <ShoppingBag className="w-3 h-3 text-slate-600" />
+                              <span>Pickup</span>
                             </>
                           )}
                         </span>
                       </td>
 
                       {/* Customer */}
-                      <td className="py-3.5 px-3">
-                        <div className="flex items-center justify-between gap-2 max-w-[210px]">
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center justify-between gap-2 max-w-[230px]">
                           <div className="min-w-0">
                             <div className="font-bold text-slate-900 truncate">
                               {o.customer_name || "Customer"}
                             </div>
-                            <div className="font-mono text-xs text-slate-500 mt-0.5">
+                            <div className="font-mono text-xs text-slate-500 mt-0.5 tabular-nums">
                               {formatPhoneDisplay(o.customer_phone)}
                             </div>
                           </div>
@@ -647,7 +736,7 @@ export default function StoreOrdersBoard() {
                               <a
                                 href={`tel:${phoneRaw}`}
                                 title="Call customer"
-                                className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors"
+                                className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors shadow-2xs"
                               >
                                 <Phone className="w-3.5 h-3.5" />
                               </a>
@@ -658,7 +747,7 @@ export default function StoreOrdersBoard() {
                                 target="_blank"
                                 rel="noreferrer"
                                 title="WhatsApp customer"
-                                className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-100 border border-slate-200 transition-colors"
+                                className="w-7 h-7 rounded-lg flex items-center justify-center text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors shadow-2xs"
                               >
                                 <MessageCircle className="w-3.5 h-3.5" />
                               </a>
@@ -667,27 +756,27 @@ export default function StoreOrdersBoard() {
                         </div>
                       </td>
 
-                      {/* Items (Only item count shown in table) */}
-                      <td className="py-3.5 px-3 whitespace-nowrap">
-                        <span className="font-semibold text-slate-800 text-xs">
+                      {/* Items */}
+                      <td className="py-3.5 px-3 text-center whitespace-nowrap">
+                        <span className="font-mono font-semibold text-slate-700 text-xs bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200 tabular-nums">
                           {itemCount} {itemCount === 1 ? "item" : "items"}
                         </span>
                       </td>
 
                       {/* Bill Total */}
-                      <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                        <div className="font-display font-bold text-slate-900">
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <div className="font-display font-bold text-slate-900 tabular-nums text-sm">
                           {rupees(o.total_paise)}
                         </div>
                       </td>
 
-                      {/* Action Button: Ready / Finish (Monochrome, no sub-heading) */}
+                      {/* Action Button: Ready / Finish */}
                       <td className="py-3 px-4 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                         {isPending ? (
                           <Button
                             size="sm"
                             onClick={() => handleMarkOrderReady(o)}
-                            className="h-8 px-3.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs gap-1.5 rounded-lg shadow-2xs transition-colors"
+                            className="h-8 px-3.5 bg-[#4a6fa5] hover:bg-[#3d5e8f] text-white font-semibold text-xs gap-1.5 rounded-lg shadow-sm transition-all active:scale-97"
                           >
                             <ShoppingBag className="w-3.5 h-3.5" />
                             <span>Mark Ready</span>
@@ -696,20 +785,20 @@ export default function StoreOrdersBoard() {
                           <Button
                             size="sm"
                             onClick={() => handleMarkOrderFinished(o)}
-                            className="h-8 px-3.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs gap-1.5 rounded-lg shadow-2xs transition-colors"
+                            className="h-8 px-3.5 bg-[#3d7a5e] hover:bg-[#316655] text-white font-semibold text-xs gap-1.5 rounded-lg shadow-sm transition-all active:scale-97"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>Mark Finished</span>
                           </Button>
                         ) : (
                           <span className="text-[11px] font-medium text-slate-500 bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-md">
-                            Finished
+                            Completed
                           </span>
                         )}
                       </td>
 
                       {/* Placed time */}
-                      <td className="py-3.5 px-3 text-center whitespace-nowrap text-xs text-slate-500 font-medium">
+                      <td className="py-3.5 px-3 text-center whitespace-nowrap text-xs text-slate-500 font-medium tabular-nums">
                         {timeAgo(o.created_at)}
                       </td>
 
@@ -719,9 +808,9 @@ export default function StoreOrdersBoard() {
                           size="sm"
                           variant="outline"
                           onClick={() => setSelectedOrder(o)}
-                          className="h-8 px-2.5 text-xs font-semibold text-slate-700 border-slate-200 hover:bg-slate-100 gap-1 rounded-lg"
+                          className="h-8 px-2.5 text-xs font-semibold text-slate-700 border-slate-200 hover:bg-slate-100 hover:text-slate-900 gap-1 rounded-lg shadow-2xs"
                         >
-                          <Eye className="w-3.5 h-3.5" />
+                          <Eye className="w-3.5 h-3.5 text-slate-500" />
                           <span>View</span>
                         </Button>
                       </td>
@@ -732,19 +821,19 @@ export default function StoreOrdersBoard() {
             </table>
           </div>
 
-          {/* Pagination Footer for Live Orders Table */}
+          {/* Pagination Footer for Live Orders */}
           {queue.length > 0 && (
-            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
+            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
               <div>
                 Showing{" "}
-                <span className="font-semibold text-slate-900">
+                <span className="font-semibold text-slate-900 tabular-nums">
                   {Math.min((livePage - 1) * liveLimit + 1, queue.length)}
                 </span>
                 {" – "}
-                <span className="font-semibold text-slate-900">
+                <span className="font-semibold text-slate-900 tabular-nums">
                   {Math.min(livePage * liveLimit, queue.length)}
                 </span>{" "}
-                of <span className="font-semibold text-slate-900">{queue.length}</span> live orders
+                of <span className="font-semibold text-slate-900 tabular-nums">{queue.length}</span> live orders
               </div>
 
               <div className="flex items-center gap-2">
@@ -753,11 +842,11 @@ export default function StoreOrdersBoard() {
                   variant="outline"
                   disabled={livePage <= 1}
                   onClick={() => setLivePage((p) => Math.max(1, p - 1))}
-                  className="h-8 px-3 text-xs font-semibold bg-white rounded-lg border-slate-300"
+                  className="h-8 px-3 text-xs font-semibold bg-white rounded-lg border-slate-300 shadow-2xs"
                 >
                   Previous
                 </Button>
-                <span className="font-medium px-1">
+                <span className="font-medium px-1 tabular-nums">
                   Page {livePage} of {Math.max(1, Math.ceil(queue.length / liveLimit))}
                 </span>
                 <Button
@@ -765,7 +854,7 @@ export default function StoreOrdersBoard() {
                   variant="outline"
                   disabled={livePage >= Math.ceil(queue.length / liveLimit)}
                   onClick={() => setLivePage((p) => p + 1)}
-                  className="h-8 px-3 text-xs font-semibold bg-white rounded-lg border-slate-300"
+                  className="h-8 px-3 text-xs font-semibold bg-white rounded-lg border-slate-300 shadow-2xs"
                 >
                   Next
                 </Button>
@@ -781,10 +870,10 @@ export default function StoreOrdersBoard() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-xl font-display font-extrabold text-slate-900 tracking-tight">
-              Previous orders
+              Previous Orders
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              History of all completed and past orders ({completedTotal.toLocaleString("en-IN")} total)
+              Historical ledger of finished and past orders ({completedTotal.toLocaleString("en-IN")} total)
             </p>
           </div>
 
@@ -794,8 +883,8 @@ export default function StoreOrdersBoard() {
             <Input
               value={completedSearch}
               onChange={(e) => setCompletedSearch(e.target.value)}
-              placeholder="Search previous orders..."
-              className="pl-9 pr-7 h-9 text-xs sm:text-sm bg-white border-slate-200 rounded-xl"
+              placeholder="Search past orders..."
+              className="pl-9 pr-7 h-9 text-xs sm:text-sm bg-white border-slate-200 rounded-xl focus-visible:ring-1 focus-visible:ring-slate-400"
             />
             {completedSearch && (
               <button
@@ -804,7 +893,7 @@ export default function StoreOrdersBoard() {
                 className="absolute right-2.5 top-2 text-xs text-slate-400 hover:text-slate-600 w-5 h-5 flex items-center justify-center rounded-full hover:bg-slate-100"
                 title="Clear search"
               >
-                ✕
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
@@ -812,15 +901,15 @@ export default function StoreOrdersBoard() {
 
         {/* Scrollable Table Container */}
         <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
-          <div className="overflow-x-auto max-h-[380px] sm:max-h-[420px] overflow-y-auto relative scrollbar-thin">
-            <table className="w-full text-sm text-left border-collapse min-w-[800px]">
+          <div className="overflow-x-auto max-h-[460px] overflow-y-auto relative scrollbar-thin">
+            <table className="w-full text-sm text-left border-collapse min-w-[840px]">
               <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200 shadow-2xs">
                 <tr>
                   <th className="py-3.5 px-4 font-semibold">Order</th>
                   <th className="py-3.5 px-3 font-semibold">Type</th>
-                  <th className="py-3.5 px-3 font-semibold">Customer</th>
-                  <th className="py-3.5 px-3 font-semibold">Items</th>
-                  <th className="py-3.5 px-3 font-semibold text-right">Bill Total</th>
+                  <th className="py-3.5 px-4 font-semibold">Customer</th>
+                  <th className="py-3.5 px-3 font-semibold text-center">Items</th>
+                  <th className="py-3.5 px-4 font-semibold text-right">Bill Total</th>
                   <th className="py-3.5 px-3 font-semibold text-center">Payment</th>
                   <th className="py-3.5 px-3 font-semibold text-center">Date & Time</th>
                   <th className="py-3.5 px-4 font-semibold text-right">Details</th>
@@ -829,17 +918,17 @@ export default function StoreOrdersBoard() {
               <tbody className="divide-y divide-slate-100">
                 {completedLoading ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-sm text-slate-400">
+                    <td colSpan={8} className="py-14 text-center text-sm text-slate-500">
                       <div className="flex items-center justify-center gap-2">
                         <div className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-slate-700 animate-spin" />
-                        <span>Loading previous orders…</span>
+                        <span>Loading order records…</span>
                       </div>
                     </td>
                   </tr>
                 ) : completedOrders.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-sm text-slate-400">
-                      {completedSearch ? "No previous orders match your search." : "No previous orders yet."}
+                    <td colSpan={8} className="py-14 text-center text-sm text-slate-500">
+                      {completedSearch ? "No previous orders match your search." : "No previous orders recorded yet."}
                     </td>
                   </tr>
                 ) : (
@@ -852,7 +941,6 @@ export default function StoreOrdersBoard() {
                         ? phoneRaw
                         : "";
                     const itemCount = o.items?.length || 0;
-                    const isCancelled = o.status === "CANCELLED" || o.status === "EXPIRED";
 
                     return (
                       <tr
@@ -862,34 +950,42 @@ export default function StoreOrdersBoard() {
                       >
                         {/* Order # */}
                         <td className="py-3.5 px-4 whitespace-nowrap">
-                          <span className="font-mono text-sm font-bold text-slate-900 group-hover:text-slate-700 transition-colors">
+                          <span className="font-mono text-sm font-bold text-slate-900 group-hover:text-indigo-600 transition-colors tabular-nums">
                             #{o.short_code}
                           </span>
                         </td>
 
                         {/* Type */}
                         <td className="py-3.5 px-3 whitespace-nowrap">
-                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-md inline-flex items-center gap-1 bg-slate-100 text-slate-700 border border-slate-200">
+                          <span
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-md inline-flex items-center gap-1 border ${
+                              (o.fulfillment_type || (o as any).fulfillment) === "delivery"
+                                ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                : "bg-slate-100 text-slate-700 border-slate-200"
+                            }`}
+                          >
                             {(o.fulfillment_type || (o as any).fulfillment) === "delivery" ? (
                               <>
-                                <Truck className="w-3 h-3" /> Delivery
+                                <Truck className="w-3 h-3 text-indigo-600" />
+                                <span>Delivery</span>
                               </>
                             ) : (
                               <>
-                                <ShoppingBag className="w-3 h-3" /> Pickup
+                                <ShoppingBag className="w-3 h-3 text-slate-600" />
+                                <span>Pickup</span>
                               </>
                             )}
                           </span>
                         </td>
 
                         {/* Customer */}
-                        <td className="py-3.5 px-3">
-                          <div className="flex items-center justify-between gap-2 max-w-[210px]">
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center justify-between gap-2 max-w-[230px]">
                             <div className="min-w-0">
                               <div className="font-bold text-slate-900 truncate">
                                 {o.customer_name || "Customer"}
                               </div>
-                              <div className="font-mono text-xs text-slate-500 mt-0.5">
+                              <div className="font-mono text-xs text-slate-500 mt-0.5 tabular-nums">
                                 {formatPhoneDisplay(o.customer_phone)}
                               </div>
                             </div>
@@ -898,7 +994,7 @@ export default function StoreOrdersBoard() {
                                 <a
                                   href={`tel:${phoneRaw}`}
                                   title="Call customer"
-                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors"
+                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors shadow-2xs"
                                 >
                                   <Phone className="w-3.5 h-3.5" />
                                 </a>
@@ -909,7 +1005,7 @@ export default function StoreOrdersBoard() {
                                   target="_blank"
                                   rel="noreferrer"
                                   title="WhatsApp customer"
-                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-100 border border-slate-200 transition-colors"
+                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors shadow-2xs"
                                 >
                                   <MessageCircle className="w-3.5 h-3.5" />
                                 </a>
@@ -919,28 +1015,28 @@ export default function StoreOrdersBoard() {
                         </td>
 
                         {/* Items */}
-                        <td className="py-3.5 px-3 whitespace-nowrap">
-                          <span className="font-semibold text-slate-800 text-xs">
+                        <td className="py-3.5 px-3 text-center whitespace-nowrap">
+                          <span className="font-mono font-semibold text-slate-700 text-xs bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200 tabular-nums">
                             {itemCount} {itemCount === 1 ? "item" : "items"}
                           </span>
                         </td>
 
                         {/* Bill Total */}
-                        <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                          <div className="font-display font-bold text-slate-900">
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <div className="font-display font-bold text-slate-900 tabular-nums text-sm">
                             {rupees(o.total_paise)}
                           </div>
                         </td>
 
                         {/* Payment Mode */}
                         <td className="py-3.5 px-3 text-center whitespace-nowrap">
-                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-md uppercase bg-slate-100 text-slate-700 border border-slate-200">
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md uppercase bg-slate-100 text-slate-700 border border-slate-200 tabular-nums">
                             {o.collected_mode || o.payment_status || "Paid"}
                           </span>
                         </td>
 
                         {/* Date & Time */}
-                        <td className="py-3.5 px-3 text-center whitespace-nowrap text-xs text-slate-500 font-medium">
+                        <td className="py-3.5 px-3 text-center whitespace-nowrap text-xs text-slate-500 font-medium tabular-nums">
                           {new Date(o.created_at).toLocaleDateString("en-IN", {
                             day: "numeric",
                             month: "short",
@@ -958,9 +1054,9 @@ export default function StoreOrdersBoard() {
                             size="sm"
                             variant="outline"
                             onClick={() => setSelectedOrder(o)}
-                            className="h-8 px-2.5 text-xs font-semibold text-slate-700 border-slate-200 hover:bg-slate-100 gap-1 rounded-lg"
+                            className="h-8 px-2.5 text-xs font-semibold text-slate-700 border-slate-200 hover:bg-slate-100 hover:text-slate-900 gap-1 rounded-lg shadow-2xs"
                           >
-                            <Eye className="w-3.5 h-3.5" />
+                            <Eye className="w-3.5 h-3.5 text-slate-500" />
                             <span>View</span>
                           </Button>
                         </td>
@@ -972,19 +1068,19 @@ export default function StoreOrdersBoard() {
             </table>
           </div>
 
-          {/* Pagination Footer */}
+          {/* Pagination Footer for Previous Orders */}
           {completedTotal > 0 && (
-            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
+            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
               <div>
                 Showing{" "}
-                <span className="font-semibold text-slate-900">
+                <span className="font-semibold text-slate-900 tabular-nums">
                   {Math.min((completedPage - 1) * completedLimit + 1, completedTotal)}
                 </span>
                 {" – "}
-                <span className="font-semibold text-slate-900">
+                <span className="font-semibold text-slate-900 tabular-nums">
                   {Math.min(completedPage * completedLimit, completedTotal)}
                 </span>{" "}
-                of <span className="font-semibold text-slate-900">{completedTotal}</span> orders
+                of <span className="font-semibold text-slate-900 tabular-nums">{completedTotal}</span> orders
               </div>
 
               <div className="flex items-center gap-2">
@@ -993,11 +1089,11 @@ export default function StoreOrdersBoard() {
                   variant="outline"
                   disabled={completedPage <= 1 || completedLoading}
                   onClick={() => setCompletedPage((p) => Math.max(1, p - 1))}
-                  className="h-8 px-3 text-xs font-semibold bg-white rounded-lg border-slate-300"
+                  className="h-8 px-3 text-xs font-semibold bg-white rounded-lg border-slate-300 shadow-2xs"
                 >
                   Previous
                 </Button>
-                <span className="font-medium px-1">
+                <span className="font-medium px-1 tabular-nums">
                   Page {completedPage} of {Math.max(1, Math.ceil(completedTotal / completedLimit))}
                 </span>
                 <Button
@@ -1005,7 +1101,7 @@ export default function StoreOrdersBoard() {
                   variant="outline"
                   disabled={completedPage >= Math.ceil(completedTotal / completedLimit) || completedLoading}
                   onClick={() => setCompletedPage((p) => p + 1)}
-                  className="h-8 px-3 text-xs font-semibold bg-white rounded-lg border-slate-300"
+                  className="h-8 px-3 text-xs font-semibold bg-white rounded-lg border-slate-300 shadow-2xs"
                 >
                   Next
                 </Button>
@@ -1017,20 +1113,24 @@ export default function StoreOrdersBoard() {
 
       {/* Quick Finish & Collect Modal */}
       <Dialog open={!!quickFinishOrder} onOpenChange={(open) => !open && setQuickFinishOrder(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-900">
-              Mark Finished · #{quickFinishOrder?.short_code}
+              Complete Order · #{quickFinishOrder?.short_code}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
-              Confirm that {quickFinishOrder?.customer_name || "customer"} has paid {quickFinishOrder ? rupees(quickFinishOrder.total_paise) : ""} and taken all goods.
+              Confirm that {quickFinishOrder?.customer_name || "customer"} has paid{" "}
+              <strong className="text-slate-800 font-mono tabular-nums">
+                {quickFinishOrder ? rupees(quickFinishOrder.total_paise) : ""}
+              </strong>{" "}
+              and received all goods.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2 text-xs">
             {quickFinishOrder?.payment_status !== "paid" && (
               <div className="space-y-2">
-                <span className="text-xs font-bold text-slate-700 block">Payment mode collected</span>
+                <span className="text-xs font-bold text-slate-700 block">Payment method collected</span>
                 <div className="grid grid-cols-3 gap-2">
                   {(["cash", "upi", "card"] as const).map((mode) => (
                     <button
@@ -1039,7 +1139,7 @@ export default function StoreOrdersBoard() {
                       onClick={() => setQuickCollectedMode(mode)}
                       className={`h-9 rounded-lg font-bold text-xs uppercase border transition-all ${
                         quickCollectedMode === mode
-                          ? "bg-slate-900 text-white border-slate-900 shadow-xs"
+                          ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
                           : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
                       }`}
                     >
@@ -1050,14 +1150,16 @@ export default function StoreOrdersBoard() {
               </div>
             )}
 
-            <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs text-slate-600 space-y-1.5">
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-600 space-y-1.5">
               <div className="flex justify-between">
                 <span>Customer:</span>
                 <span className="font-semibold text-slate-900">{quickFinishOrder?.customer_name || "Customer"}</span>
               </div>
               <div className="flex justify-between">
                 <span>Bill Total:</span>
-                <span className="font-bold font-mono text-slate-900">{quickFinishOrder ? rupees(quickFinishOrder.total_paise) : ""}</span>
+                <span className="font-bold font-mono text-slate-900 tabular-nums">
+                  {quickFinishOrder ? rupees(quickFinishOrder.total_paise) : ""}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span>Items:</span>
@@ -1080,7 +1182,7 @@ export default function StoreOrdersBoard() {
               size="sm"
               onClick={confirmQuickFinish}
               disabled={submittingFinish}
-              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-lg"
+              className="bg-[#3d7a5e] hover:bg-[#316655] text-white font-semibold text-xs h-9 px-4 rounded-lg shadow-sm transition-all active:scale-98"
             >
               {submittingFinish ? "Saving…" : "Confirm Finished (Paid & Taken)"}
             </Button>
@@ -1100,26 +1202,32 @@ export default function StoreOrdersBoard() {
 
       {/* Resolve a customer problem */}
       <Dialog open={!!resolving} onOpenChange={(open) => !open && setResolving(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
-            <DialogTitle>Sort out #{resolving?.short_code}</DialogTitle>
-            <DialogDescription>Talk to the customer first, then note what you did.</DialogDescription>
+            <DialogTitle className="text-base font-bold text-slate-900">
+              Sort Out #{resolving?.short_code}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Contact the customer to agree on a resolution, then record what was done.
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-1">
             <div className="flex flex-wrap gap-2">
               {[
-                ["replaced", "Replaced item"],
-                ["delivered_missing", "Gave missing item"],
-                ["apology", "Explained / apologised"],
-                ["not_valid", "Not a real problem"],
-                ["other", "Other"],
+                ["replaced", "Replaced Item"],
+                ["delivered_missing", "Delivered Missing Item"],
+                ["apology", "Explained / Apologised"],
+                ["not_valid", "Not a Valid Issue"],
+                ["other", "Other Resolution"],
               ].map(([v, label]) => (
                 <button
                   key={v}
                   type="button"
                   onClick={() => setResolution(v)}
-                  className={`h-8 px-3 rounded-full text-xs border ${
-                    resolution === v ? "bg-slate-900 text-white border-slate-900" : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                  className={`h-8 px-3 rounded-full text-xs font-semibold border transition-all ${
+                    resolution === v
+                      ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
+                      : "border-slate-200 text-slate-700 bg-white hover:bg-slate-50"
                   }`}
                 >
                   {label}
@@ -1131,19 +1239,30 @@ export default function StoreOrdersBoard() {
               maxLength={1000}
               value={resolveNote}
               onChange={(e) => setResolveNote(e.target.value)}
-              placeholder="Note (optional)"
-              className="text-sm resize-none"
+              placeholder="Resolution notes (optional)"
+              className="text-xs sm:text-sm resize-none rounded-xl"
             />
             <p className="text-[11px] text-slate-500">
-              This doesn't change stock. If you gave goods, record it with Stock → Fix stock.
+              Note: This resolution note does not adjust physical stock automatically.
             </p>
           </div>
           <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="outline" onClick={() => setResolving(null)} disabled={savingIssue}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setResolving(null)}
+              disabled={savingIssue}
+              className="text-xs"
+            >
               Cancel
             </Button>
-            <Button onClick={saveResolution} disabled={savingIssue} className="bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-lg">
-              {savingIssue ? "Saving…" : "Mark sorted"}
+            <Button
+              size="sm"
+              onClick={saveResolution}
+              disabled={savingIssue}
+              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs h-9 px-4 rounded-lg shadow-sm"
+            >
+              {savingIssue ? "Saving…" : "Mark as Resolved"}
             </Button>
           </DialogFooter>
         </DialogContent>

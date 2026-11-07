@@ -380,7 +380,8 @@ def commit_import_job(
             brand = (raw.get("brand") or "").strip() or None
             ean = (raw.get("ean") or "").strip() or None
             unit, unit_qty = parse_unit(raw.get("unit"))
-            pack_size = int(raw.get("pack_size") or 1) if (raw.get("pack_size") and unit == "piece") else None
+            raw_ps = str(raw.get("pack_size") or "").strip()
+            pack_size = int(raw_ps) if (raw_ps.isdigit() and unit == "piece") else (1 if (raw_ps and unit == "piece") else None)
             cat_info = cat_map.get(raw.get("category", "").strip().lower(), {"id": "cat_grocery", "restricted": False})
             category_id = cat_info["id"]
             is_restricted = cat_info["restricted"]

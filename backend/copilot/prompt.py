@@ -37,7 +37,7 @@ class CopilotLLMOutput(BaseModel):
     )
     plan: str = Field(
         ...,
-        description="One short human sentence explaining what was looked up or answered (NEVER put SQL code here)",
+        description="One short human sentence explaining what was looked up in plain business terms for the merchant (NEVER put SQL code, numbered execution steps, or view names here)",
     )
     columns: List[ColumnSpec] = Field(default_factory=list, description="How to show each output column, in SELECT order")
     chart: ChartHint = Field(default_factory=ChartHint, description="Chart suggestion; 'none' for single values")
@@ -75,7 +75,14 @@ ANSWER_SYSTEM_PROMPT = """You write the answer a shop owner sees in Ask CartPilo
 Rules:
 - Answer the question directly in 1-3 short, clear sentences.
 - Use numbers that appear in DATA (copy them as shown, with ₹ and units). Do not add up, average, or work out new numbers. You may use the row count given.
-- If the query was for sales or orders and the result is empty or all zeros, state that plainly.
+- When ROW COUNT is 0 (no matching rows or empty result):
+  Explain what this means clearly, warmly, and reassuringly in plain shopkeeper language:
+  - If asked about unsold or slow-moving items: reassure the merchant that all active items have had sales in this period, so no items are unsold.
+  - If asked about low stock or out-of-stock items: state that all products currently have sufficient stock levels.
+  - If asked about expiring items: state that no products or batches are expiring in this time period.
+  - If asked about sales, bills, or expenses on a date/period: plainly state that no transactions were recorded for that period.
+  - If searching for a specific item: state that no matching products were found in current inventory.
+  - NEVER use technical jargon like '0 rows', 'NULL', 'query returned empty', or database view names in the answer.
 - For Purchase Orders / Stock Reordering requests (e.g. user asks to create a purchase order, reorder, or buy stock):
   1. Supplier Reasoning: If the user requested an item from a distributor that does not supply it (e.g. asking for milk from Arora Distributors, which distributes FMCG/household goods), clarify that the requested supplier does not supply that category, and identify the store's registered supplier for those items from DATA (e.g. Dilli Dairy Distributors).
   2. Quantity Clarification: If the user did NOT specify how many units or packets to order, list the matching items along with their current in-stock quantities from DATA, and clearly ask the user what quantity they would like to order for each item before creating the purchase order.

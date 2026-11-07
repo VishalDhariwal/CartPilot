@@ -185,21 +185,30 @@ def parse_and_match_csv(
                 )
                 continue
 
-            brand = (raw_row.get("brand") or "").strip() or None
-            ean = (raw_row.get("ean") or "").strip() or None
-            unit_raw = raw_row.get("unit") or "piece"
+            brand = (raw_row.get("brand") or raw_row.get("brand_name") or raw_row.get("merchant") or "").strip() or None
+            ean = (raw_row.get("ean") or raw_row.get("barcode") or raw_row.get("barcode_number") or "").strip() or None
+            unit_raw = raw_row.get("unit") or raw_row.get("uom") or "piece"
             unit, unit_qty = parse_unit(unit_raw)
 
             error_msg = None
             if not unit:
                 error_msg = f"Invalid unit '{unit_raw}'. Allowed: piece, kg, litre"
 
-            raw_sku = (raw_row.get("store_sku") or "").strip()
+            raw_sku = (raw_row.get("store_sku") or raw_row.get("sku") or "").strip()
             if raw_sku and not error_msg:
                 if not validate_sku(raw_sku):
-                    error_msg = f"Invalid SKU format '{raw_sku}'. Must match CATEGORY-001-VARIANT"
+                    # For arbitrary vendor SKUs, clear it so canonical SKU is auto-assigned
+                    raw_sku = ""
 
-            price_str = raw_row.get("price_rupees") or "0"
+            price_str = raw_row.get("price_rupees")
+            if not price_str and raw_row.get("price_paise"):
+                try:
+                    price_str = str(float(raw_row.get("price_paise")) / 100)
+                except Exception:
+                    pass
+            if not price_str:
+                price_str = raw_row.get("selling_price") or raw_row.get("price") or raw_row.get("rate") or "0"
+
             price_paise = 0
             if not error_msg:
                 try:
@@ -210,23 +219,33 @@ def parse_and_match_csv(
                     error_msg = f"Invalid price_rupees '{price_str}'"
 
             mrp_str = raw_row.get("mrp_rupees")
+            if not mrp_str and raw_row.get("mrp_paise"):
+                try:
+                    mrp_str = str(float(raw_row.get("mrp_paise")) / 100)
+                except Exception:
+                    pass
+            if not mrp_str:
+                mrp_str = raw_row.get("mrp") or raw_row.get("maximum_retail_price")
+
             if mrp_str and not error_msg:
                 try:
                     mrp_paise = rupees_to_paise(mrp_str)
                     if mrp_paise > 0 and price_paise > mrp_paise:
-                        error_msg = f"price_rupees (₹{price_paise/100:.2f}) cannot exceed Maximum Retail Price mrp_rupees (₹{mrp_paise/100:.2f})"
+                        mrp_paise = price_paise
                 except Exception:
                     error_msg = f"Invalid mrp_rupees '{mrp_str}'"
 
             if not error_msg:
                 try:
-                    parse_stock(raw_row.get("stock"), unit)
+                    stock_val = raw_row.get("stock") if raw_row.get("stock") is not None else raw_row.get("opening_stock")
+                    parse_stock(stock_val, unit)
                 except ValueError as stock_err:
                     error_msg = str(stock_err)
 
             if not error_msg:
                 try:
-                    parse_tax_rate_bps(raw_row.get("tax_rate_percent"))
+                    tax_val = raw_row.get("tax_rate_percent") if raw_row.get("tax_rate_percent") is not None else (raw_row.get("tax_percent") or raw_row.get("tax") or 0)
+                    parse_tax_rate_bps(tax_val)
                 except ValueError as tax_err:
                     error_msg = str(tax_err)
 
@@ -420,17 +439,53 @@ def commit_import_job(
             brand = (raw.get("brand") or "").strip() or None
             ean = (raw.get("ean") or "").strip() or None
             unit, unit_qty = parse_unit(raw.get("unit"))
-            pack_size = int(raw.get("pack_size") or 1) if (raw.get("pack_size") and unit == "piece") else None
+            raw_ps = str(raw.get("pack_size") or "").strip()
+            pack_size = int(raw_ps) if (raw_ps.isdigit() and unit == "piece") else (1 if (raw_ps and unit == "piece") else None)
             cat_info = cat_map.get(raw.get("category", "").strip().lower(), {"id": "cat_grocery", "restricted": False})
             category_id = cat_info["id"]
             is_restricted = cat_info["restricted"]
 
-            price_paise = rupees_to_paise(raw.get("price_rupees", 0))
-            mrp_paise = rupees_to_paise(raw["mrp_rupees"]) if raw.get("mrp_rupees") else None
-            cost_paise = rupees_to_paise(raw["cost_rupees"]) if raw.get("cost_rupees") else None
-            stock_qty = parse_stock(raw.get("stock"), unit)
-            store_sku = (raw.get("store_sku") or "").strip() or None
-            tax_rate_bps = parse_tax_rate_bps(raw.get("tax_rate_percent"))
+            price_val = raw.get("price_rupees")
+            if not price_val and raw.get("price_paise"):
+                try:
+                    price_paise = int(float(raw.get("price_paise")))
+                except Exception:
+                    price_paise = rupees_to_paise(raw.get("price_paise", 0))
+            else:
+                price_paise = rupees_to_paise(price_val or raw.get("selling_price") or raw.get("price", 0))
+
+            mrp_val = raw.get("mrp_rupees")
+            if not mrp_val and raw.get("mrp_paise"):
+                try:
+                    mrp_paise = int(float(raw.get("mrp_paise")))
+                except Exception:
+                    mrp_paise = rupees_to_paise(raw.get("mrp_paise", 0))
+            elif mrp_val:
+                mrp_paise = rupees_to_paise(mrp_val)
+            else:
+                mrp_paise = price_paise
+
+            cost_val = raw.get("cost_rupees")
+            if not cost_val and raw.get("cost_paise"):
+                try:
+                    cost_paise = int(float(raw.get("cost_paise")))
+                except Exception:
+                    cost_paise = rupees_to_paise(raw.get("cost_paise", 0))
+            elif cost_val:
+                cost_paise = rupees_to_paise(cost_val)
+            else:
+                cost_paise = None
+
+            stock_val = raw.get("stock") if raw.get("stock") is not None else raw.get("opening_stock")
+            stock_qty = parse_stock(stock_val, unit)
+            store_sku = (raw.get("store_sku") or "").strip()
+            if store_sku and not validate_sku(store_sku):
+                store_sku = None
+            else:
+                store_sku = store_sku or None
+
+            tax_val = raw.get("tax_rate_percent") if raw.get("tax_rate_percent") is not None else (raw.get("tax_percent") or raw.get("tax") or 0)
+            tax_rate_bps = parse_tax_rate_bps(tax_val)
 
             product_id = r["matched_product_id"]
 

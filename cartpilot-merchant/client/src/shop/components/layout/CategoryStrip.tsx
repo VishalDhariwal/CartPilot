@@ -12,17 +12,17 @@ import type { CategoryItem } from "../../api/types";
 export function CategoryStrip() {
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [location] = useLocation();
-  const { location: custLoc } = useCustomerLocation();
+  const { location: custLoc, isDefaultLocation } = useCustomerLocation();
 
   useEffect(() => {
     let alive = true;
-    getCategories({ lat: custLoc.lat, lng: custLoc.lng })
+    getCategories(isDefaultLocation ? {} : { lat: custLoc.lat, lng: custLoc.lng })
       .then((res) => alive && setCategories(res.categories || []))
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [custLoc.lat, custLoc.lng]);
+  }, [isDefaultLocation, custLoc.lat, custLoc.lng]);
 
   const onAllItems = location === "/search" && !window.location.search.includes("category=");
 

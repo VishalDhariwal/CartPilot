@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo } from "react";
 import { platformApi } from "@/lib/api/platform";
+import { setActiveStoreId } from "@/lib/activeStore";
 import {
   CustomerSession,
   StaffSession,
@@ -142,7 +143,10 @@ export function useStaffAuth() {
     return loadStaffSession(current.token);
   }, []);
 
-  const logout = useCallback(() => setStaffSession(null), []);
+  const logout = useCallback(() => {
+    setStaffSession(null);
+    setActiveStoreId("");
+  }, []);
 
   return {
     staff: session?.user ?? null,

@@ -4,6 +4,7 @@ import time
 import zoneinfo
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
+from psycopg2.extras import RealDictCursor
 
 from cartpilot_common.errors import NotFoundError
 
@@ -181,7 +182,7 @@ def list_nearby_stores(
 
     where_sql = " AND ".join(where_clauses)
 
-    with conn.cursor() as cur:
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
             f"""
             SELECT
@@ -240,6 +241,47 @@ def list_nearby_stores(
             "rating_avg": float(s["rating_avg"]) if s.get("rating_avg") is not None else None,
             "rating_count": int(s.get("rating_count") or 0),
         })
+
+    # If strict distance radius eliminated all stores, show all live stores sorted by distance
+    if not results and rows:
+        for s in rows:
+            store_lat = float(s["lat"]) if s.get("lat") is not None else None
+            store_lng = float(s["lng"]) if s.get("lng") is not None else None
+            distance_km = None
+            if lat is not None and lng is not None and store_lat is not None and store_lng is not None:
+                distance_km = haversine_distance_km(lat, lng, store_lat, store_lng)
+
+            modes = s.get("fulfillment_modes")
+            if isinstance(modes, str):
+                try:
+                    modes = json.loads(modes)
+                except Exception:
+                    modes = ["pickup"]
+            elif not isinstance(modes, list):
+                modes = ["pickup"]
+
+            deliv_radius = float(s["delivery_radius_km"]) if s.get("delivery_radius_km") is not None else None
+            modes, delivery_fee_paise = _delivery_terms(modes, deliv_radius, store_lat, store_lng, s.get("delivery_fee_paise"))
+            min_order_paise = int(s.get("min_order_paise") or 0)
+            is_open, hours_status = is_open_at(s.get("opening_hours"), s.get("timezone", "Asia/Kolkata"))
+
+            results.append({
+                "id": s["id"],
+                "slug": s["slug"],
+                "name": s["name"],
+                "address": f"{s['address_line']}, {s['city']}, {s['state']} {s['pincode']}",
+                "lat": store_lat,
+                "lng": store_lng,
+                "distance_km": distance_km,
+                "is_open": is_open,
+                "hours_status": hours_status,
+                "fulfillment_modes": modes,
+                "delivery_radius_km": deliv_radius,
+                "delivery_fee_paise": delivery_fee_paise,
+                "min_order_paise": min_order_paise,
+                "rating_avg": float(s["rating_avg"]) if s.get("rating_avg") is not None else None,
+                "rating_count": int(s.get("rating_count") or 0),
+            })
 
     # Sort stores: open stores first, then by distance (if provided), then by name
     results.sort(

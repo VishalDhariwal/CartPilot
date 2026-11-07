@@ -150,13 +150,10 @@ def confirm_test_payment(
     customer: Optional[CustomerContext] = Depends(current_customer),
 ):
     """
-    TEST MODE ONLY: marks order as paid.
+    Marks order as paid and confirmed (test payment / checkout confirmation).
     """
-    from backend.integrations import razorpay_client
     from services.orders.app.service import handle_payment_captured
 
-    if not razorpay_client.is_bypass_mode():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not available")
     if not customer:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Login required")
 

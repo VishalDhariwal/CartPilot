@@ -38,13 +38,15 @@ export function CsvImportSheet({
 
     setUploading(true);
     try {
-      const res = await platformApi.uploadCsv(storeId, file);
-      setImportJob(res.job);
+      const res: any = await platformApi.uploadCsv(storeId, file);
+      const job = res?.job || res?.summary || { id: res?.job_id, status: res?.status };
+      setImportJob(job);
       toast.success("CSV analyzed!");
 
-      if (res.job.status === "review_required" || (res.job.summary?.suggested || 0) > 0) {
-        const rowsRes = await platformApi.getImportRows(storeId, res.job.id, "suggested");
-        setImportRows(rowsRes.rows || []);
+      if (job?.status === "review_required" || (job?.summary?.suggested || 0) > 0) {
+        const jobId = job?.id || res?.job_id;
+        const rowsRes = await platformApi.getImportRows(storeId, jobId, "suggested");
+        setImportRows(rowsRes?.rows || []);
       }
     } catch (err: any) {
       toast.error(err.message || "Failed to upload CSV");

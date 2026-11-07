@@ -11,7 +11,6 @@ import {
   Globe,
   Users,
   Settings,
-  Wand2,
   ExternalLink,
   LogOut,
   Sparkles,
@@ -90,7 +89,6 @@ export const SECONDARY_NAV_ITEMS: NavItem[] = [
   { label: "Online shop", path: "/store-admin/online-shop", icon: Globe, badgeKey: "onlinePaused", minRole: "manager" },
   { label: "Staff", path: "/store-admin/staff", icon: Users, minRole: "manager" },
   { label: "Settings", path: "/store-admin/settings", icon: Settings, minRole: "owner" },
-  { label: "Setup wizard", path: "/store-admin/onboarding", icon: Wand2, minRole: "owner" },
 ];
 
 export const ALL_ADMIN_NAV_ITEMS = [...MAIN_NAV_ITEMS, ...SECONDARY_NAV_ITEMS];
@@ -110,7 +108,6 @@ export const MORE_NAV_ITEMS: NavItem[] = [
   { label: "Online shop", path: "/store-admin/online-shop", icon: Globe, badgeKey: "onlinePaused", minRole: "manager" },
   { label: "Staff", path: "/store-admin/staff", icon: Users, minRole: "manager" },
   { label: "Settings", path: "/store-admin/settings", icon: Settings, minRole: "owner" },
-  { label: "Setup wizard", path: "/store-admin/onboarding", icon: Wand2, minRole: "owner" },
 ];
 
 function SidebarToggle({ collapsed, onClick }: { collapsed: boolean; onClick: () => void }) {
@@ -177,10 +174,72 @@ export function RequireStoreRole({ path, children }: { path: string; children: R
   );
 }
 
+function OnboardingShell({ children }: { children: React.ReactNode }) {
+  const [, setLocation] = useLocation();
+  const { staff: user, logout: staffLogout } = useStaffAuth();
+
+  const logout = () => {
+    staffLogout();
+    setLocation("/auth");
+  };
+
+  return (
+    <InsideAdminLayout.Provider value={true}>
+      <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
+        {/* Focused Top Header */}
+        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between shrink-0 sticky top-0 z-30 shadow-2xs">
+          <div className="flex items-center gap-3">
+            <span className="w-9 h-9 rounded-xl bg-teal-800 text-white grid place-items-center font-display font-extrabold text-sm shadow-xs">
+              CP
+            </span>
+            <div>
+              <span className="font-display font-bold text-slate-900 text-base leading-tight block">
+                CartPilot
+              </span>
+              <span className="text-[11px] text-teal-700 font-semibold uppercase tracking-wider block">
+                Store Setup & Launch
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {user && (
+              <span className="hidden sm:inline-flex text-xs text-slate-500 font-medium">
+                Signed in as <strong className="ml-1 text-slate-800 font-semibold">{user.name || user.email}</strong>
+              </span>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={logout}
+              className="text-xs text-slate-500 hover:text-rose-600 gap-1.5"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign out</span>
+            </Button>
+          </div>
+        </header>
+
+        {/* Main Onboarding Container */}
+        <main className="flex-1 py-8 px-4 sm:px-6 lg:px-8 max-w-4xl mx-auto w-full">
+          {children}
+        </main>
+      </div>
+    </InsideAdminLayout.Provider>
+  );
+}
+
 export default function StoreAdminLayout({ children }: StoreAdminLayoutProps) {
   const nested = useContext(InsideAdminLayout);
   if (nested) return <>{children}</>;
   const activeStoreId = useActiveStoreId();
+  const [location] = useLocation();
+  const isOnboarding = location.startsWith("/store-admin/onboarding");
+
+  if (isOnboarding) {
+    return <OnboardingShell>{children}</OnboardingShell>;
+  }
+
   return (
     <OrderInboxProvider storeId={activeStoreId}>
       <AdminShell>{children}</AdminShell>
@@ -285,6 +344,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
     if (saved && !stores.some((s) => s.id === saved)) {
       if (refreshedFor.current === saved) {
         if (stores.length > 0) setActiveStoreId(stores[0].id);
+        else setActiveStoreId("");
         return;
       }
       refreshedFor.current = saved;
@@ -295,7 +355,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
   }, [stores, refresh]);
 
   const loadExtraCounts = useCallback(async () => {
-    if (!activeStoreId) return;
+    if (!activeStoreId || location.startsWith("/store-admin/onboarding")) return;
     try {
       const todayData = await platformApi.getToday(activeStoreId);
       setExtraCounts({
@@ -306,7 +366,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
-  }, [activeStoreId]);
+  }, [activeStoreId, location]);
 
   useEffect(() => {
     loadExtraCounts();
@@ -314,16 +374,28 @@ function AdminShell({ children }: { children: React.ReactNode }) {
     return () => clearInterval(t);
   }, [loadExtraCounts, location]);
 
+  useEffect(() => setMobileNavOpen(false), [location]);
 
   const activeStore = stores.find((s) => s.id === activeStoreId);
   const role = activeStore?.role;
+
+  // Onboarding gate: For all new / future stores, require setup to be completed before using the app.
+  // Stores that are not live yet (or users with no store yet) must complete onboarding first.
+  useEffect(() => {
+    if (!location.startsWith("/store-admin/onboarding")) {
+      if (stores.length === 0) {
+        setLocation("/store-admin/onboarding");
+      } else if (activeStore && activeStore.status !== "live") {
+        setLocation("/store-admin/onboarding");
+      }
+    }
+  }, [stores, activeStore, location, setLocation]);
 
   const logout = () => {
     staffLogout();
     setLocation("/auth");
   };
 
-  useEffect(() => setMobileNavOpen(false), [location]);
   const isPosPage = location === "/store-admin/pos";
   const isAskPage = location.startsWith("/store-admin/ask");
   const currentNavLabel =

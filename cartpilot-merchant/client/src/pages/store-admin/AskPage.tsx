@@ -19,6 +19,7 @@ import {
   ArrowRight,
   SquarePen,
   Truck,
+  Code2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { platformApi } from "@/lib/api/platform";
@@ -294,7 +295,7 @@ export default function AskPage() {
             answer: {
               ...t.answer,
               text: note || t.answer?.text,
-              big_value: `₹${updatedAction.new_price_rupees.toFixed(2)}`,
+              big_value: updatedAction.new_price_rupees != null ? `₹${updatedAction.new_price_rupees.toFixed(2)}` : t.answer?.big_value,
             },
           };
         }
@@ -1484,6 +1485,7 @@ function TurnView({
   onActionExecuted: (updatedAction: TurnAction, note?: string) => void;
 }) {
   const [showDetails, setShowDetails] = useState(false);
+  const [showSql, setShowSql] = useState(false);
   const [helpful, setHelpful] = useState<boolean | null>(turn.helpful ?? null);
 
   const sendFeedback = async (v: boolean) => {
@@ -1657,28 +1659,50 @@ function TurnView({
           </div>
 
           {showDetails && details && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs text-slate-600">
-              {turn.how?.plan && <p>{turn.how.plan}</p>}
-              <p className="text-slate-400">
-                {turn.how?.row_count ?? 0} row{turn.how?.row_count === 1 ? "" : "s"}
-                {typeof turn.how?.duration_ms === "number" ? ` · ${turn.how.duration_ms} ms` : ""}
-              </p>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5 text-xs text-slate-600">
+              {turn.how?.plan && (
+                <p className="font-medium text-slate-800 leading-relaxed">{turn.how.plan}</p>
+              )}
+              <div className="flex items-center gap-2 text-slate-500 text-[11.5px]">
+                {turn.how?.row_count === 0 ? (
+                  <span className="font-medium text-slate-600">No matching records</span>
+                ) : (
+                  <span>
+                    {turn.how?.row_count ?? 0} result{(turn.how?.row_count ?? 0) === 1 ? "" : "s"}
+                    {turn.how?.truncated ? " (truncated at 200)" : ""}
+                  </span>
+                )}
+                {typeof turn.how?.duration_ms === "number" ? <span>· {turn.how.duration_ms} ms</span> : null}
+              </div>
               {canSeeSql && turn.how?.sql && (
-                <div className="relative">
-                  <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-slate-700 bg-white border border-slate-200 rounded-lg p-2.5 pr-9">
-                    {turn.how.sql}
-                  </pre>
+                <div className="pt-1.5 border-t border-slate-200/80">
                   <button
                     type="button"
-                    title="Copy SQL"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(turn.how?.sql || "");
-                      toast.success("Copied");
-                    }}
-                    className="absolute top-1.5 right-1.5 w-6 h-6 rounded grid place-items-center text-slate-400 hover:text-slate-700 bg-slate-50 border border-slate-200"
+                    onClick={() => setShowSql((s) => !s)}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-700 hover:text-teal-800 transition-colors cursor-pointer"
                   >
-                    <Copy className="w-3.5 h-3.5" />
+                    <Code2 className="w-3.5 h-3.5" />
+                    <span>{showSql ? "Hide SQL query" : "View technical SQL query"}</span>
+                    <ChevronDown className={`w-3 h-3 transition-transform ${showSql ? "rotate-180" : ""}`} />
                   </button>
+                  {showSql && (
+                    <div className="relative mt-2">
+                      <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-slate-700 bg-white border border-slate-200 rounded-lg p-2.5 pr-9">
+                        {turn.how.sql}
+                      </pre>
+                      <button
+                        type="button"
+                        title="Copy SQL"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(turn.how?.sql || "");
+                          toast.success("Copied");
+                        }}
+                        className="absolute top-1.5 right-1.5 w-6 h-6 rounded grid place-items-center text-slate-400 hover:text-slate-700 bg-slate-50 border border-slate-200 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

@@ -401,6 +401,8 @@ services:
       - CP_SERVICE_ROLE=svc_orders
       - DATABASE_URL=postgresql://svc_orders:svc_orders_secret_pass@db:5432/cartpilot
       - DATABASE_ORDERS_URL=postgresql://svc_orders:svc_orders_secret_pass@db:5432/cartpilot
+      - DATABASE_CUSTOMER_URL=postgresql://cp_customer:cp_customer_secret_pass@db:5432/cartpilot
+      - DATABASE_INVENTORY_URL=postgresql://svc_inventory:svc_inventory_secret_pass@db:5432/cartpilot
       - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
       - REDIS_URL=redis://redis:6379/0
       - INVENTORY_SERVICE_URL=http://inventory:8006

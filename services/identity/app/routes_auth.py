@@ -8,6 +8,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 from cartpilot_common.errors import ConflictError, ForbiddenError, NotFoundError, PlatformError, UnauthorizedError
 from cartpilot_common.ids import new_id
+from cartpilot_common.outbox import emit
 from .auth import (
     CustomerContext,
     StaffContext,
@@ -100,25 +101,6 @@ def staff_signup(req: StaffSignupRequest):
                 res = cur.fetchone()["res"]
                 tenant_row = res["tenant"]
                 user_row = res["user"]
-
-                # Emit tenant.created event to identity.outbox
-                emit(
-                    conn,
-                    aggregate_type="tenant",
-                    aggregate_id=tenant_id,
-                    event_type="tenant.created",
-                    payload={
-                        "event_id": new_id("evt"),
-                        "event_type": "tenant.created",
-                        "event_version": 1,
-                        "occurred_at": datetime.utcnow().isoformat() + "Z",
-                        "tenant_id": tenant_id,
-                        "key": tenant_id,
-                        "business_name": biz_name,
-                        "owner_user_id": user_id,
-                    },
-                    schema="identity",
-                )
             except Exception as e:
                 if "already exists" in str(e):
                     raise ConflictError("An account with this email already exists", code="EMAIL_ALREADY_EXISTS")

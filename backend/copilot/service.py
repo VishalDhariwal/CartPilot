@@ -61,11 +61,38 @@ class Step1IntentOrSchema(BaseModel):
 class Step2SQLOutput(BaseModel):
     reasoning: str = Field(default="", description="Brief calculation and date filter logic")
     sql: str = Field(description="PostgreSQL SELECT query using ONLY the columns from the retrieved schema")
-    plan: str = Field(description="One short human sentence explaining what was queried")
+    plan: str = Field(description="One short human sentence explaining what was queried in plain business language for the store owner (NEVER put SQL code, numbered query steps, or table names)")
     columns: List[ColumnSpec] = Field(default_factory=list, description="Output column specifications in SELECT order")
     chart: ChartHint = Field(default_factory=ChartHint)
     follow_ups: List[str] = Field(default_factory=list, description="2-3 short follow up questions")
     language: str = Field(default="en")
+
+
+def _clean_human_plan(plan: Optional[str], question: str) -> str:
+    """Ensure plan shown to merchants is human-friendly and free of developer/SQL pseudocode."""
+    if not plan or not plan.strip():
+        return f"Looked up records for: {question}."
+    p = plan.strip()
+    has_numbered_steps = bool(re.search(r"^\s*1[\.\)]\s+", p) or re.search(r"\n\s*2[\.\)]\s+", p))
+    has_sql_leak = any(k in p.lower() for k in ("copilot.", "select ", "where ", "group by", "order by", "is_active", "limit ", "view to"))
+    if has_numbered_steps or has_sql_leak:
+        matches = list(re.finditer(r"\bto\s+(find|retrieve|look\s*up|identify|show)\s+([^,\.\(\)\n]+)", p, flags=re.IGNORECASE))
+        if matches:
+            best_match = matches[-1]
+            q_words = set(re.findall(r"\w+", question.lower())) - {"what", "which", "who", "how", "many", "the", "is", "are", "in", "of", "for", "to"}
+            for m in matches:
+                target_words = set(re.findall(r"\w+", m.group(2).lower()))
+                if len(q_words & target_words) >= 1:
+                    best_match = m
+                    break
+            verb = best_match.group(1).lower()
+            verb_map = {"find": "Found", "retrieve": "Retrieved", "look up": "Looked up", "identify": "Identified", "show": "Looked up"}
+            past_verb = verb_map.get(verb, "Looked up")
+            target = best_match.group(2).strip()
+            target = re.sub(r"\s+(?:where|with)\s+[a-z_]+\s*=.*$", "", target, flags=re.IGNORECASE).strip()
+            return f"{past_verb} {target}."
+        return f"Looked up information to answer: \"{question}\"."
+    return p
 
 
 def tool_get_exact_schema(view_names: List[str], role: str = "owner", staff_can_see_money: bool = True) -> str:
@@ -561,6 +588,19 @@ Strict Rules:
      Example:
      SELECT item_name, brand, in_stock_qty, cost_price_rupees, counter_price_rupees, preferred_supplier FROM copilot.items WHERE item_name ILIKE '%milk%' ORDER BY in_stock_qty ASC LIMIT 10;
 
+9. Unsold / Slow-Moving Items (e.g. 'haven\'t sold in 30 days', 'not sold in N days', 'dead stock'):
+   - Items that have NEVER been sold have last_sold_at IS NULL and days_since_last_sale IS NULL.
+   - When asked for items not sold in the last N days (or 30 days), you MUST include items that never sold:
+     `WHERE is_active = TRUE AND (days_since_last_sale >= 30 OR days_since_last_sale IS NULL)`
+   - Order with oldest / never-sold first:
+     `ORDER BY days_since_last_sale DESC NULLS FIRST` or `ORDER BY COALESCE(days_since_last_sale, 99999) DESC`
+   - Example:
+     `SELECT item_sku, item_name, category, in_stock_qty, last_sold_at, days_since_last_sale FROM copilot.items WHERE is_active = TRUE AND (days_since_last_sale >= 30 OR days_since_last_sale IS NULL) ORDER BY days_since_last_sale DESC NULLS FIRST;`
+
+10. Plan formatting for store owners:
+    - Write ONE short, friendly sentence explaining what you checked in plain business language (e.g. 'Looked up active items with no sales in the past 30 days.').
+    - NEVER write numbered technical steps ('1. Query...', '2. Filter...'), SQL clauses, view names ('copilot.items'), or code in the plan.
+
 Shop context:
 {calendar_block}
 {grounding_block}
@@ -600,6 +640,7 @@ Shop context:
                 clean_sql = re.sub(r"\n?```$", "", clean_sql).strip()
             sql_out.plan = f"Looked up information for '{clean_q}'."
         sql_out.sql = clean_sql
+        sql_out.plan = _clean_human_plan(sql_out.plan, clean_q)
 
         # AST Validation check
         try:
@@ -634,6 +675,17 @@ Shop context:
                 )
                 continue
 
+        # Check C: Unsold query missing NULL check for never-sold items
+        if any(w in clean_q_lower for w in ("unsold", "haven't sold", "haven't been sold", "not sold", "bika nahi", "nahi bika")) and "copilot.items" in validated.sql:
+            if "DAYS_SINCE_LAST_SALE" in sql_upper and "IS NULL" not in sql_upper:
+                last_error = "unsold query missing NULL check for never-sold items"
+                feedback = (
+                    "Items that have NEVER been sold have `days_since_last_sale IS NULL`. "
+                    "When filtering for items not sold in N days, you MUST include never-sold items using: "
+                    "`(days_since_last_sale >= N OR days_since_last_sale IS NULL)` and `is_active = TRUE`."
+                )
+                continue
+
         # PostgreSQL Execution check
         exec_result = execute_copilot_query(
             sql=validated.sql,
@@ -646,6 +698,22 @@ Shop context:
             last_error = f"{exec_result.error_code}: {exec_result.error}"
             feedback = f"PostgreSQL returned an error executing this SQL:\nSQL: {validated.sql}\nError: {exec_result.error}\nFix the SQL so that it executes cleanly on the database."
             continue
+
+        # Automatic relaxation for unsold queries if 0 rows returned due to missing NULL check
+        if exec_result.row_count == 0 and "copilot.items" in validated.sql and "days_since_last_sale >=" in validated.sql.lower() and "is null" not in validated.sql.lower():
+            relaxed_sql = re.sub(
+                r"(days_since_last_sale\s*>=\s*\d+)",
+                r"(\1 OR days_since_last_sale IS NULL)",
+                validated.sql,
+                flags=re.IGNORECASE,
+            )
+            try:
+                rx_valid = validate_query(relaxed_sql, role=role, staff_can_see_money=staff_can_see_money)
+                rx_res = execute_copilot_query(sql=rx_valid.sql, store_id=store_id, tenant_id=tenant_id, tz_name=timezone_name)
+                if not rx_res.error and rx_res.row_count > 0:
+                    validated, exec_result = rx_valid, rx_res
+            except Exception:
+                pass
 
         # Fuzzy name fallback if 0 rows found
         if exec_result.row_count == 0 and mentions_names(validated.sql):

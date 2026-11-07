@@ -178,10 +178,42 @@ def unsupported_numbers(text: str, allowed: Set[float]) -> List[str]:
 
 # --------------------------------------------------------------------------- answer
 
-def _fallback_text(rows: List[Dict[str, str]], cols: List[Dict[str, Any]], plan: str, language: str, total: int) -> str:
+def _fallback_text(
+    rows: List[Dict[str, str]],
+    cols: List[Dict[str, Any]],
+    question: str,
+    plan: str,
+    language: str,
+    total: int,
+) -> str:
     hi = language in ("hi-latn", "hi")
     if not rows:
-        return ("Is sawaal ke liye koi data nahi mila." if hi else "Nothing found for this.") + (f" ({plan})" if plan else "")
+        q_lower = (question or "").lower()
+        if any(w in q_lower for w in ("unsold", "haven't sold", "haven't been sold", "not sold", "bika nahi", "nahi bika")):
+            return (
+                "Aapke sabhi active items pichle samay mein bike hain — koi unsold item nahi mila."
+                if hi
+                else "All active items have recorded sales in this period — no unsold items were found."
+            )
+        if any(w in q_lower for w in ("low stock", "running low", "kam stock", "khatam", "reorder")):
+            return (
+                "Filhal koi bhi item low stock ya khatam nahi hai."
+                if hi
+                else "No items are currently running low or out of stock."
+            )
+        if any(w in q_lower for w in ("expir", "purana")):
+            return (
+                "Is samay mein koi bhi item expire nahi ho raha hai."
+                if hi
+                else "No items are expiring within this period."
+            )
+        if any(w in q_lower for w in ("due", "baki", "udhaar", "owe")):
+            return "Koi pending dues nahi hain." if hi else "No pending supplier dues found."
+        return (
+            "Is sawaal ke liye aapki shop ke data mein koi record nahi mila."
+            if hi
+            else "No matching records found in your shop data for this request."
+        )
     if total == 1:
         parts = [f"{c['label']}: {rows[0][c['name']]}" for c in cols if rows[0].get(c["name"]) not in (None, "—")][:5]
         return "; ".join(parts) + "."
@@ -238,7 +270,7 @@ def build_answer(
     sample = formatted[:MAX_ROWS_FOR_ANSWER]
     data_lines = (
         "\n".join("- " + " | ".join(f"{c['label']}: {fr[c['name']]}" for c in cols) for fr in sample)
-        if sample else "(no rows)"
+        if sample else "(no rows matching query)"
     )
     prompt = (
         f"QUESTION: {question}\nPLAN: {plan}\nLANGUAGE: {language}\n"
@@ -250,25 +282,23 @@ def build_answer(
     summary_rejected = False
     text: Optional[str] = None
     headline_col: Optional[str] = None
-    if not sample:
-        text = _fallback_text(formatted, cols, plan, language, len(rows))
-    else:
-        for attempt in range(2):
-            try:
-                out: AnswerOutput = generate_structured(prompt=prompt, schema=AnswerOutput, system_prompt=ANSWER_SYSTEM_PROMPT)
-            except Exception:
-                break
-            bad = unsupported_numbers(out.text or "", allowed)
-            if out.text and not bad:
-                text, headline_col = out.text.strip(), out.headline_column
-                break
-            summary_rejected = True
-            prompt += (
-                f"\n\nYour last answer used numbers that are not in DATA: {', '.join(bad)}. "
-                "Rewrite it using only numbers exactly as they appear in DATA."
-            )
-        if not text:
-            text = _fallback_text(formatted, cols, plan, language, len(rows))
+
+    for attempt in range(2):
+        try:
+            out: AnswerOutput = generate_structured(prompt=prompt, schema=AnswerOutput, system_prompt=ANSWER_SYSTEM_PROMPT)
+        except Exception:
+            break
+        bad = unsupported_numbers(out.text or "", allowed)
+        if out.text and not bad:
+            text, headline_col = out.text.strip(), out.headline_column
+            break
+        summary_rejected = True
+        prompt += (
+            f"\n\nYour last answer used numbers that are not in DATA: {', '.join(bad)}. "
+            "Rewrite it using only numbers exactly as they appear in DATA."
+        )
+    if not text:
+        text = _fallback_text(formatted, cols, question, plan, language, len(rows))
 
     # ---- headline value for single-row answers
     big_value = None

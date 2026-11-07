@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { Loader2 } from "lucide-react";
 import { useStaffAuth } from "../contexts/AuthContext";
+import { setActiveStoreId } from "@/lib/activeStore";
 
 /**
  * Store management sign-in (owners, managers, staff) and business sign-up.
@@ -28,8 +29,9 @@ export default function Auth() {
     try {
       if (mode === "login") {
         const session = await login(email.trim(), password);
-        // No store yet (e.g. a new owner who left setup halfway) -> continue setup.
-        setLocation(session.stores.length ? "/store-admin" : "/store-admin/onboarding");
+        // If they have a live store (like Rajesh), go to dashboard; if setup is incomplete, continue onboarding.
+        const hasLiveStore = session.stores.some((s) => s.status === "live");
+        setLocation(hasLiveStore ? "/store-admin" : "/store-admin/onboarding");
       } else {
         await signup({
           name: name.trim(),
@@ -39,6 +41,7 @@ export default function Auth() {
           business_name: business.trim(),
           gstin: gstin.trim() || undefined,
         });
+        setActiveStoreId("");
         setLocation("/store-admin/onboarding");
       }
     } catch (err: any) {

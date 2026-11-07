@@ -256,7 +256,7 @@ http:
     # 12. Legacy Demo Single-Merchant Router (Spec 16 §2.1 & Track 6)
     # Active only when running with --with-legacy
     legacy-demo-router:
-      rule: "PathPrefix(`/checkout`) || PathPrefix(`/api/checkout`) || PathPrefix(`/resolution`) || PathPrefix(`/recovery`) || PathPrefix(`/api/console`) || PathPrefix(`/api/growth`) || PathPrefix(`/api/catalog`) || PathPrefix(`/catalog`) || PathPrefix(`/api/cart-status`) || PathPrefix(`/cart-status`) || PathPrefix(`/api/upsell-stats`) || PathPrefix(`/api/recommendations`) || PathPrefix(`/api/dashboard`) || PathPrefix(`/api/audit`) || PathPrefix(`/audit`) || PathPrefix(`/api/policy`) || PathPrefix(`/api/chat`)"
+      rule: "PathPrefix(`/api/checkout`) || PathPrefix(`/resolution`) || PathPrefix(`/recovery`) || PathPrefix(`/api/console`) || PathPrefix(`/api/growth`) || PathPrefix(`/api/catalog`) || PathPrefix(`/api/cart-status`) || PathPrefix(`/cart-status`) || PathPrefix(`/api/upsell-stats`) || PathPrefix(`/api/recommendations`) || PathPrefix(`/api/dashboard`) || PathPrefix(`/api/audit`) || PathPrefix(`/audit`) || PathPrefix(`/api/policy`) || PathPrefix(`/api/chat`)"
       entryPoints:
         - "web"
       service: "legacy-svc"

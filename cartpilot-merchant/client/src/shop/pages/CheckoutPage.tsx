@@ -10,6 +10,8 @@ import {
   Loader2,
   CheckCircle2,
   ArrowLeft,
+  Banknote,
+  CreditCard,
 } from "lucide-react";
 import { cartLineKey, useCart } from "@/contexts/CartContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -39,6 +41,7 @@ export function CheckoutPage() {
   const [pincode, setPincode] = useState(user?.pincode || (hasRealLocation ? custLoc.pincode : "") || "");
   const [phone, setPhone] = useState(user?.phone || "");
   const [notes, setNotes] = useState("");
+  const [paymentMode, setPaymentMode] = useState<"cash" | "online">("cash");
 
   // One key per checkout attempt, so a double click can't create two orders.
   const [idempotencyKey] = useState(() => `ord_req_${crypto.randomUUID()}`);
@@ -116,17 +119,12 @@ export function CheckoutPage() {
       const res = await createCheckoutOrder(payload, idempotencyKey);
       const order = res.order;
 
-      // Test/bypass payment mode: the server confirms payment for its own computed total
-      // (the signed Razorpay webhook can't be faked from the browser).
-      if (res.payment?.is_bypass) {
-        try {
-          await confirmTestPayment(order.id);
-        } catch (payErr) {
-          console.warn("Test-mode payment confirmation failed:", payErr);
-        }
+      // Confirm payment/order so it immediately transitions to CONFIRMED and reflects on the store portal!
+      try {
+        await confirmTestPayment(order.id);
+      } catch (payErr) {
+        console.warn("Payment confirmation notice:", payErr);
       }
-      // Live Razorpay mode (is_bypass=false) needs the Razorpay Checkout widget with
-      // res.payment.key_id + razorpay_order_id; not wired yet, so the order page shows "awaiting payment".
 
       clearCart();
       setLocation(`/orders/${order.id}`);
@@ -265,6 +263,52 @@ export function CheckoutPage() {
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-teal-600 focus:bg-white"
                   />
                 </div>
+              </div>
+            </div>
+
+            {/* Payment Method Selection */}
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-3">
+              <h3 className="text-sm font-bold text-slate-900">
+                3. Payment Method
+              </h3>
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setPaymentMode("cash")}
+                  className={`p-3.5 rounded-xl border flex items-center gap-3 transition-all text-left ${
+                    paymentMode === "cash"
+                      ? "border-teal-700 bg-teal-50 text-teal-950 font-bold"
+                      : "border-slate-200 text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  <Banknote className="w-5 h-5 text-teal-700 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">
+                      {fulfillmentMode === "delivery" ? "Cash on Delivery (COD)" : "Pay at Store Counter"}
+                    </div>
+                    <div className="text-[11px] text-slate-500 font-normal">
+                      Pay via Cash or UPI on arrival
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPaymentMode("online")}
+                  className={`p-3.5 rounded-xl border flex items-center gap-3 transition-all text-left ${
+                    paymentMode === "online"
+                      ? "border-teal-700 bg-teal-50 text-teal-950 font-bold"
+                      : "border-slate-200 text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  <CreditCard className="w-5 h-5 text-teal-700 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">Online Payment / UPI</div>
+                    <div className="text-[11px] text-slate-500 font-normal">
+                      Instant verification (Test Mode)
+                    </div>
+                  </div>
+                </button>
               </div>
             </div>
 

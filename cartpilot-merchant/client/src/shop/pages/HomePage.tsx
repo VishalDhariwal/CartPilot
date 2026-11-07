@@ -34,9 +34,10 @@ export function HomePage() {
   // Stores + categories depend only on location
   useEffect(() => {
     let alive = true;
+    const locParams = isDefaultLocation ? {} : { lat: location.lat, lng: location.lng, radius_km: 25 };
     Promise.all([
-      getCategories({ lat: location.lat, lng: location.lng }),
-      getNearbyStores({ lat: location.lat, lng: location.lng, radius_km: 25 }),
+      getCategories(isDefaultLocation ? {} : { lat: location.lat, lng: location.lng }),
+      getNearbyStores(locParams),
     ])
       .then(([catRes, storeRes]) => {
         if (!alive) return;
@@ -47,7 +48,7 @@ export function HomePage() {
     return () => {
       alive = false;
     };
-  }, [location.lat, location.lng]);
+  }, [isDefaultLocation, location.lat, location.lng]);
 
   // Products depend on location, the store filter and the top categories
   const topCategories = useMemo(

@@ -69,10 +69,15 @@ export default function SalesPage() {
   const role = activeStore?.role;
   const isOwnerOrManager = hasRole(role, "manager");
 
-  // Time range filter: 'today', 'week' (7d), 'month' (30d), '90d'
-  const [salesRange, setSalesRange] = useState<"today" | "week" | "month" | "90d">("week");
+  // Time range filter: 'today', 'week' (7d), 'month' (30d), '90d', 'year' (365d)
+  const [salesRange, setSalesRange] = useState<"today" | "week" | "month" | "90d" | "year">("week");
   const [salesData, setSalesData] = useState<any>(null);
   const [loadingSales, setLoadingSales] = useState(false);
+
+  // Top 10 Items range filter: '7d' (7 days), '1m' (1 month), '3m' (3 months), '1y' (1 year)
+  const [topItemsRange, setTopItemsRange] = useState<"7d" | "1m" | "3m" | "1y">("7d");
+  const [topItemsData, setTopItemsData] = useState<any[]>([]);
+  const [loadingTopItems, setLoadingTopItems] = useState(false);
 
   // Line Graph Filter states
   const [chartMetric, setChartMetric] = useState<"net_sales" | "channels" | "payments" | "volume">("net_sales");
@@ -99,6 +104,8 @@ export default function SalesPage() {
         fromDate.setDate(now.getDate() - 30);
       } else if (salesRange === "90d") {
         fromDate.setDate(now.getDate() - 90);
+      } else if (salesRange === "year") {
+        fromDate.setDate(now.getDate() - 365);
       }
       const fromStr = fromDate.toISOString().slice(0, 10);
       const toStr = now.toISOString().slice(0, 10);
@@ -111,6 +118,34 @@ export default function SalesPage() {
       setLoadingSales(false);
     }
   }, [storeId, salesRange]);
+
+  // Load dedicated Top 10 Items by chosen range ('7d', '1m', '3m', '1y')
+  const loadTopItems = useCallback(async () => {
+    if (!storeId) return;
+    setLoadingTopItems(true);
+    try {
+      const now = new Date();
+      let fromDate = new Date();
+      if (topItemsRange === "7d") {
+        fromDate.setDate(now.getDate() - 7);
+      } else if (topItemsRange === "1m") {
+        fromDate.setDate(now.getDate() - 30);
+      } else if (topItemsRange === "3m") {
+        fromDate.setDate(now.getDate() - 90);
+      } else if (topItemsRange === "1y") {
+        fromDate.setDate(now.getDate() - 365);
+      }
+      const fromStr = fromDate.toISOString().slice(0, 10);
+      const toStr = now.toISOString().slice(0, 10);
+
+      const res = await platformApi.getMoneySales(storeId, fromStr, toStr);
+      setTopItemsData(res?.top_items || []);
+    } catch (err: any) {
+      console.error("Failed to load top items:", err);
+    } finally {
+      setLoadingTopItems(false);
+    }
+  }, [storeId, topItemsRange]);
 
   // Load Recent Sales / Bills from /api/stores/:id/pos/sales
   const loadRecentBills = useCallback(async () => {
@@ -130,6 +165,10 @@ export default function SalesPage() {
     loadSalesSummary();
     loadRecentBills();
   }, [loadSalesSummary, loadRecentBills]);
+
+  useEffect(() => {
+    loadTopItems();
+  }, [loadTopItems]);
 
   const handleExportCsv = () => {
     if (!storeId) return;
@@ -337,17 +376,21 @@ export default function SalesPage() {
   };
 
   // Top 10 Items processed for chart & rankings
+  const effectiveTopItems = topItemsData.length > 0 || loadingTopItems
+    ? topItemsData
+    : (topItemsRange === "7d" && salesRange === "week" ? (topItems || []) : topItemsData);
+
   const { processedTopItems, top10TotalRevenue } = useMemo(() => {
-    if (!topItems || topItems.length === 0) {
+    if (!effectiveTopItems || effectiveTopItems.length === 0) {
       return { processedTopItems: [], top10TotalRevenue: 0 };
     }
 
-    const totalRev = topItems.reduce((acc: number, it: any) => {
+    const totalRev = effectiveTopItems.reduce((acc: number, it: any) => {
       const rev = Number(it.revenue_paise ?? it.total_revenue_paise ?? 0);
       return acc + rev;
     }, 0);
 
-    const items = topItems.map((it: any, idx: number) => {
+    const items = effectiveTopItems.map((it: any, idx: number) => {
       const revenuePaise = Number(it.revenue_paise ?? it.total_revenue_paise ?? 0);
       const revenueRupees = Math.round(revenuePaise / 100);
       const qty = Number(it.qty ?? it.total_qty ?? 0);
@@ -368,7 +411,7 @@ export default function SalesPage() {
     });
 
     return { processedTopItems: items, top10TotalRevenue: totalRev };
-  }, [topItems]);
+  }, [effectiveTopItems]);
 
   const CustomTopItemTooltip = ({ active, payload }: any) => {
     if (!active || !payload || !payload.length) return null;
@@ -430,6 +473,9 @@ export default function SalesPage() {
               </SelectItem>
               <SelectItem value="90d" className="font-semibold text-xs py-2">
                 Last 90 Days
+              </SelectItem>
+              <SelectItem value="year" className="font-semibold text-xs py-2">
+                Last 1 Year
               </SelectItem>
             </SelectContent>
           </Select>
@@ -888,20 +934,60 @@ export default function SalesPage() {
               Top 10 Items by Revenue
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Visual revenue breakdown of the best-selling products · {salesRange === "today" ? "Today" : salesRange === "week" ? "Last 7 Days" : salesRange === "month" ? "Last 30 Days" : "Last 90 Days"}
+              Visual revenue breakdown of the best-selling products ·{" "}
+              {topItemsRange === "7d"
+                ? "Last 7 Days"
+                : topItemsRange === "1m"
+                ? "Last 1 Month"
+                : topItemsRange === "3m"
+                ? "Last 3 Months"
+                : "Last 1 Year"}
             </p>
           </div>
-          {processedTopItems.length > 0 && (
-            <div className="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 text-xs shrink-0">
-              <span className="text-slate-500 font-medium">Top 10 Total:</span>
-              <span className="font-extrabold font-mono text-slate-900 text-sm">
-                {rupees(top10TotalRevenue)}
-              </span>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {processedTopItems.length > 0 && (
+              <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 text-xs shrink-0">
+                <span className="text-slate-500 font-medium">Top 10 Total:</span>
+                <span className="font-extrabold font-mono text-slate-900 text-sm tabular-nums">
+                  {rupees(top10TotalRevenue)}
+                </span>
+              </div>
+            )}
+
+            {/* Filter buttons on the right side of the graph: 7 days, 1 month, 3 month, 1 year */}
+            <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/90 gap-0.5 text-xs font-semibold shadow-2xs">
+              {[
+                { key: "7d", label: "7 Days" },
+                { key: "1m", label: "1 Month" },
+                { key: "3m", label: "3 Months" },
+                { key: "1y", label: "1 Year" },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setTopItemsRange(tab.key as any)}
+                  className={`px-3 py-1.5 rounded-lg transition-all ${
+                    topItemsRange === tab.key
+                      ? "bg-white text-slate-900 shadow-xs font-bold"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
-          )}
+          </div>
         </div>
 
-        {processedTopItems.length === 0 ? (
+        {loadingTopItems ? (
+          <div className="py-16 text-center text-slate-400 text-xs">
+            <div className="flex items-center justify-center gap-2">
+              <div className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-slate-700 animate-spin" />
+              <span>Loading revenue breakdown…</span>
+            </div>
+          </div>
+        ) : processedTopItems.length === 0 ? (
           <div className="py-14 text-center text-slate-400 text-xs border border-dashed border-slate-200 rounded-xl">
             <Package className="w-8 h-8 text-slate-300 mx-auto mb-2" />
             <p className="font-semibold text-slate-600">No item sales recorded for this period</p>
@@ -947,7 +1033,7 @@ export default function SalesPage() {
                     name="Revenue"
                     radius={[0, 6, 6, 0]}
                   >
-                    {processedTopItems.map((_, index) => (
+                    {processedTopItems.map((it: any, index: number) => (
                       <Cell
                         key={`cell-${index}`}
                         fill={

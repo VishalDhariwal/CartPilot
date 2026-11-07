@@ -1,16 +1,17 @@
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { useCallback, useMemo } from "react";
 
 export function useSearchParamsState() {
   const [location, setLocation] = useLocation();
+  const search = useSearch();
 
   const searchParams = useMemo(() => {
-    return new URLSearchParams(window.location.search);
-  }, [location, window.location.search]);
+    return new URLSearchParams(search);
+  }, [search]);
 
   const setParam = useCallback(
     (key: string, value: string | null | undefined) => {
-      const current = new URLSearchParams(window.location.search);
+      const current = new URLSearchParams(search);
       if (value === null || value === undefined || value === "") {
         current.delete(key);
       } else {
@@ -20,12 +21,12 @@ export function useSearchParamsState() {
       const base = location.split("?")[0];
       setLocation(qs ? `${base}?${qs}` : base);
     },
-    [location, setLocation]
+    [location, search, setLocation]
   );
 
   const setParams = useCallback(
     (updates: Record<string, string | null | undefined | string[]>) => {
-      const current = new URLSearchParams(window.location.search);
+      const current = new URLSearchParams(search);
       Object.entries(updates).forEach(([k, v]) => {
         if (v === null || v === undefined || v === "") {
           current.delete(k);
@@ -40,7 +41,7 @@ export function useSearchParamsState() {
       const base = location.split("?")[0];
       setLocation(qs ? `${base}?${qs}` : base);
     },
-    [location, setLocation]
+    [location, search, setLocation]
   );
 
   return {

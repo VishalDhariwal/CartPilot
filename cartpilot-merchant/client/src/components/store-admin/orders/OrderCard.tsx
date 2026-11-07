@@ -194,7 +194,7 @@ export function OrderCard({
         <tr>
           <td style="padding: 6px 0; border-bottom: 1px dashed #ddd;">${it.product_name}</td>
           <td style="padding: 6px 0; border-bottom: 1px dashed #ddd; text-align: center;">${
-            it.pack_label || formatQty(it.qty, it.unit)
+            it.pack_label || formatQty(it.qty, it.unit || "pc")
           }</td>
           <td style="padding: 6px 0; border-bottom: 1px dashed #ddd; text-align: right;">${rupees(
             it.line_total_paise
@@ -202,6 +202,8 @@ export function OrderCard({
         </tr>`
       )
       .join("");
+
+    const fulfillmentLabel = (order.fulfillment_type || (order as any).fulfillment || "order").toUpperCase();
 
     printWindow.document.write(`
       <html>
@@ -217,7 +219,7 @@ export function OrderCard({
         </head>
         <body>
           <h2>${storeName}</h2>
-          <div class="sub">Order #${order.short_code} · ${order.fulfillment_type.toUpperCase()}</div>
+          <div class="sub">Order #${order.short_code} · ${fulfillmentLabel}</div>
           <p><strong>Customer:</strong> ${order.customer_name || "Customer"}<br/>
              <strong>Phone:</strong> ${order.customer_phone || "—"}<br/>
              ${
