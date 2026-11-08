@@ -489,8 +489,9 @@ export const platformApi = {
   async getInboxSummary(storeId: string) {
     return apiRequest(`/api/stores/${storeId}/orders/inbox-summary`);
   },
-  async getToday(storeId: string) {
-    return apiRequest(`/api/stores/${storeId}/today`);
+  async getToday(storeId: string, refresh = false) {
+    const qs = refresh ? "?refresh=true" : "";
+    return apiRequest(`/api/stores/${storeId}/today${qs}`);
   },
   async getDayClose(storeId: string, date?: string) {
     const qs = date ? `?date=${encodeURIComponent(date)}` : "";

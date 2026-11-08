@@ -410,11 +410,11 @@ function Header({ onOpenIngestModal }: { onOpenIngestModal?: () => void }) {
         </div>
 
         {/* Profile Avatar & Logout */}
-        <div className="profile pl-2 border-l border-[#ebeaf0]">
-          <div className="profile-avatar">
+        <div className="profile pl-2 border-l border-[#ebeaf0] flex items-center gap-2 shrink-0 min-w-0 max-w-[200px]">
+          <div className="profile-avatar shrink-0">
             {((!user?.name?.trim() || user.name.trim() === "Store Manager") ? "SO" : user.name.trim().split(" ").filter(Boolean).map(w => w[0]).join("").slice(0, 2).toUpperCase()) || "SO"}
           </div>
-          <span className="hidden sm:inline text-xs font-semibold text-ink">
+          <span className="hidden sm:inline text-xs font-semibold text-ink truncate max-w-[120px]" title={user?.name || "Store Owner"}>
             {(!user?.name?.trim() || user.name.trim() === "Store Manager") ? "Store Owner" : user.name.trim()}
           </span>
           <button
@@ -423,7 +423,7 @@ function Header({ onOpenIngestModal }: { onOpenIngestModal?: () => void }) {
               setLocation("/auth");
             }}
             title="Sign Out"
-            className="p-1.5 text-muted hover:text-ink hover:bg-[#f4f3f8] rounded-lg transition-all ml-1 cursor-pointer"
+            className="p-1.5 text-muted hover:text-ink hover:bg-[#f4f3f8] rounded-lg transition-all ml-1 cursor-pointer shrink-0"
           >
             <LogOut size={16} />
           </button>

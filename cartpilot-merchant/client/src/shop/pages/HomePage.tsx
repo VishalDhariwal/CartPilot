@@ -10,15 +10,6 @@ import { ProductCardSkeleton } from "../components/common/Skeletons";
 import { formatDistance, formatINR } from "../lib/format";
 import type { CategoryItem, StoreProfile, ListingCard } from "../api/types";
 
-// Soft tints for category tiles (cycled), so the grid reads as distinct aisles.
-const TILE_TINTS = [
-  "bg-emerald-50 text-emerald-900",
-  "bg-amber-50 text-amber-900",
-  "bg-sky-50 text-sky-900",
-  "bg-rose-50 text-rose-900",
-  "bg-violet-50 text-violet-900",
-  "bg-lime-50 text-lime-900",
-];
 
 export function HomePage() {
   const { location, isDefaultLocation } = useCustomerLocation();
@@ -29,7 +20,15 @@ export function HomePage() {
   const [stores, setStores] = useState<StoreProfile[]>([]);
   const [popular, setPopular] = useState<ListingCard[]>([]);
   const [rails, setRails] = useState<Array<{ category: CategoryItem; items: ListingCard[] }>>([]);
+  const [otherStoreRecs, setOtherStoreRecs] = useState<ListingCard[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingOtherRecs, setLoadingOtherRecs] = useState(false);
+
+  // Clear stale store products immediately when switching store
+  useEffect(() => {
+    setPopular([]);
+    setRails([]);
+  }, [storeSlug]);
 
   // Stores + categories depend on location and selected store filter
   useEffect(() => {
@@ -72,7 +71,10 @@ export function HomePage() {
   }, [location.lat, location.lng, storeSlug]);
 
   useEffect(() => {
-    if (topCategories.length === 0) return;
+    if (topCategories.length === 0) {
+      setRails([]);
+      return;
+    }
     let alive = true;
     const base = { lat: location.lat, lng: location.lng, in_stock_only: true, store: storeSlug, page_size: 12, sort: "relevance" as const };
     Promise.all(topCategories.map((c) => searchCatalog({ ...base, category: c.id })))
@@ -90,8 +92,37 @@ export function HomePage() {
     };
   }, [location.lat, location.lng, storeSlug, topCategories]);
 
+  // When shopping at a specific store, fetch recommendations from other nearby stores
+  useEffect(() => {
+    if (!storeSlug) {
+      setOtherStoreRecs([]);
+      return;
+    }
+    let alive = true;
+    setLoadingOtherRecs(true);
+    searchCatalog({
+      lat: location.lat,
+      lng: location.lng,
+      in_stock_only: true,
+      page_size: 16,
+      sort: "relevance",
+    })
+      .then((res) => {
+        if (!alive) return;
+        // Keep only items belonging to other stores
+        const others = (res.items || []).filter((item) => item.store_slug !== storeSlug);
+        setOtherStoreRecs(others);
+      })
+      .catch(() => alive && setOtherStoreRecs([]))
+      .finally(() => alive && setLoadingOtherRecs(false));
+    return () => {
+      alive = false;
+    };
+  }, [location.lat, location.lng, storeSlug]);
+
   const openStores = stores.filter((s) => s.is_open);
   const activeStore = storeSlug ? stores.find((s) => s.slug === storeSlug) : undefined;
+  const storeHasItems = popular.length > 0 || rails.length > 0;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-10 sm:space-y-12">
@@ -219,56 +250,66 @@ export function HomePage() {
         </section>
       )}
 
-      {/* Aisles */}
-      {categories.length > 0 && (
-        <section aria-labelledby="aisles" className="space-y-4">
-          <h2 id="aisles" className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">
-            Shop by aisle
-          </h2>
-          <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 sm:gap-3">
-            {categories.slice(0, 12).map((c, i) => (
-              <Link
-                key={c.id}
-                href={`/c/${c.id}`}
-                className={`rounded-xl px-3 py-4 sm:py-5 ${TILE_TINTS[i % TILE_TINTS.length]} hover:brightness-95 transition`}
-              >
-                <span className="block text-sm sm:text-[15px] font-semibold leading-snug">{c.name}</span>
-                <span className="block text-xs opacity-70 mt-1 tabular-nums">{c.product_count} items</span>
-              </Link>
-            ))}
+
+      {selectedStore && !loading && !storeHasItems ? (
+        <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 sm:p-10 text-center space-y-4">
+          <div className="w-14 h-14 mx-auto rounded-full bg-slate-100 text-slate-500 flex items-center justify-center">
+            <ShoppingBag className="w-7 h-7 text-slate-400" />
           </div>
-        </section>
-      )}
-
-      <ProductRail
-        title={selectedStore ? `In stock at ${selectedStore.name}` : "In stock near you"}
-        href="/search"
-        items={popular}
-        loading={loading}
-      />
-
-      {rails.map((r) => (
-        <ProductRail key={r.category.id} title={r.category.name} href={`/c/${r.category.id}`} items={r.items} loading={false} />
-      ))}
-
-      {!loading && popular.length === 0 && (
-        <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-3">
-          <h2 className="font-display text-lg font-extrabold text-slate-900">Nothing in stock here yet</h2>
-          <p className="text-sm text-slate-500 max-w-md mx-auto">
-            {selectedStore
-              ? `${selectedStore.name} hasn't listed items that are in stock right now. Try all stores near you.`
-              : "No store near this location has listed in-stock items. Try a different area."}
-          </p>
-          {selectedStore && (
+          <div className="space-y-1.5">
+            <h2 className="font-display text-xl font-extrabold text-slate-900">
+              No items in stock at {selectedStore.name}
+            </h2>
+            <p className="text-sm text-slate-500 max-w-md mx-auto">
+              {selectedStore.name} hasn't listed items that are in stock right now. Check out recommendations from other nearby stores below or switch to all stores.
+            </p>
+          </div>
+          <div className="flex justify-center gap-3 pt-1">
             <button
               type="button"
               onClick={clearStore}
-              className="h-10 px-4 rounded-lg bg-teal-700 text-white text-sm font-semibold hover:bg-teal-800"
+              className="h-10 px-4 rounded-lg bg-teal-700 text-white text-sm font-semibold hover:bg-teal-800 transition-colors inline-flex items-center gap-2"
             >
-              Show all stores
+              <X className="w-4 h-4" /> Browse all stores
             </button>
-          )}
+          </div>
         </section>
+      ) : (
+        <>
+          <ProductRail
+            title={selectedStore ? `In stock at ${selectedStore.name}` : "In stock near you"}
+            href="/search"
+            items={popular}
+            loading={loading}
+          />
+
+          {rails.map((r) => (
+            <ProductRail key={r.category.id} title={r.category.name} href={`/c/${r.category.id}`} items={r.items} loading={false} />
+          ))}
+
+          {!loading && !selectedStore && popular.length === 0 && (
+            <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-3">
+              <h2 className="font-display text-lg font-extrabold text-slate-900">Nothing in stock here yet</h2>
+              <p className="text-sm text-slate-500 max-w-md mx-auto">
+                No store near this location has listed in-stock items. Try a different area.
+              </p>
+            </section>
+          )}
+        </>
+      )}
+
+      {/* Recommendations from other stores when shopping at a specific store */}
+      {selectedStore && otherStoreRecs.length > 0 && (
+        <div className="pt-2">
+          <ProductRail
+            title="Recommended from other nearby stores"
+            subtitle="Available from other neighborhood stores near you"
+            icon={<Sparkles className="w-5 h-5 text-amber-500" />}
+            href="/search"
+            items={otherStoreRecs}
+            loading={loadingOtherRecs}
+          />
+        </div>
       )}
     </div>
   );
@@ -276,11 +317,15 @@ export function HomePage() {
 
 function ProductRail({
   title,
+  subtitle,
+  icon,
   href,
   items,
   loading,
 }: {
   title: string;
+  subtitle?: string;
+  icon?: React.ReactNode;
   href: string;
   items: ListingCard[];
   loading: boolean;
@@ -289,7 +334,13 @@ function ProductRail({
   return (
     <section className="space-y-4">
       <div className="flex items-baseline justify-between gap-4">
-        <h2 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">{title}</h2>
+        <div>
+          <div className="flex items-center gap-2">
+            {icon}
+            <h2 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">{title}</h2>
+          </div>
+          {subtitle && <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{subtitle}</p>}
+        </div>
         <Link href={href} className="text-sm font-semibold text-teal-700 hover:text-teal-900 inline-flex items-center gap-0.5 shrink-0">
           See all <ChevronRight className="w-4 h-4" />
         </Link>
@@ -297,12 +348,12 @@ function ProductRail({
       <div className="-mx-4 sm:mx-0 px-4 sm:px-0 flex gap-3 overflow-x-auto scrollbar-none snap-x snap-mandatory pb-1">
         {loading
           ? Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="w-[46%] sm:w-52 shrink-0">
+              <div key={i} className="w-[168px] sm:w-[208px] h-[340px] sm:h-[356px] shrink-0">
                 <ProductCardSkeleton />
               </div>
             ))
           : items.map((p) => (
-              <div key={`${p.product_id}-${p.store_slug}`} className="w-[46%] sm:w-52 shrink-0 snap-start">
+              <div key={`${p.product_id}-${p.store_slug}`} className="w-[168px] sm:w-[208px] h-[340px] sm:h-[356px] shrink-0 snap-start">
                 <ProductCard item={p} />
               </div>
             ))}

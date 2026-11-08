@@ -42,8 +42,7 @@ export function CategoryStrip() {
   return (
     <div className="bg-white border-b border-slate-200">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-3 h-12">
-        <div className="shrink-0 flex items-center gap-2">
-          <span className="hidden sm:inline text-[13px] text-slate-500">Shop from</span>
+        <div className="shrink-0 flex items-center">
           <StoreSelector />
         </div>
 

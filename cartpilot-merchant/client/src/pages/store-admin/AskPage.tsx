@@ -192,6 +192,9 @@ export default function AskPage() {
                 ? "I couldn't answer this one."
                 : "Ask again to see the full result."),
           },
+          table: m.table,
+          chart: m.chart,
+          suggestions: m.suggestions,
           how: { row_count: m.row_count, duration_ms: m.duration_ms, source: m.source, sql: m.sql },
           helpful: m.helpful,
         }))

@@ -40,6 +40,10 @@ export function Footer() {
           <Link href="/help" className="hover:text-white transition-colors">
             Help & FAQs
           </Link>
+          <span className="text-slate-700">|</span>
+          <Link href="/auth" className="text-teal-400 font-semibold hover:text-teal-300 transition-colors">
+            Store Owner / Merchant Login
+          </Link>
         </div>
 
         {/* Copyright */}

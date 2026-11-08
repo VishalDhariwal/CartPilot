@@ -4,11 +4,44 @@ from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 
+DEFAULT_DEMAND_WEIGHTS = {"w7": 0.5, "w14": 0.3, "w28": 0.2}
+
+
+def compute_weighted_demand(
+    ads_7: float,
+    ads_14: float,
+    ads_28: float,
+    weights: Optional[Dict[str, float]] = None,
+) -> float:
+    """
+    Computes Forecast Daily Demand (FDD) using weighted historical windows:
+    FDD = (w7 * ADS_7) + (w14 * ADS_14) + (w28 * ADS_28)
+    Defaults to 0.5 * ADS_7 + 0.3 * ADS_14 + 0.2 * ADS_28.
+    Normalizes weights if custom weights are passed.
+    """
+    w = weights or DEFAULT_DEMAND_WEIGHTS
+    w7 = float(w.get("w7", 0.5))
+    w14 = float(w.get("w14", 0.3))
+    w28 = float(w.get("w28", 0.2))
+    total_w = w7 + w14 + w28
+    if total_w <= 0:
+        total_w = 1.0
+        w7, w14, w28 = 0.5, 0.3, 0.2
+
+    nw7 = w7 / total_w
+    nw14 = w14 / total_w
+    nw28 = w28 / total_w
+
+    fdd = (nw7 * ads_7) + (nw14 * ads_14) + (nw28 * ads_28)
+    return max(0.0, fdd)
+
+
 def compute_sales_velocity(
     conn,
     *,
     store_id: str,
     days: int = 28,
+    weights: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """
     Calculates sales velocity metrics for all products in a store.
@@ -184,11 +217,22 @@ def compute_sales_velocity(
             running_stock = running_stock - delta_that_day
             step_d -= timedelta(days=1)
 
+        cutoff_7 = today - timedelta(days=6)
+        cutoff_14 = today - timedelta(days=13)
+        cutoff_28 = today - timedelta(days=27)
+
         # Count observed days: days on or after first_stock on which product had on_hand > 0
         # (or had sales on that day)
         observed_days: List[date] = []
         observed_daily_series: List[float] = []
         dow_observed_sales: Dict[int, List[float]] = {d: [] for d in range(7)}
+
+        observed_days_7: List[date] = []
+        observed_days_14: List[date] = []
+        observed_days_28: List[date] = []
+        sales_7 = 0.0
+        sales_14 = 0.0
+        sales_28 = 0.0
 
         check_d = eff_start
         while check_d <= today:
@@ -199,6 +243,16 @@ def compute_sales_velocity(
                 observed_daily_series.append(d_sales)
                 dow = check_d.weekday()
                 dow_observed_sales[dow].append(d_sales)
+
+                if check_d >= cutoff_7:
+                    observed_days_7.append(check_d)
+                    sales_7 += d_sales
+                if check_d >= cutoff_14:
+                    observed_days_14.append(check_d)
+                    sales_14 += d_sales
+                if check_d >= cutoff_28:
+                    observed_days_28.append(check_d)
+                    sales_28 += d_sales
             check_d += timedelta(days=1)
 
         days_observed = len(observed_days)
@@ -208,6 +262,30 @@ def compute_sales_velocity(
 
         # ADS = units_sold_in_window / max(days_observed, 1) [unrounded internally]
         ads = total_sold / float(days_observed)
+
+        # Multi-window ADS calculation (handling out-of-stock periods gracefully)
+        if observed_days_7:
+            ads_7 = sales_7 / float(len(observed_days_7))
+        elif observed_days_14:
+            ads_7 = sales_14 / float(len(observed_days_14))
+        elif observed_days_28:
+            ads_7 = sales_28 / float(len(observed_days_28))
+        else:
+            ads_7 = ads
+
+        if observed_days_14:
+            ads_14 = sales_14 / float(len(observed_days_14))
+        elif observed_days_28:
+            ads_14 = sales_28 / float(len(observed_days_28))
+        else:
+            ads_14 = ads
+
+        if observed_days_28:
+            ads_28 = sales_28 / float(len(observed_days_28))
+        else:
+            ads_28 = ads
+
+        weighted_fdd = compute_weighted_demand(ads_7, ads_14, ads_28, weights=weights)
 
         # Sample standard deviation over observed in-stock days
         N = len(observed_daily_series)
@@ -235,9 +313,25 @@ def compute_sales_velocity(
             "product_id": pid,
             "total_sold_qty": total_sold,
             "ads": ads,
+            "ads_7": ads_7,
+            "ads_14": ads_14,
+            "ads_28": ads_28,
+            "weighted_fdd": weighted_fdd,
             "daily_sales_stddev": daily_sales_stddev,
             "sales_events_count": ps["events_count"],
             "days_observed": days_observed,
+            "demand_windows": {
+                "ads_7": round(ads_7, 3),
+                "ads_14": round(ads_14, 3),
+                "ads_28": round(ads_28, 3),
+                "weighted_fdd": round(weighted_fdd, 3),
+                "days_observed_7": len(observed_days_7),
+                "days_observed_14": len(observed_days_14),
+                "days_observed_28": len(observed_days_28),
+                "sold_7": sales_7,
+                "sold_14": sales_14,
+                "sold_28": sales_28,
+            },
             "last_sale_at": last_sale,
             "days_since_last_sale": days_since_last_sale,
             "first_stock_at": first_stock,

@@ -152,7 +152,11 @@ def create_customer_order(
         elif not isinstance(modes, list):
             modes = ["pickup"]
 
-        if fulfillment not in modes:
+        allowed_modes = set(modes)
+        if "pickup" in allowed_modes:
+            allowed_modes.add("reserve")
+
+        if fulfillment not in allowed_modes:
             raise ConflictError(f"Store does not support '{fulfillment}' fulfillment")
 
         # Delivery validation and fee
@@ -291,7 +295,7 @@ def create_customer_order(
             payment_status = "pay_at_store"
             ttl_minutes = int(settings.get("reserve_hold_minutes", 1440))
             expires_at = now + timedelta(minutes=ttl_minutes)
-            pickup_code = generate_pickup_code()
+            pickup_code = generate_pickup_code() if fulfillment in ("pickup", "reserve") else None
         else:
             initial_status = STATUS_PENDING_PAYMENT
             payment_status = "unpaid"

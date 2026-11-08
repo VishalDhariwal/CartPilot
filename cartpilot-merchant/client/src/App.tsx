@@ -17,6 +17,7 @@ import TodayPage from "./pages/store-admin/TodayPage";
 import StockPage from "./pages/store-admin/StockPage";
 import StockLedgerPage from "./pages/store-admin/StockLedgerPage";
 import SalesPage from "./pages/store-admin/SalesPage";
+import MoneyPage from "./pages/store-admin/MoneyPage";
 import BuyingPage from "./pages/store-admin/BuyingPage";
 import OnlineShopPage from "./pages/store-admin/OnlineShopPage";
 import StaffPage from "./pages/store-admin/StaffPage";
@@ -111,6 +112,7 @@ const AdminSettings = adminPage("/store-admin/settings", StoreSettingsPage);
 const AdminOps = adminPage("/store-admin/ops", OpsAgentInboxPage);
 const AdminAsk = adminPage("/store-admin/ask", AskPage);
 const AdminSales = adminPage("/store-admin/sales", SalesPage);
+const AdminMoney = adminPage("/store-admin/money", MoneyPage);
 
 // One persistent layout per area: the header/sidebar stays mounted while pages change,
 // so navigation doesn't flash or refetch the chrome.
@@ -125,7 +127,7 @@ function StoreAdminRoutes() {
           <Route path="/store-admin/orders" component={AdminOrders} />
           <Route path="/store-admin/stock" component={AdminStock} />
           <Route path="/store-admin/stock-ledger" component={AdminStockLedger} />
-          <Route path="/store-admin/money"><Redirect to="/store-admin/sales" /></Route>
+          <Route path="/store-admin/money" component={AdminMoney} />
           <Route path="/store-admin/buying" component={AdminBuying} />
           <Route path="/store-admin/online-shop" component={AdminOnlineShop} />
           <Route path="/store-admin/staff" component={AdminStaff} />

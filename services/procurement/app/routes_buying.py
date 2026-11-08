@@ -265,7 +265,7 @@ def get_deliveries(
                 FROM procurement.purchase_orders po
                 JOIN procurement.suppliers s ON s.id = po.supplier_id
                 WHERE po.store_id = %s AND po.status IN ('draft', 'issued')
-                ORDER BY po.expected_delivery_date ASC NULLS LAST, po.created_at DESC;
+                ORDER BY po.created_at DESC;
                 """,
                 (store_id,),
             )

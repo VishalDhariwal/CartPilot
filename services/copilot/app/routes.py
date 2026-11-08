@@ -134,19 +134,36 @@ def ask_question_endpoint(
         store_settings=settings,
         timezone_name=timezone_name,
     )
-    # Save the one-line answer so the chat history shows it later (rows are never stored)
+    # Save the answer, table, chart and suggestions so the chat history preserves them when reopened
     try:
         ans = (result or {}).get("answer") or {}
         text = ans.get("text") or ans.get("big_value")
-        if result.get("message_id") and text:
+        table = (result or {}).get("table")
+        chart = (result or {}).get("chart")
+        suggs = (result or {}).get("suggestions")
+        if result.get("message_id"):
             with transaction(tenant_id=store_ctx.tenant_id, store_id=store_id) as conn:
                 with conn.cursor() as cur:
                     cur.execute(
-                        "UPDATE copilot_messages SET answer_text = %s WHERE id = %s AND store_id = %s;",
-                        (str(text)[:500], result["message_id"], store_id),
+                        """
+                        UPDATE copilot_messages
+                        SET answer_text = COALESCE(%s, answer_text),
+                            table_data = COALESCE(%s, table_data),
+                            chart_data = COALESCE(%s, chart_data),
+                            suggestions = COALESCE(%s, suggestions)
+                        WHERE id = %s AND store_id = %s;
+                        """,
+                        (
+                            str(text)[:1000] if text else None,
+                            json.dumps(table) if table else None,
+                            json.dumps(chart) if chart else None,
+                            json.dumps(suggs) if suggs else None,
+                            result["message_id"],
+                            store_id,
+                        ),
                     )
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[copilot] error updating message log: {e}")
     return result
 
 
@@ -214,7 +231,7 @@ def get_conversation_messages(
                 """
                 SELECT id, question, language, source, row_count, truncated,
                        duration_ms, status, error, helpful, feedback_note,
-                       sql_executed, answer_text, created_at
+                       sql_executed, answer_text, table_data, chart_data, suggestions, created_at
                 FROM copilot_messages
                 WHERE conversation_id = %s AND store_id = %s
                 ORDER BY created_at ASC;
@@ -233,6 +250,9 @@ def get_conversation_messages(
             "source": r["source"],
             "row_count": r["row_count"],
             "answer_text": r.get("answer_text"),
+            "table": r.get("table_data"),
+            "chart": r.get("chart_data"),
+            "suggestions": r.get("suggestions") or [],
             "duration_ms": r["duration_ms"],
             "status": r["status"],
             "error": r["error"],

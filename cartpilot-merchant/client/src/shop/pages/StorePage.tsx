@@ -10,12 +10,22 @@ import {
   ArrowLeft,
   Search,
   Star,
+  Sparkles,
 } from "lucide-react";
 import { getStoreProfile, searchCatalog } from "../api/market";
 import type { StoreProfile, ListingCard } from "../api/types";
 import { ProductGrid } from "../components/product/ProductGrid";
+import { ProductCard } from "../components/product/ProductCard";
 import { formatINR } from "../lib/format";
 import { platformApi } from "@/lib/api/platform";
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationLink,
+  PaginationNext,
+  PaginationPrevious,
+} from "@/components/ui/pagination";
 
 export function StorePage() {
   const params = useParams<{ slug: string }>();
@@ -23,6 +33,12 @@ export function StorePage() {
 
   const [profile, setProfile] = useState<StoreProfile | null>(null);
   const [products, setProducts] = useState<ListingCard[]>([]);
+  const [page, setPage] = useState(1);
+  const pageSize = 24;
+  const [total, setTotal] = useState(0);
+  const totalPages = Math.ceil(total / pageSize) || 1;
+
+  const [nearbyRecs, setNearbyRecs] = useState<ListingCard[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -43,22 +59,9 @@ export function StorePage() {
 
   useEffect(() => {
     if (!slug) return;
-    setLoading(true);
     getStoreProfile(slug)
-      .then((data) => {
-        setProfile(data);
-        return searchCatalog({
-          store: slug,
-          page_size: 40,
-        });
-      })
-      .then((res) => {
-        setProducts(res.items || []);
-      })
-      .catch((err) => {
-        setError(err.message || "Store not found.");
-      })
-      .finally(() => setLoading(false));
+      .then((data) => setProfile(data))
+      .catch((err) => setError(err.message || "Store not found."));
 
     platformApi
       .getStorePublicRatings(slug)
@@ -66,32 +69,67 @@ export function StorePage() {
       .catch(() => {});
   }, [slug]);
 
-  const handleCategorySelect = (catId: string | null) => {
-    setSelectedCategory(catId);
-    setLoading(true);
-    searchCatalog({
-      store: slug,
-      category: catId || undefined,
-      q: searchQuery || undefined,
-      page_size: 40,
-    })
-      .then((res) => setProducts(res.items || []))
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  };
-
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (!slug) return;
+    let alive = true;
     setLoading(true);
     searchCatalog({
       store: slug,
       category: selectedCategory || undefined,
       q: searchQuery.trim() || undefined,
-      page_size: 40,
+      page,
+      page_size: pageSize,
     })
-      .then((res) => setProducts(res.items || []))
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .then((res) => {
+        if (!alive) return;
+        setProducts(res.items || []);
+        setTotal(res.total || 0);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setProducts([]);
+        setTotal(0);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [slug, selectedCategory, searchQuery, page]);
+
+  // When store has no items, recommend items from other nearby stores
+  useEffect(() => {
+    if (!slug || loading || products.length > 0) {
+      setNearbyRecs([]);
+      return;
+    }
+    let alive = true;
+    searchCatalog({
+      in_stock_only: true,
+      page_size: 16,
+      sort: "relevance",
+    })
+      .then((res) => {
+        if (!alive) return;
+        const others = (res.items || []).filter((i) => i.store_slug !== slug);
+        setNearbyRecs(others);
+      })
+      .catch(() => alive && setNearbyRecs([]));
+    return () => {
+      alive = false;
+    };
+  }, [slug, loading, products.length]);
+
+  const handleCategorySelect = (catId: string | null) => {
+    setSelectedCategory(catId);
+    setPage(1);
+  };
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setPage(1);
   };
 
   if (error || (!loading && !profile)) {
@@ -269,8 +307,80 @@ export function StorePage() {
           items={products}
           loading={loading}
           emptyTitle="No products found in this store"
-          emptyDescription="Try selecting another category or searching for different keywords."
+          emptyDescription="This store doesn't have products matching this view right now. Check out available items from other nearby stores below."
         />
+
+        {/* Pagination */}
+        {totalPages > 1 && (
+          <div className="pt-6 flex justify-center">
+            <Pagination>
+              <PaginationContent>
+                {page > 1 && (
+                  <PaginationItem>
+                    <PaginationPrevious
+                      onClick={() => {
+                        setPage((p) => Math.max(1, p - 1));
+                        window.scrollTo({ top: 300, behavior: "smooth" });
+                      }}
+                      className="cursor-pointer"
+                    />
+                  </PaginationItem>
+                )}
+
+                {Array.from({ length: Math.min(totalPages, 5) }).map((_, idx) => {
+                  const pNum = idx + 1;
+                  return (
+                    <PaginationItem key={pNum}>
+                      <PaginationLink
+                        isActive={page === pNum}
+                        onClick={() => {
+                          setPage(pNum);
+                          window.scrollTo({ top: 300, behavior: "smooth" });
+                        }}
+                        className="cursor-pointer"
+                      >
+                        {pNum}
+                      </PaginationLink>
+                    </PaginationItem>
+                  );
+                })}
+
+                {page < totalPages && (
+                  <PaginationItem>
+                    <PaginationNext
+                      onClick={() => {
+                        setPage((p) => Math.min(totalPages, p + 1));
+                        window.scrollTo({ top: 300, behavior: "smooth" });
+                      }}
+                      className="cursor-pointer"
+                    />
+                  </PaginationItem>
+                )}
+              </PaginationContent>
+            </Pagination>
+          </div>
+        )}
+
+        {!loading && products.length === 0 && nearbyRecs.length > 0 && (
+          <div className="pt-8 border-t border-slate-200 space-y-4">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-amber-500" />
+              <div>
+                <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900">
+                  Recommended from other nearby stores
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Popular items available for pickup or delivery from nearby stores
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
+              {nearbyRecs.map((it) => (
+                <ProductCard key={`${it.product_id}-${it.store_slug}`} item={it} />
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Customer Reviews Section (Spec 13 §3.3) */}
         {reviewsData && reviewsData.count != null && reviewsData.count >= 3 && (

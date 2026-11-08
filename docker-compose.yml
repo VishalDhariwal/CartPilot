@@ -190,6 +190,7 @@ services:
       - DATABASE_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
       - DATABASE_PUBLIC_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
       - DATABASE_CUSTOMER_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
       - CP_IDENTITY_URL=http://identity:8001
       - TYPESENSE_URL=http://typesense:8108
       - TYPESENSE_API_KEY=cartpilot_typesense_secret_key_2026

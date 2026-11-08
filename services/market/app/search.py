@@ -456,6 +456,31 @@ def search_marketplace_typesense(
         return None
 
     # Process Facets
+    KNOWN_CATEGORIES = {
+        "cat_stationery": "Stationery & Office",
+        "cat_electronics": "Electronics Accessories",
+        "cat_pharma": "Pharma",
+        "cat_tobacco": "Tobacco & Pan",
+        "cat_alcohol": "Alcohol",
+        "cat_grocery": "Grocery & Staples",
+        "cat_dairy": "Dairy & Breakfast",
+        "cat_beverages": "Beverages",
+        "cat_snacks": "Snacks & Munchies",
+        "cat_personal_care": "Personal Care",
+        "cat_household": "Household Care",
+        "cat_baby_care": "Baby Care",
+        "cat_atta_flour": "Atta, Flours & Sooji",
+        "cat_rice": "Rice & Poha",
+        "cat_dals": "Dals & Pulses",
+        "cat_oils_ghee": "Oils & Ghee",
+        "cat_spices": "Masala & Spices",
+        "cat_dry_fruits": "Dry Fruits & Nuts",
+        "cat_instant": "Noodles, Breakfast & Ready to Eat",
+        "cat_bakery": "Bread & Bakery",
+        "cat_biscuits": "Biscuits & Cookies",
+        "cat_frozen": "Frozen & Ice Cream",
+        "cat_home_kitchen": "Home, Kitchen & Pooja",
+    }
     brand_facets = []
     cat_map = {}
     for fc in res.get("facet_counts", []):
@@ -464,7 +489,9 @@ def search_marketplace_typesense(
             brand_facets = [{"brand": c["value"], "cnt": c["count"]} for c in fc.get("counts", []) if c.get("value")]
         elif fn == "category_id":
             for c in fc.get("counts", []):
-                cat_map[c["value"]] = {"id": c["value"], "name": c["value"], "cnt": c["count"]}
+                val = c["value"]
+                disp_name = KNOWN_CATEGORIES.get(val) or val.replace("cat_", "").replace("_", " ").title()
+                cat_map[val] = {"id": val, "name": disp_name, "cnt": c["count"]}
         elif fn == "category_name":
             for c in fc.get("counts", []):
                 cname = c["value"]

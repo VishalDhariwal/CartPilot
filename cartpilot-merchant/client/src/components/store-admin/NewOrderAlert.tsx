@@ -7,6 +7,18 @@ interface NewOrderAlertProps {
   compact?: boolean;
 }
 
+function formatWaitTime(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const remM = minutes % 60;
+  if (hours < 24) {
+    return remM ? `${hours}h ${remM}m` : `${hours}h`;
+  }
+  const days = Math.floor(hours / 24);
+  const remH = hours % 24;
+  return remH ? `${days}d ${remH}h` : `${days}d`;
+}
+
 export function NewOrderAlert({ compact = false }: NewOrderAlertProps) {
   const { waitingCount, oldestWaitingMinutes, latestOrder, soundEnabled, enableSound } = useOrderInbox();
   const [dismissed, setDismissed] = useState<boolean>(() => {
@@ -77,7 +89,7 @@ export function NewOrderAlert({ compact = false }: NewOrderAlertProps) {
           <span className="truncate">
             <strong>{waitingCount} new order{waitingCount > 1 ? "s" : ""} waiting</strong>
             {" · "}
-            {isUrgent ? `Customer waiting ${oldestWaitingMinutes} min!` : `oldest ${oldestWaitingMinutes} min`}
+            {isUrgent ? `Customer waiting ${formatWaitTime(oldestWaitingMinutes)}!` : `oldest ${formatWaitTime(oldestWaitingMinutes)}`}
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -128,8 +140,8 @@ export function NewOrderAlert({ compact = false }: NewOrderAlertProps) {
           </div>
           <div className={`text-xs ${isUrgent ? "text-rose-100" : "text-slate-800"}`}>
             {isUrgent
-              ? `Customer waiting ${oldestWaitingMinutes} min · accept order and start packing now`
-              : `Oldest order received ${oldestWaitingMinutes} min ago`}
+              ? `Customer waiting ${formatWaitTime(oldestWaitingMinutes)} · accept order and start packing now`
+              : `Oldest order received ${formatWaitTime(oldestWaitingMinutes)} ago`}
           </div>
         </div>
       </div>

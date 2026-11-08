@@ -9,7 +9,8 @@ import { FilterSidebar } from "../components/search/FilterSidebar";
 import { SortBar } from "../components/search/SortBar";
 import { ProductGrid } from "../components/product/ProductGrid";
 import { StoreCard } from "../components/store/StoreCard";
-import { Store } from "lucide-react";
+import { Store, Sparkles } from "lucide-react";
+import { ProductCard } from "../components/product/ProductCard";
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from "@/components/ui/pagination";
 
 interface SearchPageProps {
@@ -20,7 +21,7 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
   const params = useParams<{ categoryId?: string }>();
   const [, setLocation] = useLocation();
   const { location: custLoc } = useCustomerLocation();
-  const { selectedStore } = useStoreSelection();
+  const { selectedStore, clearStore } = useStoreSelection();
   const { searchParams, setParam, setParams } = useSearchParamsState();
 
   const activeCategoryId =
@@ -44,6 +45,7 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
 
   const [searchData, setSearchData] = useState<SearchResponse | null>(null);
   const [matchingStores, setMatchingStores] = useState<StoreProfile[]>([]);
+  const [otherStoreRecs, setOtherStoreRecs] = useState<ListingCard[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -88,6 +90,33 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
     custLoc.lat,
     custLoc.lng,
   ]);
+
+  // When a specific store is selected and has no matching items, fetch recommendations from other stores
+  useEffect(() => {
+    if (!selectedStore?.slug || loading || (searchData?.items && searchData.items.length > 0)) {
+      setOtherStoreRecs([]);
+      return;
+    }
+    let alive = true;
+    searchCatalog({
+      q: q || undefined,
+      category: activeCategoryId || undefined,
+      in_stock_only: true,
+      page_size: 16,
+      lat: custLoc.lat,
+      lng: custLoc.lng,
+      sort: "relevance",
+    })
+      .then((res) => {
+        if (!alive) return;
+        const others = (res.items || []).filter((i) => i.store_slug !== selectedStore.slug);
+        setOtherStoreRecs(others);
+      })
+      .catch(() => alive && setOtherStoreRecs([]));
+    return () => {
+      alive = false;
+    };
+  }, [selectedStore?.slug, loading, searchData?.items?.length, activeCategoryId, q, custLoc.lat, custLoc.lng]);
 
   const items = searchData?.items || [];
   const total = searchData?.total || 0;
@@ -195,14 +224,24 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
           <ProductGrid
             items={items}
             loading={loading}
-            emptyTitle={q ? `No results for '${q}'` : "No products found"}
+            emptyTitle={
+              selectedStore && items.length === 0
+                ? `No products found at ${selectedStore.name}`
+                : q
+                ? `No results for '${q}'`
+                : "No products found"
+            }
             emptyDescription={
-              q
+              selectedStore && items.length === 0
+                ? `${selectedStore.name} currently has no products matching this view. Check out available items from other nearby stores below.`
+                : q
                 ? "Try checking your spelling, removing filters, or asking the assistant to find similar items."
                 : "Try adjusting your price range or brand filters."
             }
             emptyAction={
-              hasFiltersActive(activeCategoryId, selectedBrands, inStockOnly, minPrice, maxPrice)
+              selectedStore && items.length === 0
+                ? { label: "Browse all stores", onClick: clearStore }
+                : hasFiltersActive(activeCategoryId, selectedBrands, inStockOnly, minPrice, maxPrice)
                 ? { label: "Clear Filters", onClick: handleClearAll }
                 : undefined
             }
@@ -211,6 +250,27 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
               href: `/assistant?q=${encodeURIComponent(q || "groceries")}`,
             }}
           />
+
+          {!loading && items.length === 0 && selectedStore && otherStoreRecs.length > 0 && (
+            <div className="pt-8 border-t border-slate-200 space-y-4">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-amber-500" />
+                <div>
+                  <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900">
+                    Recommended from other nearby stores
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Items matching this view available at other local stores
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
+                {otherStoreRecs.map((it) => (
+                  <ProductCard key={`${it.product_id}-${it.store_slug}`} item={it} />
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Pagination */}
           {totalPages > 1 && (

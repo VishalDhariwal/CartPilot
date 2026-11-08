@@ -165,6 +165,7 @@ def update_policy(conn, store_id: str, updates: Dict[str, Any]) -> Dict[str, Any
         "expiry_markdown_pct_final",
         "expiry_final_days",
         "min_copurchase_count",
+        "running_out_warning_days",
     }
     set_clauses = []
     params = []

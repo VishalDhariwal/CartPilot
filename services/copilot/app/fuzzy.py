@@ -143,6 +143,15 @@ def rewrite_names(
         word_re = re.compile(r"(?<![a-z0-9])" + re.escape(typed.lower()) + r"(?![a-z0-9])")
         if any(word_re.search(n.lower()) for n in names):
             continue
+
+        # 1. Check if typed word has a canonical synonym (e.g. aata -> atta, daal -> dal)
+        syn_word = SYNONYMS.get(typed.lower())
+        if syn_word and syn_word != typed.lower():
+            syn_re = re.compile(r"(?<![a-z0-9])" + re.escape(syn_word) + r"(?![a-z0-9])")
+            if any(syn_re.search(n.lower()) for n in names):
+                like.set("expression", exp.Literal.string(f"%{syn_word}%"))
+                replacements.append((typed, syn_word))
+                continue
         cands = best_matches(typed, names)
         if not cands:
             continue

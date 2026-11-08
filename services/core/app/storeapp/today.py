@@ -1,14 +1,17 @@
+import math
 import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
-from fastapi import APIRouter, Depends, Path
+from fastapi import APIRouter, Depends, Path, Query
 
 from backend.core.auth import StoreContext, require_store_access
 from backend.core.db import transaction
 from backend.core.pricing import line_total
 from backend.inventory.availability import compute_availability
-from backend.ops_agent.forecasting import compute_sales_velocity
+from services.storeops.app.ops.forecasting import compute_sales_velocity, compute_safety_stock
+from services.storeops.app.ops.service import get_or_create_policy
+from services.storeops.app.storeapp.inventory.stockout_risk import RiskStatus, classify_stockout_risk
 from backend.storeapp.brief import build_today_brief
 
 router = APIRouter(prefix="/api/stores/{store_id}", tags=["Store Today"])
@@ -35,9 +38,31 @@ def _format_qty_helper(qty: int, unit: str) -> str:
     return f"{formatted} {big}"
 
 
+def format_waiting_time(minutes: int) -> str:
+    if minutes < 60:
+        return f"{minutes} min"
+    hours = minutes // 60
+    rem_min = minutes % 60
+    if hours < 24:
+        return f"{hours}h {rem_min}m" if rem_min else f"{hours}h"
+    days = hours // 24
+    rem_hours = hours % 24
+    return f"{days}d {rem_hours}h" if rem_hours else f"{days}d"
+
+
+def format_rupees_paise_helper(paise: int) -> str:
+    rs = paise / 100.0
+    if rs >= 100000:
+        lakhs = rs / 100000.0
+        formatted = f"{lakhs:.2f}".rstrip("0").rstrip(".")
+        return f"₹{formatted} L"
+    return f"₹{int(rs):,}"
+
+
 @router.get("/today")
 def get_store_today(
     store_id: str = Path(...),
+    refresh: bool = Query(False),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
     """
@@ -50,7 +75,7 @@ def get_store_today(
 
     cached = _TODAY_CACHE.get(store_id)
     now_ts = time.time()
-    if cached and (now_ts - cached[0]) < 15.0:
+    if not refresh and cached and (now_ts - cached[0]) < 15.0:
         data = dict(cached[1])
         # Mask money fields if viewer cannot see money
         if not can_see_money:
@@ -66,6 +91,10 @@ def get_store_today(
                 "vs_same_weekday_pct": None,
             }
             data["not_selling"] = []
+            data["top_selling_today"] = [
+                {**it, "gross_sales_paise": None, "gross_sales_rupees": None}
+                for it in data.get("top_selling_today", [])
+            ]
         data["viewer"] = {
             "role": store_ctx.role,
             "can_see_money": can_see_money,
@@ -94,7 +123,7 @@ def get_store_today(
                 SELECT
                     COALESCE(SUM(total_paise), 0) AS counter_paise,
                     COUNT(*) AS bills
-                FROM pos_sales
+                FROM pos.v_sales
                 WHERE store_id = %s
                   AND status <> 'voided'
                   AND (sold_at AT TIME ZONE %s)::date = %s;
@@ -110,7 +139,7 @@ def get_store_today(
             cur.execute(
                 """
                 SELECT COALESCE(SUM(refund_paise), 0) AS refunds_paise
-                FROM pos_returns
+                FROM pos.v_returns
                 WHERE store_id = %s
                   AND (created_at AT TIME ZONE %s)::date = %s;
                 """,
@@ -122,7 +151,7 @@ def get_store_today(
             cur.execute(
                 """
                 SELECT COALESCE(SUM(total_paise), 0) AS online_paise
-                FROM orders
+                FROM orders.v_orders
                 WHERE store_id = %s
                   AND status = 'COMPLETED'
                   AND (COALESCE(updated_at, created_at) AT TIME ZONE %s)::date = %s;
@@ -142,8 +171,8 @@ def get_store_today(
                     psi.discount_paise,
                     psi.cost_paise,
                     psi.cost_unit_qty
-                FROM pos_sale_items psi
-                JOIN pos_sales ps ON ps.id = psi.pos_sale_id
+                FROM pos.v_sale_lines psi
+                JOIN pos.v_sales ps ON ps.id = psi.pos_sale_id
                 WHERE ps.store_id = %s
                   AND ps.status <> 'voided'
                   AND (ps.sold_at AT TIME ZONE %s)::date = %s;
@@ -160,8 +189,8 @@ def get_store_today(
                     oi.line_total_paise,
                     oi.cost_paise,
                     oi.cost_unit_qty
-                FROM order_items oi
-                JOIN orders o ON o.id = oi.order_id
+                FROM orders.v_order_lines oi
+                JOIN orders.v_orders o ON o.id = oi.order_id
                 WHERE o.store_id = %s
                   AND o.status = 'COMPLETED'
                   AND (COALESCE(o.updated_at, o.created_at) AT TIME ZONE %s)::date = %s;
@@ -200,7 +229,7 @@ def get_store_today(
                 SELECT
                     (sold_at AT TIME ZONE %s)::date AS s_date,
                     SUM(total_paise) AS day_paise
-                FROM pos_sales
+                FROM pos.v_sales
                 WHERE store_id = %s
                   AND status <> 'voided'
                   AND EXTRACT(DOW FROM (sold_at AT TIME ZONE %s)) = EXTRACT(DOW FROM TIMESTAMP %s)
@@ -233,26 +262,41 @@ def get_store_today(
                     COUNT(*) FILTER (WHERE status IN ('READY_FOR_PICKUP', 'OUT_FOR_DELIVERY')) AS ready,
                     COUNT(*) FILTER (WHERE status = 'COMPLETED' AND (COALESCE(updated_at, created_at) AT TIME ZONE %s)::date = %s) AS done_today,
                     MIN(created_at) FILTER (WHERE status IN ('CONFIRMED', 'RESERVED')) AS oldest_waiting_created
-                FROM orders
+                FROM orders.v_orders
                 WHERE store_id = %s;
                 """,
                 (tz_name, today_date, store_id),
             )
             ord_counts = dict(cur.fetchone())
             oldest_waiting_min = 0
+            oldest_waiting_id = ""
             if ord_counts["oldest_waiting_created"]:
                 oldest_waiting_min = max(0, int((now_utc - ord_counts["oldest_waiting_created"]).total_seconds() // 60))
+                cur.execute(
+                    """
+                    SELECT id
+                    FROM orders.v_orders
+                    WHERE store_id = %s AND status IN ('CONFIRMED', 'RESERVED')
+                    ORDER BY created_at ASC
+                    LIMIT 1;
+                    """,
+                    (store_id,),
+                )
+                ow_row = cur.fetchone()
+                if ow_row:
+                    oldest_waiting_id = ow_row["id"]
 
             # 7. Approvals pending
-            cur.execute(
-                "SELECT COUNT(*) AS pending_count FROM approval_requests WHERE store_id = %s AND status = 'pending' AND expires_at > now();",
-                (store_id,),
-            )
-            approvals_pending = int(cur.fetchone()["pending_count"] or 0)
+            try:
+                from services.storeops.app.clients.pos_client import pos_client
+                pos_apprs = pos_client.get_pending_approvals(conn, store_id=store_id)
+                approvals_pending = len(pos_apprs)
+            except Exception:
+                approvals_pending = 0
 
             # 8. Yesterday closed status
             cur.execute(
-                "SELECT id, difference_paise, counted_cash_paise, expected_cash_paise, status FROM day_closings WHERE store_id = %s AND business_date = %s;",
+                "SELECT id, difference_paise, counted_cash_paise, expected_cash_paise, status FROM storeops.day_closings WHERE store_id = %s AND business_date = %s;",
                 (store_id, yesterday_date),
             )
             yesterday_closing = cur.fetchone()
@@ -260,20 +304,75 @@ def get_store_today(
 
             # Last closing for brief
             cur.execute(
-                "SELECT difference_paise, counted_cash_paise, expected_cash_paise, business_date FROM day_closings WHERE store_id = %s ORDER BY business_date DESC LIMIT 1;",
+                "SELECT difference_paise, counted_cash_paise, expected_cash_paise, business_date FROM storeops.day_closings WHERE store_id = %s ORDER BY business_date DESC LIMIT 1;",
                 (store_id,),
             )
             last_closing = cur.fetchone()
             last_closing_dict = dict(last_closing) if last_closing else None
 
             # 9. Stock overview & velocity
+            policy = get_or_create_policy(conn, store_id, store_ctx.tenant_id)
+            warning_days = int(policy.get("running_out_warning_days", 5))
+            service_level_z = float(policy.get("service_level_z", 1.65))
+
+            # Batch query open PO quantities and earliest expected arrival date
+            cur.execute(
+                """
+                SELECT
+                    poi.product_id,
+                    COALESCE(SUM(poi.order_qty - poi.received_qty), 0) AS open_po_qty,
+                    MIN(po.expected_delivery_date) FILTER (WHERE po.expected_delivery_date IS NOT NULL) AS expected_date
+                FROM procurement.po_items poi
+                JOIN procurement.purchase_orders po ON po.id = poi.po_id
+                WHERE po.store_id = %s AND po.status IN ('draft', 'issued', 'partially_received')
+                GROUP BY poi.product_id;
+                """,
+                (store_id,),
+            )
+            open_po_map = {
+                r["product_id"]: {
+                    "qty": int(r["open_po_qty"] or 0),
+                    "expected_date": r["expected_date"],
+                }
+                for r in cur.fetchall()
+            }
+
+            # Batch query supplier lead times & supplier info per product
+            cur.execute(
+                """
+                SELECT
+                    sprod.product_id,
+                    sprod.supplier_id,
+                    s.name AS supplier_name,
+                    sprod.cost_paise AS supplier_cost_paise,
+                    sprod.cost_unit_qty AS supplier_cost_unit_qty,
+                    sprod.lead_time_days,
+                    sprod.is_preferred,
+                    sprod.moq,
+                    sprod.pack_qty
+                FROM procurement.supplier_products sprod
+                JOIN procurement.suppliers s ON s.id = sprod.supplier_id
+                WHERE sprod.tenant_id = %s
+                ORDER BY sprod.is_preferred DESC, sprod.lead_time_days ASC;
+                """,
+                (store_ctx.tenant_id,),
+            )
+            supplier_lead_times: Dict[str, int] = {}
+            supplier_product_map: Dict[str, dict] = {}
+            for slr in cur.fetchall():
+                p_id = slr["product_id"]
+                if p_id not in supplier_lead_times and slr["lead_time_days"] is not None:
+                    supplier_lead_times[p_id] = int(slr["lead_time_days"])
+                if p_id not in supplier_product_map:
+                    supplier_product_map[p_id] = slr
+
             velocity = compute_sales_velocity(conn, store_id=store_id, days=28)
             cur.execute(
                 """
                 SELECT
                     sp.product_id, sp.price_paise, sp.online_price_paise, sp.mrp_paise,
                     sp.cost_paise, sp.cost_unit_qty, sp.listed, sp.active,
-                    sp.online_buffer, sp.max_online_qty, sp.reorder_point, sp.reorder_qty,
+                    sp.online_buffer, sp.max_online_qty, 0 AS reorder_point, 0 AS reorder_qty,
                     sp.price_unit_qty, sp.pack_options,
                     p.name, p.unit, p.brand,
                     c.restricted, c.default_online_buffer, c.few_left_threshold,
@@ -281,13 +380,13 @@ def get_store_today(
                     COALESCE(sl.reserved, 0) AS reserved,
                     (
                         SELECT MIN(b.expiry_date)
-                        FROM batches b
+                        FROM inventory.v_batches b
                         WHERE b.store_id = sp.store_id AND b.product_id = sp.product_id AND b.current_qty > 0
                     ) AS nearest_expiry
-                FROM store_products sp
-                JOIN products p ON p.id = sp.product_id
-                JOIN categories c ON c.id = p.category_id
-                LEFT JOIN stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
+                FROM catalog.v_store_prices sp
+                JOIN catalog.v_items p ON p.id = sp.product_id
+                LEFT JOIN catalog.v_categories c ON c.id = p.category_id
+                LEFT JOIN inventory.v_stock_levels sl ON sl.store_id = sp.store_id AND sl.product_id = sp.product_id
                 WHERE sp.store_id = %s;
                 """,
                 (store_id,),
@@ -325,27 +424,98 @@ def get_store_today(
                     if exp_days <= 7:
                         expiring_7d += 1
 
-                # Sales velocity info
+                # Sales velocity & replenishment risk evaluation
                 v = velocity.get(pid, {})
+                fdd = float(v.get("weighted_fdd") or v.get("ads") or 0.0)
                 ads = float(v.get("ads") or 0.0)
+                daily_stddev = float(v.get("daily_sales_stddev") or 0.0)
+                ever_sold = bool(v.get("ever_sold", False))
                 on_hand = int(r["on_hand"])
+                reserved = int(r["reserved"])
                 cost_paise = r.get("cost_paise")
                 cost_unit_qty = int(r.get("cost_unit_qty") or 1)
 
-                if on_hand > 0 and ads > 0:
-                    days_left = on_hand / ads
-                    if days_left <= 2.0:
-                        cand = {
-                            "product_id": pid,
-                            "name": r["name"],
-                            "unit": r["unit"],
-                            "on_hand": on_hand,
-                            "per_day": round(ads, 1),
-                            "days_left": round(days_left, 1),
-                            "on_hand_formatted": _format_qty_helper(on_hand, r["unit"]),
-                            "per_day_formatted": _format_qty_helper(int(ads), r["unit"]),
-                        }
-                        running_out_candidates.append(cand)
+                lead_time_val = supplier_lead_times.get(pid)
+                lead_time_missing = (lead_time_val is None)
+                lead_time = lead_time_val if lead_time_val is not None else 3
+
+                po_info = open_po_map.get(pid, {})
+                open_po_qty = int(po_info.get("qty") or 0)
+                po_expected = po_info.get("expected_date")
+
+                ss = compute_safety_stock(fdd, daily_stddev, lead_time_days=lead_time, service_level_z=service_level_z)
+                rop_override = r.get("reorder_point")
+                if rop_override is not None and int(rop_override) > 0:
+                    rop = int(rop_override)
+                else:
+                    rop = int(math.ceil(fdd * lead_time)) + ss
+
+                risk_res = classify_stockout_risk(
+                    on_hand=on_hand,
+                    reserved=reserved,
+                    open_po_qty=open_po_qty,
+                    po_expected_date=po_expected,
+                    forecast_daily_demand=fdd,
+                    daily_stddev=daily_stddev,
+                    lead_time_days=lead_time,
+                    lead_time_is_estimated=lead_time_missing,
+                    safety_stock=ss,
+                    reorder_point=rop,
+                    today=today_date,
+                    warning_days=warning_days,
+                    ever_sold=ever_sold,
+                )
+
+                # Check incoming stock before calculating running out soon
+                # If an order is already placed (open_po_qty > 0) or incoming stock covers reorder point,
+                # do NOT show it in "Running out soon"
+                has_placed_order = open_po_qty > 0
+                effective_position = (on_hand - reserved) + open_po_qty
+
+                if has_placed_order or effective_position >= rop:
+                    # Item has an open PO or incoming stock covers reorder point; not running out soon!
+                    pass
+                elif risk_res.risk_status in (
+                    RiskStatus.CRITICAL,
+                    RiskStatus.REORDER,
+                    RiskStatus.WARNING,
+                    RiskStatus.NO_STOCK,
+                ):
+                    sup_info = supplier_product_map.get(pid)
+                    cand = {
+                        "product_id": pid,
+                        "name": r["name"],
+                        "unit": r["unit"],
+                        "on_hand": on_hand,
+                        "per_day": round(fdd if fdd > 0 else ads, 1),
+                        "days_left": round(risk_res.days_of_supply if risk_res.days_of_supply is not None else 0.0, 1),
+                        "on_hand_formatted": _format_qty_helper(on_hand, r["unit"]),
+                        "per_day_formatted": _format_qty_helper(int(fdd if fdd > 0 else ads), r["unit"]),
+                        "available_stock": risk_res.available_stock,
+                        "forecast_daily_demand": round(risk_res.forecast_daily_demand, 2),
+                        "days_of_supply": risk_res.days_of_supply,
+                        "supplier_lead_time_days": risk_res.supplier_lead_time_days,
+                        "lead_time_demand": round(risk_res.lead_time_demand, 2),
+                        "safety_stock": risk_res.safety_stock,
+                        "reorder_point": risk_res.reorder_point,
+                        "inventory_position": risk_res.inventory_position,
+                        "open_po_qty": risk_res.open_po_qty,
+                        "projected_stockout_date": risk_res.projected_stockout_date.isoformat() if risk_res.projected_stockout_date else None,
+                        "risk_status": risk_res.risk_status,
+                        "replenishment_shortfall": risk_res.replenishment_shortfall,
+                        "risk_reason": risk_res.risk_reason,
+                        "lead_time_is_estimated": risk_res.lead_time_is_estimated,
+                        "stockout_risk_days": risk_res.stockout_risk_days,
+                        "ranking_score": risk_res.ranking_score,
+                        "supplier_id": sup_info.get("supplier_id") if sup_info else None,
+                        "supplier_name": sup_info.get("supplier_name") if sup_info else None,
+                        "cost_paise": sup_info.get("supplier_cost_paise") if (sup_info and sup_info.get("supplier_cost_paise") is not None) else r.get("cost_paise"),
+                        "cost_unit_qty": sup_info.get("supplier_cost_unit_qty") if (sup_info and sup_info.get("supplier_cost_unit_qty") is not None) else (r.get("cost_unit_qty") or 1),
+                        "moq": sup_info.get("moq") if sup_info else 1,
+                        "pack_qty": sup_info.get("pack_qty") if sup_info else 1,
+                        "suggested_order_qty": max(risk_res.replenishment_shortfall, int(math.ceil((fdd if fdd > 0 else 1.0) * 7))) if risk_res.replenishment_shortfall > 0 else max(1, int(math.ceil((fdd if fdd > 0 else 1.0) * 7))),
+                    }
+                    running_out_candidates.append(cand)
 
                 # Not selling check (on_hand > 0, no sale in 30+ days or never sold)
                 days_no_sale = v.get("days_since_last_sale")
@@ -366,37 +536,28 @@ def get_store_today(
                         "days_no_sale": days_no_sale or 30,
                     })
 
-            running_out_candidates.sort(key=lambda x: x["days_left"])
+            running_out_candidates.sort(key=lambda x: (x["ranking_score"], x["days_left"]))
             not_selling_candidates.sort(key=lambda x: x["value_at_cost_paise"], reverse=True)
             if running_out_candidates:
                 top_seller_running_out = running_out_candidates[0]
 
             # 10. Supplier dues check for brief and needs-you
-            # Overdue or due <= 3 days
+            # Overdue or due <= 3 days from contract view procurement.v_supplier_dues
             cur.execute(
                 """
                 SELECT
-                    s.id AS supplier_id,
-                    s.name,
-                    s.phone,
-                    s.payment_terms_days,
-                    COALESCE(
-                        SUM(ROUND((gi.received_qty::numeric * gi.unit_cost_paise::numeric) / COALESCE(NULLIF(gi.cost_unit_qty, 0), 1))),
-                        0
-                    )::bigint AS total_received_paise,
-                    COALESCE(
-                        (SELECT SUM(sp.amount_paise) FROM supplier_payments sp WHERE sp.store_id = %s AND sp.supplier_id = s.id AND sp.deleted_at IS NULL),
-                        0
-                    )::bigint AS total_paid_paise,
-                    MIN(gr.received_at) FILTER (WHERE gi.id IS NOT NULL) AS oldest_grn_date
-                FROM suppliers s
-                LEFT JOIN purchase_orders po ON po.supplier_id = s.id AND po.store_id = %s
-                LEFT JOIN goods_receipts gr ON gr.po_id = po.id AND gr.store_id = %s
-                LEFT JOIN grn_items gi ON gi.grn_id = gr.id
-                WHERE s.active = true
-                GROUP BY s.id, s.name, s.phone, s.payment_terms_days;
+                    supplier_id,
+                    supplier_name AS name,
+                    phone,
+                    payment_terms_days,
+                    total_received_paise,
+                    total_paid_paise,
+                    oldest_grn_date,
+                    due_paise
+                FROM procurement.v_supplier_dues
+                WHERE store_id = %s;
                 """,
-                (store_id, store_id, store_id),
+                (store_id,),
             )
             sup_rows = cur.fetchall()
             due_supplier_for_brief = None
@@ -429,7 +590,7 @@ def get_store_today(
             cur.execute(
                 """
                 SELECT id, actor_name, actor_role, action, summary, amount_paise, created_at
-                FROM store_activity
+                FROM storeops.store_activity
                 WHERE store_id = %s
                 ORDER BY created_at DESC
                 LIMIT 5;
@@ -448,45 +609,14 @@ def get_store_today(
             w_count = ord_counts["waiting"] or 0
             if w_count > 0:
                 sev = "red" if oldest_waiting_min >= 10 else "amber"
+                order_link = f"/store-admin/orders?orderId={oldest_waiting_id}&stage=new" if oldest_waiting_id else "/store-admin/orders?stage=new"
                 needs_you.append({
                     "kind": "orders_waiting",
                     "severity": sev,
-                    "text": f"{w_count} online order{'s' if w_count != 1 else ''} waiting (oldest {oldest_waiting_min} min)",
-                    "link": "/store-admin/orders?tab=new",
-                    "button_text": "View orders",
-                    "meta": {"count": w_count, "minutes": oldest_waiting_min},
-                })
-
-            # Pickup ready > 30 min
-            cur.execute(
-                """
-                SELECT o.id, o.pickup_code, o.created_at, c.name, c.phone
-                FROM orders o
-                LEFT JOIN customers c ON c.id = o.customer_id
-                WHERE o.store_id = %s AND o.status = 'READY_FOR_PICKUP'
-                  AND o.updated_at < now() - interval '30 minutes'
-                ORDER BY o.updated_at ASC
-                LIMIT 1;
-                """,
-                (store_id,),
-            )
-            uncollected = cur.fetchone()
-            import re, zlib
-            raw_prefix = (store_ctx.store or {}).get("name") or (store_ctx.store or {}).get("slug") or "ord"
-            words = re.sub(r'[^a-zA-Z0-9]', ' ', str(raw_prefix)).split()
-            store_prefix = "".join(w[0] for w in words).lower()[:4] if len(words) >= 2 else (words[0][:3].lower() if words else "ord")
-
-            if uncollected:
-                age_m = int((now_utc - uncollected["created_at"]).total_seconds() // 60)
-                num = (zlib.crc32(uncollected['id'].encode()) % 900000000) + 100000000
-                uncollected_code = f"{store_prefix}_{num}"
-                needs_you.append({
-                    "kind": "pickup_uncollected",
-                    "severity": "amber",
-                    "text": f"{uncollected['name'] or 'Customer'} hasn't collected {uncollected_code} ({age_m} min)",
-                    "link": f"tel:{uncollected['phone'] or ''}",
-                    "button_text": "Call",
-                    "meta": {"phone": uncollected["phone"]},
+                    "text": f"{w_count} online order{'s' if w_count != 1 else ''} waiting (oldest {format_waiting_time(oldest_waiting_min)})",
+                    "link": order_link,
+                    "button_text": "View",
+                    "meta": {"count": w_count, "minutes": oldest_waiting_min, "order_id": oldest_waiting_id},
                 })
 
             # Pending approvals
@@ -496,24 +626,40 @@ def get_store_today(
                     "severity": "red",
                     "text": f"{approvals_pending} request{'s' if approvals_pending != 1 else ''} need your OK",
                     "link": "/store-admin/approvals",
-                    "button_text": "Review",
+                    "button_text": "Approve",
                     "meta": {"count": approvals_pending},
                 })
 
             # Running out top candidates
             if running_out_candidates:
-                top_ro = running_out_candidates[0]
-                needs_you.append({
-                    "kind": "running_out",
-                    "severity": "amber",
-                    "text": f"{top_ro['name']}: {top_ro['on_hand_formatted']} left, sells {top_ro['per_day_formatted']}/day",
-                    "link": "/store-admin/buying",
-                    "button_text": "Shopping list",
-                    "meta": {"product_id": top_ro["product_id"]},
-                })
+                uncovered = [
+                    c for c in running_out_candidates
+                    if c.get("open_po_qty", 0) == 0 and c.get("replenishment_shortfall", 0) > 0
+                ]
+                if uncovered:
+                    top_ro = uncovered[0]
+                    sev = "red" if top_ro.get("risk_status") in ("CRITICAL_STOCKOUT_RISK", "NO_STOCK") else "amber"
+                    days_left = top_ro.get("days_left")
+                    if days_left is not None and days_left > 0:
+                        action_text = f"{top_ro['name']}: ~{days_left} days left ({top_ro['on_hand_formatted']} in stock)"
+                    else:
+                        action_text = f"{top_ro['name']}: Out of stock ({top_ro['on_hand_formatted']} in stock)"
+                    needs_you.append({
+                        "kind": "running_out",
+                        "severity": sev,
+                        "text": action_text,
+                        "link": f"/store-admin/buying?productId={top_ro['product_id']}",
+                        "button_text": "Buy",
+                        "meta": {
+                            "product_id": top_ro["product_id"],
+                            "product": top_ro,
+                            "risk_status": top_ro.get("risk_status"),
+                            "days_of_supply": top_ro.get("days_of_supply"),
+                        },
+                    })
 
             # Flagged bills
-            cur.execute("SELECT COUNT(*) AS flagged_count FROM pos_sales WHERE store_id = %s AND needs_review = true;", (store_id,))
+            cur.execute("SELECT COUNT(*) AS flagged_count FROM pos.v_sales WHERE store_id = %s AND needs_review = true;", (store_id,))
             flagged_count = int(cur.fetchone()["flagged_count"] or 0)
             if flagged_count > 0:
                 needs_you.append({
@@ -521,7 +667,7 @@ def get_store_today(
                     "severity": "amber",
                     "text": f"{flagged_count} bill{'s' if flagged_count != 1 else ''} need a check",
                     "link": "/store-admin/pos?needs_review=1",
-                    "button_text": "Check bills",
+                    "button_text": "View",
                     "meta": {"count": flagged_count},
                 })
 
@@ -532,12 +678,12 @@ def get_store_today(
                     "severity": "amber",
                     "text": f"{expiring_7d} batch{'es' if expiring_7d != 1 else ''} expire within 7 days",
                     "link": "/store-admin/stock?filter=expiring",
-                    "button_text": "View stock",
+                    "button_text": "View",
                     "meta": {"count": expiring_7d},
                 })
 
             # Negative stock
-            cur.execute("SELECT COUNT(*) AS neg_count FROM stock_levels WHERE store_id = %s AND on_hand < 0;", (store_id,))
+            cur.execute("SELECT COUNT(*) AS neg_count FROM inventory.v_stock_levels WHERE store_id = %s AND on_hand < 0;", (store_id,))
             neg_count = int(cur.fetchone()["neg_count"] or 0)
             if neg_count > 0:
                 needs_you.append({
@@ -545,7 +691,7 @@ def get_store_today(
                     "severity": "red",
                     "text": f"{neg_count} item{'s show' if neg_count != 1 else ' shows'} negative stock, count it",
                     "link": "/store-admin/stock?filter=out",
-                    "button_text": "Fix stock",
+                    "button_text": "Resolve",
                     "meta": {"count": neg_count},
                 })
 
@@ -555,8 +701,8 @@ def get_store_today(
                     "kind": "yesterday_unclosed",
                     "severity": "amber",
                     "text": "Yesterday's cash wasn't closed",
-                    "link": "/store-admin/money?tab=close",
-                    "button_text": "Close the day",
+                    "link": "/store-admin/money?tab=close_day",
+                    "button_text": "Resolve",
                     "meta": {},
                 })
 
@@ -568,9 +714,9 @@ def get_store_today(
                 needs_you.append({
                     "kind": "supplier_due",
                     "severity": sev,
-                    "text": f"₹{us['due_paise']//100:,} due to {us['name']} ({status_str})",
-                    "link": "/store-admin/money?tab=dues",
-                    "button_text": "Supplier dues",
+                    "text": f"{format_rupees_paise_helper(us['due_paise'])} due to {us['name']} ({status_str})",
+                    "link": f"/store-admin/money?tab=supplier_dues&supplierId={us['id']}",
+                    "button_text": "Pay",
                     "meta": {"supplier_id": us["id"]},
                 })
 
@@ -578,9 +724,9 @@ def get_store_today(
             cur.execute(
                 """
                 SELECT oi.id, oi.kind, oi.order_id, o.id as order_full_id, c.name as customer_name
-                FROM order_issues oi
-                JOIN orders o ON o.id = oi.order_id
-                JOIN customers c ON c.id = oi.customer_id
+                FROM orders.order_issues oi
+                JOIN orders.v_orders o ON o.id = oi.order_id
+                JOIN identity.customers c ON c.id = oi.customer_id
                 WHERE oi.store_id = %s
                   AND oi.status = 'open'
                 ORDER BY oi.created_at DESC
@@ -608,7 +754,7 @@ def get_store_today(
             cur.execute(
                 """
                 SELECT COALESCE(AVG(stars), 0) AS avg_stars, COUNT(*) AS rating_count
-                FROM order_ratings
+                FROM market.order_ratings
                 WHERE store_id = %s
                   AND created_at >= (now() - interval '7 days');
                 """,
@@ -622,7 +768,87 @@ def get_store_today(
             severity_order = {"red": 0, "amber": 1, "grey": 2}
             needs_you.sort(key=lambda x: severity_order.get(x["severity"], 2))
 
-            # 13. Brief rules
+            # 13. Top 5 items selling today (POS + Online)
+            cur.execute(
+                """
+                SELECT
+                    product_name,
+                    SUM(line_total_paise) AS gross_sales_paise,
+                    SUM(qty) AS total_qty
+                FROM (
+                    SELECT p.name AS product_name, psi.line_total_paise, psi.qty
+                    FROM pos.v_sale_lines psi
+                    JOIN pos.v_sales ps ON ps.id = psi.pos_sale_id
+                    JOIN catalog.v_items p ON p.id = psi.product_id
+                    WHERE ps.store_id = %s
+                      AND ps.status <> 'voided'
+                      AND (ps.sold_at AT TIME ZONE %s)::date = %s
+
+                    UNION ALL
+
+                    SELECT oi.name_snapshot AS product_name, oi.line_total_paise, oi.qty
+                    FROM orders.v_order_lines oi
+                    JOIN orders.v_orders o ON o.id = oi.order_id
+                    WHERE o.store_id = %s
+                      AND o.status NOT IN ('CANCELLED', 'REJECTED')
+                      AND (COALESCE(o.updated_at, o.created_at) AT TIME ZONE %s)::date = %s
+                ) t
+                GROUP BY product_name
+                ORDER BY gross_sales_paise DESC
+                LIMIT 5;
+                """,
+                (store_id, tz_name, today_date, store_id, tz_name, today_date),
+            )
+            top_today_rows = cur.fetchall()
+            is_recent = False
+            if not top_today_rows:
+                # Fall back to past 30 days if today has no sales yet
+                cur.execute(
+                    """
+                    SELECT
+                        product_name,
+                        SUM(line_total_paise) AS gross_sales_paise,
+                        SUM(qty) AS total_qty
+                    FROM (
+                        SELECT p.name AS product_name, psi.line_total_paise, psi.qty
+                        FROM pos.v_sale_lines psi
+                        JOIN pos.v_sales ps ON ps.id = psi.pos_sale_id
+                        JOIN catalog.v_items p ON p.id = psi.product_id
+                        WHERE ps.store_id = %s
+                          AND ps.status <> 'voided'
+                          AND (ps.sold_at AT TIME ZONE %s) >= (now() - interval '30 days')
+
+                        UNION ALL
+
+                        SELECT oi.name_snapshot AS product_name, oi.line_total_paise, oi.qty
+                        FROM orders.v_order_lines oi
+                        JOIN orders.v_orders o ON o.id = oi.order_id
+                        WHERE o.store_id = %s
+                          AND o.status NOT IN ('CANCELLED', 'REJECTED')
+                          AND (COALESCE(o.updated_at, o.created_at) AT TIME ZONE %s) >= (now() - interval '30 days')
+                    ) t
+                    GROUP BY product_name
+                    ORDER BY gross_sales_paise DESC
+                    LIMIT 5;
+                    """,
+                    (store_id, tz_name, store_id, tz_name),
+                )
+                top_today_rows = cur.fetchall()
+                if top_today_rows:
+                    is_recent = True
+
+            top_selling_today = [
+                {
+                    "name": r["product_name"],
+                    "gross_sales_paise": int(r["gross_sales_paise"]) if can_see_money else None,
+                    "gross_sales_rupees": round(int(r["gross_sales_paise"]) / 100.0, 2) if can_see_money else None,
+                    "qty": int(r["total_qty"]),
+                    "is_recent": is_recent,
+                }
+                for r in top_today_rows
+            ]
+
+            # 14. Brief rules
             brief = build_today_brief(
                 waiting_orders_count=w_count,
                 oldest_waiting_minutes=oldest_waiting_min,
@@ -677,6 +903,7 @@ def get_store_today(
         "brief": brief,
         "running_out": running_out_candidates[:5],
         "not_selling": not_selling_candidates[:5] if can_see_money else [],
+        "top_selling_today": top_selling_today,
         "approvals_pending": approvals_pending,
         "activity": recent_acts,
         "yesterday_closed": yesterday_closed,

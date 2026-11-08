@@ -38,6 +38,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { CartPilotLogo } from "@/components/common/CartPilotLogo";
 import {
   Dialog,
   DialogContent,
@@ -80,7 +81,7 @@ export const MAIN_NAV_ITEMS: NavItem[] = [
   { label: "Sales", path: "/store-admin/sales", icon: TrendingUp, minRole: "staff" },
   { label: "Billing", path: "/store-admin/pos", icon: ScanBarcode, minRole: "staff" },
   { label: "Orders", path: "/store-admin/orders", icon: ClipboardList, badgeKey: "newOrders", minRole: "staff" },
-  { label: "Stock", path: "/store-admin/stock", icon: Package, badgeKey: "stockAlerts", minRole: "staff" },
+  { label: "Stock", path: "/store-admin/stock", icon: Package, minRole: "staff" },
   { label: "Stock ledger", path: "/store-admin/stock-ledger", icon: FileSpreadsheet, minRole: "manager" },
 ];
 
@@ -189,9 +190,7 @@ function OnboardingShell({ children }: { children: React.ReactNode }) {
         {/* Focused Top Header */}
         <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between shrink-0 sticky top-0 z-30 shadow-2xs">
           <div className="flex items-center gap-3">
-            <span className="w-9 h-9 rounded-xl bg-teal-800 text-white grid place-items-center font-display font-extrabold text-sm shadow-xs">
-              CP
-            </span>
+            <CartPilotLogo size="md" variant="icon" />
             <div>
               <span className="font-display font-bold text-slate-900 text-base leading-tight block">
                 CartPilot
@@ -204,8 +203,11 @@ function OnboardingShell({ children }: { children: React.ReactNode }) {
 
           <div className="flex items-center gap-3">
             {user && (
-              <span className="hidden sm:inline-flex text-xs text-slate-500 font-medium">
-                Signed in as <strong className="ml-1 text-slate-800 font-semibold">{user.name || user.email}</strong>
+              <span className="hidden sm:inline-flex text-xs text-slate-500 font-medium items-center max-w-[240px]">
+                <span className="shrink-0">Signed in as</span>
+                <strong className="ml-1 text-slate-800 font-semibold truncate max-w-[140px]" title={user.name || user.email}>
+                  {user.name || user.email}
+                </strong>
               </span>
             )}
             <Button
@@ -420,16 +422,6 @@ function AdminShell({ children }: { children: React.ReactNode }) {
         </span>
       );
     }
-    if (key === "stockAlerts" && extraCounts.stockAlerts > 0) {
-      return (
-        <span
-          className="min-w-[20px] h-5 px-1.5 rounded-full bg-slate-200 text-slate-800 text-[11px] font-semibold grid place-items-center tabular-nums"
-          title={`${extraCounts.stockAlerts} stock alerts`}
-        >
-          {extraCounts.stockAlerts}
-        </span>
-      );
-    }
     if (key === "yesterdayUnclosed" && extraCounts.yesterdayUnclosed) {
       return (
         <span
@@ -457,11 +449,8 @@ function AdminShell({ children }: { children: React.ReactNode }) {
         }`}
       >
         {!collapsed && (
-          <Link href="/store-admin" className="flex items-center gap-2">
-            <span className="w-8 h-8 rounded-lg bg-teal-700 text-white grid place-items-center font-display font-extrabold text-sm">
-              CP
-            </span>
-            <span className="font-display font-extrabold text-[17px] tracking-tight text-slate-900">CartPilot</span>
+          <Link href="/store-admin" className="flex items-center">
+            <CartPilotLogo size="sm" />
           </Link>
         )}
         <SidebarToggle collapsed={collapsed} onClick={toggleCollapsed} />
@@ -616,13 +605,13 @@ function AdminShell({ children }: { children: React.ReactNode }) {
         {/* Desktop Sidebar (collapsible) */}
         <aside
           className={`hidden md:block fixed inset-y-0 left-0 border-r border-slate-200 z-30 transition-[width] duration-200 ${
-            collapsed ? "w-16" : "w-64"
+            collapsed ? "w-16" : "w-56"
           }`}
         >
           {sidebar}
         </aside>
 
-        <div className={`transition-[padding] duration-200 ${collapsed ? "md:pl-16" : "md:pl-64"} ${isAskPage ? "flex-1 min-h-0 flex flex-col h-full overflow-hidden" : ""}`}>
+        <div className={`transition-[padding] duration-200 ${collapsed ? "md:pl-16" : "md:pl-56"} ${isAskPage ? "flex-1 min-h-0 flex flex-col h-full overflow-hidden" : ""}`}>
           {/* Top navbar (all screens) */}
           <header className="shrink-0 sticky top-0 z-20 h-14 bg-white/95 backdrop-blur border-b border-slate-200 flex items-center gap-2 px-3 sm:px-4">
             <span className="font-display font-bold text-slate-900 text-[15px] truncate flex-1 min-w-0">

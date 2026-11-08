@@ -19,6 +19,11 @@ import {
   ExternalLink,
   ShieldAlert,
   Share2,
+  PieChart as LucidePieChart,
+  Truck,
+  PackagePlus,
+  Building2,
+  Plus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -37,6 +42,100 @@ import { useOfflineSync } from "@/lib/offlineQueue";
 import { useOrderInbox } from "@/hooks/useOrderInbox";
 import { rupees, formatQty } from "@/lib/pricing";
 import { toast } from "sonner";
+import { Isometric3DPieChart, ISOMETRIC_PIE_COLORS } from "@/components/store-admin/Isometric3DPieChart";
+
+function compactName(name: string): string {
+  if (!name) return "";
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) {
+    return parts[0].length > 10 ? `${parts[0].slice(0, 8)}...` : parts[0];
+  }
+  const candidate = `${parts[0]} ${parts[1]}`;
+  return candidate.length > 11 ? `${candidate.slice(0, 10)}...` : `${candidate}...`;
+}
+
+function formatActionItemText(text?: string): string {
+  if (!text) return "";
+  return text.replace(/(\d+)\s*min/g, (match, p1) => {
+    const m = parseInt(p1, 10);
+    if (m >= 60) {
+      const hours = Math.floor(m / 60);
+      const remM = m % 60;
+      if (hours < 24) {
+        return remM ? `${hours}h ${remM}m` : `${hours}h`;
+      }
+      const days = Math.floor(hours / 24);
+      const remH = hours % 24;
+      return remH ? `${days}d ${remH}h` : `${days}d`;
+    }
+    return match;
+  });
+}
+
+export type ActionTag = "View" | "Resolve" | "Approve" | "Buy" | "Pay";
+
+export function getActionTag(item: any): ActionTag {
+  const explicit = (item?.button_text || "").trim().toLowerCase();
+  if (
+    explicit === "view" ||
+    explicit === "view orders" ||
+    explicit === "view stock" ||
+    explicit === "check bills"
+  ) {
+    return "View";
+  }
+  if (
+    explicit === "resolve" ||
+    explicit === "call" ||
+    explicit === "fix bills" ||
+    explicit === "fix stock" ||
+    explicit === "close the day"
+  ) {
+    return "Resolve";
+  }
+  if (explicit === "approve" || explicit === "review") {
+    return "Approve";
+  }
+  if (explicit === "buy" || explicit === "shopping list") {
+    return "Buy";
+  }
+  if (explicit === "pay" || explicit === "supplier dues") {
+    return "Pay";
+  }
+
+  switch (item?.kind) {
+    case "orders_waiting":
+    case "flagged_bills":
+    case "expiring_stock":
+      return "View";
+
+    case "pickup_uncollected":
+    case "order_issue":
+    case "negative_stock":
+    case "offline_failed":
+    case "yesterday_unclosed":
+      return "Resolve";
+
+    case "pending_approvals":
+      return "Approve";
+
+    case "running_out":
+    case "buying":
+      return "Buy";
+
+    case "supplier_due":
+      return "Pay";
+
+    default: {
+      const text = (item?.text || "").toLowerCase();
+      if (text.includes("due") || text.includes("pay") || text.includes("overdue")) return "Pay";
+      if (text.includes("approval") || text.includes("need your ok") || text.includes("refund")) return "Approve";
+      if (text.includes("running out") || text.includes("buy") || text.includes("stockout") || text.includes("shopping")) return "Buy";
+      if (text.includes("report") || text.includes("issue") || text.includes("negative") || text.includes("uncollected") || text.includes("didn't save") || text.includes("discrepancy")) return "Resolve";
+      return "View";
+    }
+  }
+}
 
 export default function TodayPage() {
   const storeId = useActiveStoreId();
@@ -53,11 +152,39 @@ export default function TodayPage() {
   const [pauseDialogOpen, setPauseDialogOpen] = useState(false);
   const [pauseNote, setPauseNote] = useState("");
   const [pausing, setPausing] = useState(false);
+  const [activePieIndex, setActivePieIndex] = useState<number | null>(null);
 
-  const loadTodayData = useCallback(async () => {
+  // Purchase Order Quick-Placement Dialog State
+  const [poDialogOpen, setPoDialogOpen] = useState(false);
+  const [selectedPoItem, setSelectedPoItem] = useState<any>(null);
+  const [suppliers, setSuppliers] = useState<any[]>([]);
+  const [poForm, setPoForm] = useState<{
+    supplier_id: string;
+    order_qty: number;
+    unit_cost_rupees: number;
+    expected_delivery_date: string;
+    notes: string;
+  }>({
+    supplier_id: "",
+    order_qty: 10,
+    unit_cost_rupees: 0,
+    expected_delivery_date: "",
+    notes: "",
+  });
+  const [savingPo, setSavingPo] = useState(false);
+  const [issuingPo, setIssuingPo] = useState(false);
+  const [recentPo, setRecentPo] = useState<{
+    po_number: string;
+    supplier_name: string;
+    product_name: string;
+    qty: number;
+    unit?: string;
+  } | null>(null);
+
+  const loadTodayData = useCallback(async (refresh = false) => {
     if (!storeId) return;
     try {
-      const res = await platformApi.getToday(storeId);
+      const res = await platformApi.getToday(storeId, refresh);
       setData(res);
     } catch (err: any) {
       toast.error(err.message || "Failed to load today's dashboard");
@@ -65,6 +192,137 @@ export default function TodayPage() {
       setLoading(false);
     }
   }, [storeId]);
+
+  useEffect(() => {
+    if (!storeId) return;
+    platformApi
+      .getSuppliers(storeId)
+      .then((res: any) => {
+        setSuppliers(res?.suppliers || (Array.isArray(res) ? res : []));
+      })
+      .catch(() => setSuppliers([]));
+  }, [storeId]);
+
+  const handleOpenPoModal = (item: any) => {
+    setSelectedPoItem(item);
+    const leadDays = item.supplier_lead_time_days || 3;
+    const expDate = new Date();
+    expDate.setDate(expDate.getDate() + leadDays);
+    const dateStr = expDate.toISOString().slice(0, 10);
+
+    const costPaise = item.cost_paise || 0;
+    const costRupees = costPaise > 0 ? Number((costPaise / 100).toFixed(2)) : 0;
+    const initialQty = item.suggested_order_qty || 10;
+    const matchedSup = suppliers.find((s) => s.id === item.supplier_id);
+    const defaultSupId = matchedSup?.id || item.supplier_id || (suppliers[0]?.id || "");
+
+    setPoForm({
+      supplier_id: defaultSupId,
+      order_qty: initialQty,
+      unit_cost_rupees: costRupees,
+      expected_delivery_date: dateStr,
+      notes: `Restock for ${item.name}`,
+    });
+    setPoDialogOpen(true);
+  };
+
+  const handleSaveDraftPo = async () => {
+    if (!storeId || !selectedPoItem) return;
+    if (!poForm.supplier_id) {
+      toast.error("Please select a supplier");
+      return;
+    }
+    if (poForm.order_qty <= 0) {
+      toast.error("Quantity must be greater than 0");
+      return;
+    }
+    setSavingPo(true);
+    try {
+      const payload = {
+        supplier_id: poForm.supplier_id,
+        expected_delivery_date: poForm.expected_delivery_date || null,
+        notes: poForm.notes || undefined,
+        items: [
+          {
+            product_id: selectedPoItem.product_id,
+            order_qty: Number(poForm.order_qty),
+            unit_cost_paise: Math.round(Number(poForm.unit_cost_rupees) * 100),
+            cost_unit_qty: selectedPoItem.cost_unit_qty || 1,
+            unit: selectedPoItem.unit,
+          },
+        ],
+      };
+      const res = await platformApi.createPurchaseOrder(storeId, payload);
+      const poNum = res?.purchase_order?.po_number || "Draft";
+      const sup = suppliers.find((s) => s.id === poForm.supplier_id);
+      const supName = sup?.name || selectedPoItem.supplier_name || "Supplier";
+      toast.success(`Purchase Order ${poNum} created as draft!`);
+      setRecentPo({
+        po_number: poNum,
+        supplier_name: supName,
+        product_name: selectedPoItem.name,
+        qty: Number(poForm.order_qty),
+        unit: selectedPoItem.unit,
+      });
+      setPoDialogOpen(false);
+      loadTodayData(true);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to create purchase order");
+    } finally {
+      setSavingPo(false);
+    }
+  };
+
+  const handlePlacePo = async () => {
+    if (!storeId || !selectedPoItem) return;
+    if (!poForm.supplier_id) {
+      toast.error("Please select a supplier");
+      return;
+    }
+    if (poForm.order_qty <= 0) {
+      toast.error("Quantity must be greater than 0");
+      return;
+    }
+    setIssuingPo(true);
+    try {
+      const payload = {
+        supplier_id: poForm.supplier_id,
+        expected_delivery_date: poForm.expected_delivery_date || null,
+        notes: poForm.notes || undefined,
+        items: [
+          {
+            product_id: selectedPoItem.product_id,
+            order_qty: Number(poForm.order_qty),
+            unit_cost_paise: Math.round(Number(poForm.unit_cost_rupees) * 100),
+            cost_unit_qty: selectedPoItem.cost_unit_qty || 1,
+            unit: selectedPoItem.unit,
+          },
+        ],
+      };
+      const res = await platformApi.createPurchaseOrder(storeId, payload);
+      const poId = res?.purchase_order?.id;
+      const poNum = res?.purchase_order?.po_number || "";
+      if (poId) {
+        await platformApi.issuePurchaseOrder(storeId, poId);
+      }
+      const sup = suppliers.find((s) => s.id === poForm.supplier_id);
+      const supName = sup?.name || selectedPoItem.supplier_name || "Supplier";
+      toast.success(`Purchase Order ${poNum} placed and issued to ${supName}!`);
+      setRecentPo({
+        po_number: poNum,
+        supplier_name: supName,
+        product_name: selectedPoItem.name,
+        qty: Number(poForm.order_qty),
+        unit: selectedPoItem.unit,
+      });
+      setPoDialogOpen(false);
+      loadTodayData(true);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to place purchase order");
+    } finally {
+      setIssuingPo(false);
+    }
+  };
 
   useEffect(() => {
     loadTodayData();
@@ -129,7 +387,7 @@ export default function TodayPage() {
         severity: "red",
         text: `${failedCount} offline bill${failedCount > 1 ? "s" : ""} didn't save`,
         link: "/store-admin/pos?failed=1",
-        button_text: "Fix bills",
+        button_text: "Resolve",
       });
     }
     return list;
@@ -148,9 +406,6 @@ export default function TodayPage() {
       `${storeName} · ${dateStr}`,
       data?.today?.sales_paise != null
         ? `Sales ₹${(data.today.sales_paise / 100).toLocaleString("en-IN")} (${data.today.bills || 0} bills) · Online ₹${((data.today.online_paise || 0) / 100).toLocaleString("en-IN")}`
-        : null,
-      data?.today?.profit_paise != null
-        ? `Approx profit ₹${(data.today.profit_paise / 100).toLocaleString("en-IN")}`
         : null,
       data?.stock?.out > 0
         ? `Out of stock: ${data.stock.out} items`
@@ -278,10 +533,6 @@ export default function TodayPage() {
             <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
               {data?.today?.sales_paise != null ? rupees(data.today.sales_paise) : "—"}
             </div>
-            <p className="text-[11px] text-slate-500 mt-1 truncate">
-              Counter {data?.today?.counter_paise ? rupees(data.today.counter_paise) : "₹0"} · Online{" "}
-              {data?.today?.online_paise ? rupees(data.today.online_paise) : "₹0"}
-            </p>
           </Link>
         ) : (
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm">
@@ -289,35 +540,21 @@ export default function TodayPage() {
             <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
               {data?.today?.bills ?? 0}
             </div>
-            <p className="text-[11px] text-slate-500 mt-1">Cashier counter bills</p>
           </div>
         )}
 
-        {/* Tile 2: Approx profit */}
-        {canSeeMoney ? (
-          <Link
-            href="/store-admin/sales"
-            className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
-          >
-            <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
-              Approx profit
-            </span>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
-              {data?.today?.profit_paise != null ? rupees(data.today.profit_paise) : "—"}
-            </div>
-            <p className="text-[11px] text-slate-500 mt-1 truncate">
-              Cost known for {data?.today?.profit_cost_coverage_pct ?? 0}% of sales
-            </p>
-          </Link>
-        ) : (
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm">
-            <span className="text-xs font-semibold text-slate-400 block">Today's Shift</span>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
-              Active
-            </div>
-            <p className="text-[11px] text-slate-500 mt-1">Counter ready</p>
+        {/* Tile 2: Bills today */}
+        <Link
+          href="/store-admin/sales"
+          className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
+        >
+          <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
+            Bills today
+          </span>
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
+            {data?.today?.bills ?? 0}
           </div>
-        )}
+        </Link>
 
         {/* Tile 3: Online orders */}
         <Link
@@ -335,9 +572,6 @@ export default function TodayPage() {
           <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
             {data?.orders?.waiting ?? 0}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1 truncate">
-            {data?.orders?.done_today ?? 0} done today · {data?.orders?.packing ?? 0} packing
-          </p>
         </Link>
 
         {/* Tile 4: Stock alerts */}
@@ -351,9 +585,6 @@ export default function TodayPage() {
           <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
             {(data?.stock?.low || 0) + (data?.stock?.out || 0)}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1 truncate">
-            {data?.stock?.low ?? 0} running low · {data?.stock?.out ?? 0} out of stock
-          </p>
         </Link>
       </div>
 
@@ -384,7 +615,7 @@ export default function TodayPage() {
                     />
                     <div>
                       <p className="text-xs sm:text-sm font-semibold text-slate-900 leading-snug">
-                        {item.text}
+                        {formatActionItemText(item.text)}
                       </p>
                       {item.meta?.details && (
                         <p className="text-[11px] text-slate-500 mt-0.5">{item.meta.details}</p>
@@ -393,25 +624,35 @@ export default function TodayPage() {
                   </div>
 
                   <div className="shrink-0 pl-4 sm:pl-0">
-                    {item.phone ? (
-                      <a
-                        href={`tel:${item.phone}`}
-                        className="h-8 px-3 rounded-lg bg-teal-700 hover:bg-teal-800 !text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-95"
+                    {item.kind === "running_out" ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cand =
+                            (data?.running_out || []).find((r: any) => r.product_id === item.meta?.product_id) ||
+                            item.meta?.product;
+                          if (cand) {
+                            handleOpenPoModal(cand);
+                          } else {
+                            setLocation(item.link || "/store-admin/buying");
+                          }
+                        }}
+                        className="w-32 h-8 px-3 rounded-xl bg-teal-700 hover:bg-teal-800 !text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition-all active:scale-95 cursor-pointer"
                       >
-                        <Phone className="w-3.5 h-3.5 !text-white" />
-                        <span className="!text-white">Call customer</span>
-                      </a>
+                        <span className="!text-white truncate">Buy</span>
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0 !text-white" />
+                      </button>
                     ) : item.link ? (
                       <Link
                         href={item.link}
-                        className={`h-8 px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-95 ${
+                        className={`w-32 h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition-all active:scale-95 ${
                           isRed
                             ? "bg-rose-600 hover:bg-rose-700 !text-white"
                             : "bg-teal-700 hover:bg-teal-800 !text-white"
                         }`}
                       >
-                        <span className="!text-white">{item.button_text || "Take action"}</span>
-                        <ArrowRight className="w-3.5 h-3.5 !text-white" />
+                        <span className="!text-white truncate">{getActionTag(item)}</span>
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0 !text-white" />
                       </Link>
                     ) : null}
                   </div>
@@ -472,6 +713,42 @@ export default function TodayPage() {
         </div>
       )}
 
+      {/* Recent PO Placed Confirmation Banner */}
+      {recentPo && (
+        <div className="bg-emerald-50 border border-emerald-200/90 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center text-white shrink-0 shadow-xs">
+              <Truck className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-xs font-bold text-emerald-950 flex items-center gap-2">
+                <span>Purchase Order {recentPo.po_number} Placed!</span>
+                <span className="bg-emerald-200/80 text-emerald-900 text-[10px] px-2 py-0.5 rounded-full font-extrabold">Active</span>
+              </div>
+              <div className="text-[11px] text-emerald-800">
+                {recentPo.qty} {recentPo.unit || "units"} of <span className="font-semibold">{recentPo.product_name}</span> ordered from <span className="font-semibold">{recentPo.supplier_name}</span>.
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/store-admin/buying"
+              className="text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 rounded-lg flex items-center gap-1 transition-colors shadow-2xs"
+            >
+              <span>View in Purchase</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => setRecentPo(null)}
+              className="text-emerald-700 hover:text-emerald-900 text-xs px-2 py-1 font-semibold cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 5.1 (6) Running out and Not selling side-by-side */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Running Out */}
@@ -488,85 +765,149 @@ export default function TodayPage() {
             </Link>
           </div>
 
-          {data?.running_out && data.running_out.length > 0 ? (
-            <div className="divide-y divide-slate-100">
-              {data.running_out.slice(0, 5).map((it: any) => (
-                <div key={it.product_id} className="py-2.5 flex items-center justify-between text-xs">
-                  <div className="min-w-0 mr-2">
-                    <span className="font-bold text-slate-900 block truncate">{it.name}</span>
-                    <span className="text-[11px] text-slate-500">
-                      {formatQty(it.on_hand, it.unit)} left · sells ~{formatQty(it.per_day, it.unit)}/day
-                    </span>
-                  </div>
-                  <span className="font-extrabold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full shrink-0">
-                    {it.days_left != null ? `~${Number(it.days_left).toFixed(1)} days` : "Low"}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-slate-400 py-6 text-center">
-              All fast-selling items have healthy stock levels.
-            </p>
-          )}
-        </div>
-
-        {/* Not Selling (owner/manager only) */}
-        {canSeeMoney ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="font-extrabold text-sm sm:text-base text-slate-900">Not selling</h3>
-                <p className="text-[11px] text-slate-500">
-                  {rupees(data?.stock?.not_selling_value_paise || 0)} stuck in unsold items
-                </p>
-              </div>
-              <Link
-                href="/store-admin/stock?filter=not_selling"
-                className="text-xs font-bold text-teal-700 hover:underline"
-              >
-                View all →
-              </Link>
-            </div>
-
-            {data?.not_selling && data.not_selling.length > 0 ? (
+          {(() => {
+            const list = (data?.running_out || []).filter((it: any) => (it.open_po_qty || 0) <= 0);
+            return list.length > 0 ? (
               <div className="divide-y divide-slate-100">
-                {data.not_selling.slice(0, 5).map((it: any) => (
-                  <div key={it.product_id} className="py-2.5 flex items-center justify-between text-xs">
-                    <div className="min-w-0 mr-2">
-                      <span className="font-bold text-slate-900 block truncate">{it.name}</span>
+                {list.slice(0, 5).map((it: any) => (
+                  <div
+                    key={it.product_id}
+                    onClick={() => handleOpenPoModal(it)}
+                    className="py-2.5 px-2 -mx-2 rounded-xl flex items-center justify-between text-xs hover:bg-slate-50 transition-colors cursor-pointer group"
+                    title="Click to create and place purchase order"
+                  >
+                    <div className="min-w-0 mr-2 flex-1">
+                      <span className="font-bold text-slate-900 block truncate group-hover:text-teal-700 transition-colors">
+                        {it.name}
+                      </span>
                       <span className="text-[11px] text-slate-500">
-                        {formatQty(it.on_hand, it.unit)} · no sale in {it.days_no_sale} days
+                        {formatQty(it.on_hand, it.unit)} left · sells ~{formatQty(it.per_day, it.unit)}/day
                       </span>
                     </div>
-                    <span className="font-bold text-slate-700 shrink-0">
-                      {rupees(it.value_at_cost_paise || 0)}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-extrabold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full">
+                        {it.days_left != null ? `~${Number(it.days_left).toFixed(1)} days` : "Low"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenPoModal(it);
+                        }}
+                        className="px-2 py-1 rounded-lg bg-teal-50 group-hover:bg-teal-700 text-teal-800 group-hover:text-white font-bold text-[11px] border border-teal-200 group-hover:border-teal-700 transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
+                      >
+                        <PackagePlus className="w-3.5 h-3.5" />
+                        <span>Order</span>
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
             ) : (
               <p className="text-xs text-slate-400 py-6 text-center">
-                No dead stock detected in the past 30 days.
+                All fast-selling items have healthy stock levels.
               </p>
-            )}
-          </div>
-        ) : (
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
-            <h3 className="font-extrabold text-sm sm:text-base text-slate-900">Online Store</h3>
-            <p className="text-xs text-slate-500">
-              Customers can order online from your shop at any time.
-            </p>
-            <a
-              href="/"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-700 hover:underline pt-2"
+            );
+          })()}
+        </div>
+
+        {/* Top selling items today with Interactive Zooming Pie Chart */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3 flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-lg bg-teal-50 border border-teal-200/60 flex items-center justify-center text-teal-700">
+                <LucidePieChart className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="font-extrabold text-sm sm:text-base text-slate-900 leading-tight">
+                  Top selling items today
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  {data?.top_selling_today?.[0]?.is_recent
+                    ? "Top items by recent sales"
+                    : data?.top_selling_today?.length
+                    ? `Top ${data.top_selling_today.length} gross sales today`
+                    : "Top 5 gross sales today"}
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/store-admin/sales"
+              className="text-xs font-bold text-teal-700 hover:underline"
             >
-              <ExternalLink className="w-3.5 h-3.5" /> View live storefront
-            </a>
+              Sales details →
+            </Link>
           </div>
-        )}
+
+          {data?.top_selling_today && data.top_selling_today.length > 0 ? (
+            (() => {
+              const items = data.top_selling_today;
+
+              return (
+                <div className="flex flex-col items-center w-full flex-1 justify-between">
+                  {/* Dominant 3D Isometric Pie Chart covering ~80% of space */}
+                  <div className="w-full flex-1 flex items-center justify-center min-h-[230px]">
+                    <Isometric3DPieChart
+                      items={items}
+                      canSeeMoney={canSeeMoney}
+                      activeIndex={activePieIndex}
+                      onHover={setActivePieIndex}
+                    />
+                  </div>
+
+                  {/* Compact Bottom Items List (Very small text & price, reduced words with ...) */}
+                  <div className="w-full flex flex-wrap items-center justify-center gap-1.5 pt-2 border-t border-slate-100 select-none">
+                    {items.map((it: any, index: number) => {
+                      const isHovered = activePieIndex === index;
+                      const color = ISOMETRIC_PIE_COLORS[index % ISOMETRIC_PIE_COLORS.length];
+                      const shortTitle = compactName(it.name);
+
+                      return (
+                        <button
+                          key={it.name + index}
+                          type="button"
+                          onMouseEnter={() => setActivePieIndex(index)}
+                          onMouseLeave={() => setActivePieIndex(null)}
+                          className={`px-2 py-0.5 rounded-md flex items-center gap-1.5 transition-all duration-150 border text-[10px] leading-tight cursor-pointer ${
+                            isHovered
+                              ? "bg-slate-900 border-slate-900 text-white shadow-sm scale-105"
+                              : "bg-slate-50 border-slate-200/80 text-slate-600 hover:bg-slate-100 hover:border-slate-300"
+                          }`}
+                          title={`${it.name} - ${rupees(it.gross_sales_paise)} (${it.qty} sold)`}
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: color.top }}
+                          />
+                          <span className="font-semibold">{shortTitle}</span>
+                          {canSeeMoney && it.gross_sales_paise != null && (
+                            <span
+                              className={`font-mono text-[9.5px] ${
+                                isHovered ? "text-emerald-400 font-bold" : "text-slate-400 font-medium"
+                              }`}
+                            >
+                              {rupees(it.gross_sales_paise)}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()
+          ) : (
+            <div className="py-7 px-4 flex flex-col items-center justify-center text-center">
+              <div className="w-10 h-10 rounded-full bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-400 mb-2">
+                <TrendingUp className="w-4 h-4 text-slate-400" />
+              </div>
+              <p className="text-xs font-bold text-slate-700">No sales recorded yet today</p>
+              <p className="text-[11px] text-slate-400 max-w-xs mt-0.5">
+                Counter and online orders will automatically update this chart with your top grossing items.
+              </p>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* 5.1 (7) Recent Activity (Last 5 items) */}
@@ -688,6 +1029,207 @@ export default function TodayPage() {
               }
             >
               {isOnlinePaused ? "Open Shop" : "Pause Online Shop"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Quick Create & Place Purchase Order Dialog */}
+      <Dialog open={poDialogOpen} onOpenChange={setPoDialogOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-teal-50 border border-teal-200/80 text-teal-700 flex items-center justify-center shrink-0">
+                <PackagePlus className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <DialogTitle className="text-base font-bold text-slate-900">
+                  New Purchase Order
+                </DialogTitle>
+                <DialogDescription className="text-xs text-slate-500 truncate">
+                  Edit restock quantities, cost, and place PO directly with supplier.
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {selectedPoItem && (
+            <div className="space-y-4 py-2 text-xs">
+              {/* Product Brief Card */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="font-extrabold text-sm text-slate-900 truncate">
+                    {selectedPoItem.name}
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
+                    <span>In stock: <strong className="text-slate-800">{formatQty(selectedPoItem.on_hand, selectedPoItem.unit)}</strong></span>
+                    <span>·</span>
+                    <span>Velocity: <strong className="text-slate-800">~{formatQty(selectedPoItem.per_day, selectedPoItem.unit)}/day</strong></span>
+                  </div>
+                </div>
+                <div className="shrink-0 text-right">
+                  <span className="font-extrabold text-rose-700 bg-rose-100/70 border border-rose-200 px-2 py-0.5 rounded-full text-[11px] block">
+                    {selectedPoItem.days_left != null ? `~${Number(selectedPoItem.days_left).toFixed(1)} days left` : "Low Stock"}
+                  </span>
+                  {selectedPoItem.suggested_order_qty && (
+                    <span className="text-[10px] text-teal-700 font-semibold block mt-1">
+                      Target: +{selectedPoItem.suggested_order_qty} {selectedPoItem.unit || "pcs"}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Supplier Selection */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Supplier / Vendor</span>
+                </label>
+                <select
+                  value={poForm.supplier_id}
+                  onChange={(e) => setPoForm((prev) => ({ ...prev, supplier_id: e.target.value }))}
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-transparent cursor-pointer"
+                >
+                  {suppliers.length === 0 && (
+                    <option value="">No suppliers configured</option>
+                  )}
+                  {suppliers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} {s.contact_person ? `(${s.contact_person})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Order Quantity with quick presets */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-700">
+                    Order Quantity ({selectedPoItem.unit || "pcs"})
+                  </label>
+                  <div className="flex items-center gap-1">
+                    {[5, 10, 25, 50].map((inc) => (
+                      <button
+                        key={inc}
+                        type="button"
+                        onClick={() =>
+                          setPoForm((prev) => ({
+                            ...prev,
+                            order_qty: Math.max(1, Number(prev.order_qty || 0) + inc),
+                          }))
+                        }
+                        className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-teal-50 hover:text-teal-800 text-[10px] font-semibold text-slate-600 border border-slate-200 transition-colors cursor-pointer"
+                      >
+                        +{inc}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <Input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={poForm.order_qty || ""}
+                  onChange={(e) =>
+                    setPoForm((prev) => ({
+                      ...prev,
+                      order_qty: Math.max(0, parseInt(e.target.value, 10) || 0),
+                    }))
+                  }
+                  className="text-xs h-9 font-semibold"
+                />
+              </div>
+
+              {/* Unit Cost & Total Value */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700">
+                    Unit Cost Price (₹)
+                  </label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={poForm.unit_cost_rupees || ""}
+                    onChange={(e) =>
+                      setPoForm((prev) => ({
+                        ...prev,
+                        unit_cost_rupees: Math.max(0, parseFloat(e.target.value) || 0),
+                      }))
+                    }
+                    className="text-xs h-9 font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700">
+                    Total Estimated Cost
+                  </label>
+                  <div className="h-9 px-3 rounded-lg bg-teal-50/70 border border-teal-200/80 flex items-center font-mono font-bold text-teal-900 text-xs">
+                    ₹{(Number(poForm.order_qty || 0) * Number(poForm.unit_cost_rupees || 0)).toLocaleString("en-IN", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Expected Delivery Date & Notes */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700">
+                    Expected Delivery Date
+                  </label>
+                  <Input
+                    type="date"
+                    value={poForm.expected_delivery_date}
+                    onChange={(e) =>
+                      setPoForm((prev) => ({ ...prev, expected_delivery_date: e.target.value }))
+                    }
+                    className="text-xs h-9"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700">
+                    PO Notes / Ref
+                  </label>
+                  <Input
+                    type="text"
+                    placeholder="e.g. Urgent restock"
+                    value={poForm.notes}
+                    onChange={(e) =>
+                      setPoForm((prev) => ({ ...prev, notes: e.target.value }))
+                    }
+                    className="text-xs h-9"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2 sm:gap-2 pt-2 border-t border-slate-100">
+            <Button
+              variant="outline"
+              onClick={() => setPoDialogOpen(false)}
+              disabled={savingPo || issuingPo}
+              className="text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="outline"
+              onClick={handleSaveDraftPo}
+              disabled={savingPo || issuingPo}
+              className="text-xs font-bold border-slate-300 hover:bg-slate-50"
+            >
+              {savingPo ? "Saving..." : "Save Draft PO"}
+            </Button>
+            <Button
+              onClick={handlePlacePo}
+              disabled={savingPo || issuingPo}
+              className="bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm"
+            >
+              <Truck className="w-3.5 h-3.5" />
+              <span>{issuingPo ? "Placing..." : "Place Purchase Order"}</span>
             </Button>
           </DialogFooter>
         </DialogContent>
