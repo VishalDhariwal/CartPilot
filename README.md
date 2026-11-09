@@ -1,14 +1,6 @@
-# 🛒 CartPilot: Enterprise Agentic Commerce & Autonomous StoreOS
-
-[![Docker Compose](https://img.shields.io/badge/Docker_Compose-16_Services_Healthy-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16_RLS_Multi--Tenant-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org)
-[![Traefik](https://img.shields.io/badge/Gateway-Traefik_v3.1-24A1C1?logo=traefik&logoColor=white)](https://traefik.io)
-[![Model Context Protocol](https://img.shields.io/badge/MCP-FastMCP_Autonomous_Agent-8A2BE2)](packages/cartpilot_common/cartpilot_common/mcp_server.py)
-[![React 18](https://img.shields.io/badge/Frontend-React_18_TypeScript_Tailwind-61DAFB?logo=react&logoColor=black)](cartpilot-merchant/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-
-> **CartPilot** is an end-to-end, multi-tenant agentic commerce platform and autonomous store operating system. It powers everyday kirana, retail, and enterprise supermarket operations with deterministic policy guardrails, cryptographic transaction mandates, lead-time-aware inventory intelligence, a 4-tier neural recommendation engine, and native Model Context Protocol (MCP) agent discovery.
+# 🛒 CartPilot: Explainable Agentic Commerce Platform
+**Currently working on azure deployment 
+> **Autonomous AI Shopping Agents with Deterministic Guardrails, 4-Tier Hybrid Recommendations, Cryptographic Mandate Chains, and Merchant Autonomy Levers.**
 
 ---
 
