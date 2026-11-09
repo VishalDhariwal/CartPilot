@@ -379,8 +379,11 @@ export default function TodayPage() {
   };
 
   // Compile full needs_you list (backend + client-side failed offline bills)
+  // Note: Short / low-stock items are intentionally excluded as they have their own dedicated "Running out soon" table below.
   const fullNeedsYou = React.useMemo(() => {
-    const list = [...(data?.needs_you || [])];
+    const list = [...(data?.needs_you || [])].filter(
+      (it: any) => it.kind !== "running_out" && it.kind !== "yesterday_unclosed"
+    );
     if (failedCount > 0) {
       list.unshift({
         kind: "offline_failed",
@@ -823,11 +826,9 @@ export default function TodayPage() {
                   Top selling items today
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  {data?.top_selling_today?.[0]?.is_recent
-                    ? "Top items by recent sales"
-                    : data?.top_selling_today?.length
+                  {data?.top_selling_today && data.top_selling_today.length > 0
                     ? `Top ${data.top_selling_today.length} gross sales today`
-                    : "Top 5 gross sales today"}
+                    : "No sales recorded yet today"}
                 </p>
               </div>
             </div>

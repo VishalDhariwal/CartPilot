@@ -51,6 +51,40 @@ services:
       start_period: 3s
 
   # ---------------------------------------------------------------------------
+  # 2b. Apache Kafka 3.7 Event Streaming Engine (:9092, :29092)
+  # ---------------------------------------------------------------------------
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: cartpilot-kafka
+    restart: unless-stopped
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,EXTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 4
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    networks:
+      - cartpilot_net
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
   # 3. Dedicated PostgreSQL 16 Database Service (:5432)
   # ---------------------------------------------------------------------------
   db:
@@ -253,6 +287,10 @@ services:
         aliases:
           - storeops
           - core
+    volumes:
+      - ./packages:/app/packages
+      - ./services/storeops:/app/services/storeops
+      - ./services/core:/app/services/core
     depends_on:
       db:
         condition: service_healthy
@@ -351,7 +389,7 @@ services:
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
     volumes:
       - ./packages:/app/packages
-      - ./services/orders:/app/services/orders
+      - ./services/inventory:/app/services/inventory
       - ./services/core:/app/services/core
     networks:
       - cartpilot_net
@@ -394,7 +432,7 @@ services:
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
     volumes:
       - ./packages:/app/packages
-      - ./services/orders:/app/services/orders
+      - ./services/procurement:/app/services/procurement
       - ./services/core:/app/services/core
     networks:
       - cartpilot_net
@@ -492,7 +530,7 @@ services:
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
     volumes:
       - ./packages:/app/packages
-      - ./services/orders:/app/services/orders
+      - ./services/pos:/app/services/pos
       - ./services/core:/app/services/core
     networks:
       - cartpilot_net
@@ -582,6 +620,7 @@ services:
       - DATABASE_MARKET_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
       - TYPESENSE_URL=http://typesense:8108
       - TYPESENSE_API_KEY=cartpilot_typesense_secret_key_2026
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
       - OLLAMA_HOST=http://host.docker.internal:11434
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
     extra_hosts:
@@ -597,6 +636,8 @@ services:
       redis:
         condition: service_healthy
       typesense:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import sys; from cartpilot_common.db import system_transaction; conn=system_transaction().__enter__(); cur=conn.cursor(); cur.execute(\"SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM worker_heartbeats WHERE name='main'\"); r=cur.fetchone(); sys.exit(0 if r and r['age'] is not None and float(r['age']) < 90 else 1)"]
@@ -662,6 +703,8 @@ volumes:
     name: cartpilot_redis_data
   typesense_data:
     name: cartpilot_typesense_data
+  kafka_data:
+    name: cartpilot_kafka_data
 
 networks:
   cartpilot_net:

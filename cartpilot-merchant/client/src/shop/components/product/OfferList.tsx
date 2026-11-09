@@ -59,6 +59,7 @@ export function OfferList({ offers, product, className = "" }: OfferListProps) {
               name: offer.store_name,
               id: offer.store_id,
             };
+            const isLooseItem = (product as any).unit && ["g", "kg", "ml", "l"].includes(String((product as any).unit).toLowerCase());
             const itemMeta = {
               productId: product.id,
               name: product.name,
@@ -66,6 +67,10 @@ export function OfferList({ offers, product, className = "" }: OfferListProps) {
               pricePaise: offer.price_paise,
               availability: offer.availability,
               imageUrl: product.imageUrl,
+              packQty: isLooseItem ? ((product as any).priceUnitQty || 1000) : undefined,
+              packLabel: isLooseItem ? (["g", "kg"].includes(String((product as any).unit).toLowerCase()) ? "1 kg" : "1 L") : undefined,
+              unit: (product as any).unit,
+              ratePaise: isLooseItem ? offer.price_paise : undefined,
             };
 
             const res = addToCart(storeMeta, itemMeta, 1);

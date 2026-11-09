@@ -108,7 +108,36 @@ def process_outbox_batch(
                 # 1. Publish to Redis Stream cp.events
                 redis_client.xadd(stream_name, stream_entry, maxlen=1_000_000)
 
-                # 2. Mark event as processed in outbox
+                # 2. Publish to Apache Kafka (partitioned strictly by store_id)
+                try:
+                    from cartpilot_common.kafka_bus import (
+                        route_event_to_topic,
+                        extract_partition_key,
+                        publish_kafka_event,
+                    )
+                    kafka_topic = route_event_to_topic(schema, aggregate_type, event_type)
+                    partition_key = extract_partition_key(
+                        aggregate_id,
+                        payload_data if isinstance(payload_data, dict) else {},
+                    )
+                    publish_kafka_event(
+                        topic=kafka_topic,
+                        key=partition_key,
+                        payload={
+                            "event_id": event_id,
+                            "schema": schema,
+                            "aggregate_type": aggregate_type,
+                            "aggregate_id": aggregate_id,
+                            "event_type": event_type,
+                            "payload": payload_data,
+                            "dispatched_at": stream_entry["dispatched_at"],
+                        },
+                        headers={"source": f"{schema}.outbox", "event_type": event_type},
+                    )
+                except Exception as k_err:
+                    logger.warning(f"Kafka dispatch auxiliary error on {event_id}: {k_err}")
+
+                # 3. Mark event as processed in outbox
                 cur.execute(
                     f"UPDATE {schema}.outbox SET processed_at = now() WHERE id = %s;",
                     (event["id"],),

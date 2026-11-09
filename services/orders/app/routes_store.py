@@ -35,7 +35,7 @@ def get_orders_inbox_summary(
 ):
     """
     Inbox summary polled every 10-60s for real-time alerts.
-    waiting: CONFIRMED + RESERVED, packing: PICKING, ready: READY_FOR_PICKUP + OUT_FOR_DELIVERY.
+    waiting: CONFIRMED + RESERVED + PENDING_PAYMENT, packing: PICKING, ready: READY_FOR_PICKUP + OUT_FOR_DELIVERY.
     """
     now = datetime.now(timezone.utc)
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
@@ -43,10 +43,10 @@ def get_orders_inbox_summary(
             cur.execute(
                 """
                 SELECT
-                    COUNT(*) FILTER (WHERE status IN ('CONFIRMED', 'RESERVED')) AS waiting_count,
+                    COUNT(*) FILTER (WHERE status IN ('CONFIRMED', 'RESERVED', 'PENDING_PAYMENT')) AS waiting_count,
                     COUNT(*) FILTER (WHERE status = 'PICKING') AS packing_count,
                     COUNT(*) FILTER (WHERE status IN ('READY_FOR_PICKUP', 'OUT_FOR_DELIVERY')) AS ready_count,
-                    MIN(created_at) FILTER (WHERE status IN ('CONFIRMED', 'RESERVED')) AS oldest_waiting_created
+                    MIN(created_at) FILTER (WHERE status IN ('CONFIRMED', 'RESERVED', 'PENDING_PAYMENT')) AS oldest_waiting_created
                 FROM orders.orders
                 WHERE store_id = %s;
                 """,
@@ -57,17 +57,63 @@ def get_orders_inbox_summary(
             waiting_count = counts["waiting_count"] or 0
             packing_count = counts["packing_count"] or 0
             ready_count = counts["ready_count"] or 0
+            active_count = waiting_count + packing_count + ready_count
             oldest_created = counts["oldest_waiting_created"]
 
             oldest_waiting_seconds = 0
             if oldest_created:
                 oldest_waiting_seconds = max(0, int((now - oldest_created).total_seconds()))
 
+            # Fetch top 15 latest live/active customer orders for notification center
+            cur.execute(
+                """
+                SELECT
+                    o.id,
+                    o.status,
+                    o.fulfillment,
+                    o.total_paise,
+                    o.payment_status,
+                    o.created_at,
+                    c.name as customer_name,
+                    c.phone as customer_phone,
+                    s.name as store_name,
+                    s.slug as store_slug,
+                    (SELECT COUNT(*) FROM orders.order_items oi WHERE oi.order_id = o.id) as item_count
+                FROM orders.orders o
+                LEFT JOIN identity.customers c ON c.id = o.customer_id
+                LEFT JOIN identity.stores s ON s.id = o.store_id
+                WHERE o.store_id = %s AND o.status IN ('CONFIRMED', 'RESERVED', 'PICKING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY', 'PENDING_PAYMENT')
+                ORDER BY o.created_at DESC
+                LIMIT 15;
+                """,
+                (store_id,),
+            )
+            latest_rows = []
+            for r in cur.fetchall():
+                row_dict = dict(r)
+                store_info = row_dict.get("store_name") or row_dict.get("store_slug")
+                sc = compute_order_display_id(store_info, row_dict["id"], row_dict.get("created_at"))
+                row_dict["short_code"] = sc
+                row_dict["display_id"] = sc
+                row_dict["order_number"] = sc
+                row_dict["fulfillment"] = row_dict.get("fulfillment") or "pickup"
+                if row_dict.get("created_at"):
+                    row_dict["created_at"] = row_dict["created_at"].isoformat()
+                latest_rows.append(row_dict)
+
     return {
         "waiting": waiting_count,
+        "waiting_count": waiting_count,
         "packing": packing_count,
+        "packing_count": packing_count,
         "ready": ready_count,
+        "ready_count": ready_count,
+        "active_count": active_count,
+        "total_active": active_count,
         "oldest_waiting_seconds": oldest_waiting_seconds,
+        "oldest_waiting_minutes": oldest_waiting_seconds // 60,
+        "latest": latest_rows,
+        "server_time": now.isoformat(),
     }
 
 
@@ -161,6 +207,18 @@ def list_store_orders(
                     s.slug as store_slug,
                     s.name as store_name,
                     (
+                        SELECT json_build_object(
+                            'stars', rat.stars,
+                            'tags', rat.tags,
+                            'comment', rat.comment,
+                            'store_reply', rat.store_reply,
+                            'created_at', rat.created_at
+                        )
+                        FROM market.order_ratings rat
+                        WHERE rat.order_id = o.id
+                        LIMIT 1
+                    ) as rating,
+                    (
                         SELECT json_agg(json_build_object(
                             'product_id', oi.product_id,
                             'name', oi.name_snapshot,
@@ -201,7 +259,7 @@ def list_store_orders(
             r["customer_phone"] = _mask_phone(phone)
 
         store_id_info = r.get("store_name") or r.get("store_slug") or (store_ctx.store or {}).get("name") or (store_ctx.store or {}).get("slug")
-        short_code = compute_order_display_id(store_id_info, r["id"])
+        short_code = compute_order_display_id(store_id_info, r["id"], r.get("created_at"))
         r["short_code"] = short_code
         r["display_id"] = short_code
         orders_out.append(r)

@@ -205,6 +205,50 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
             }
           />
 
+          {/* Smart Recipe Recommendation Banner */}
+          {searchData?.recipe && (
+            <div className="bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 border border-amber-300 dark:border-amber-700/60 rounded-2xl p-4 sm:p-5 shadow-xs transition-all">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3.5">
+                  <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center text-2xl shrink-0 shadow-sm">
+                    {searchData.recipe.emoji || "🥘"}
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] uppercase tracking-wider font-extrabold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/70 px-2.5 py-0.5 rounded-full border border-amber-300/60 dark:border-amber-700/50">
+                        Smart Recipe Search
+                      </span>
+                      <h3 className="font-extrabold text-base text-slate-900 dark:text-white">
+                        Cooking {searchData.recipe.name}?
+                      </h3>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 max-w-xl">
+                      {searchData.recipe.description || "Here are the grocery ingredients you need for this recipe:"}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-1">Ingredients:</span>
+                      {searchData.recipe.ingredients.map((ing: string) => (
+                        <button
+                          key={ing}
+                          type="button"
+                          onClick={() => {
+                            const cleanTerm = ing.split("(")[0].trim().split("/")[0].trim();
+                            setLocation(`/search?q=${encodeURIComponent(cleanTerm)}`);
+                          }}
+                          className="inline-flex items-center text-xs font-semibold px-2.5 py-1 rounded-lg bg-white hover:bg-amber-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-amber-200 dark:border-slate-700 shadow-2xs transition-all cursor-pointer hover:border-amber-400"
+                          title={`Search ${ing}`}
+                        >
+                          <span className="text-emerald-600 dark:text-emerald-400 font-bold mr-1">✓</span>
+                          {ing}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {matchingStores.length > 0 && (
             <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs space-y-3">
               <div className="flex items-center gap-2">

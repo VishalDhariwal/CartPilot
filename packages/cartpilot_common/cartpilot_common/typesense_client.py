@@ -196,6 +196,10 @@ def sync_listing_to_typesense(conn, store_id: str, product_id: str, client: Opti
             emb_text = f"{row['product_name']} {row['brand'] or ''} {row['category_name']} {' '.join(row['tags_hinglish'][:4])} {' '.join(row['intent_keywords'][:4])}"
             emb = generate_embedding(emb_text)
 
+            from cartpilot_common.recipes import get_recipe_intent_keywords_for_product
+            recipe_intents = get_recipe_intent_keywords_for_product(row["product_name"], row.get("category_name") or "")
+            all_intents = list(dict.fromkeys(list(row["intent_keywords"]) + recipe_intents))
+
             doc = {
                 "id": f"{store_id}_{product_id}",
                 "product_id": product_id,
@@ -226,7 +230,7 @@ def sync_listing_to_typesense(conn, store_id: str, product_id: str, client: Opti
                 "tags_bn": list(row["tags_bn"]),
                 "tags_gu": list(row["tags_gu"]),
                 "tags_kn": list(row["tags_kn"]),
-                "intent_keywords": list(row["intent_keywords"]),
+                "intent_keywords": all_intents,
                 "updated_at": int(time.time()),
             }
             if emb:

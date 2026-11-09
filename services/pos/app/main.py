@@ -46,6 +46,7 @@ from cartpilot_common.context import (
 )
 from cartpilot_common.tracing import init_tracing
 from cartpilot_common.db import system_transaction
+from cartpilot_common.idempotency import UniversalIdempotencyMiddleware
 
 from services.pos.app.config import get_settings
 from services.pos.app.routes_pos import router as pos_router
@@ -75,6 +76,9 @@ app = FastAPI(
 
 # Exception handlers
 app.add_exception_handler(PlatformError, platform_error_handler)
+
+# Universal Idempotency Guard (Redis Distributed Cache & In-Flight Lock)
+app.add_middleware(UniversalIdempotencyMiddleware)
 
 
 @app.middleware("http")

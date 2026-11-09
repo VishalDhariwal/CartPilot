@@ -31,11 +31,11 @@ export default function StoreProfilePage() {
   const [categories, setCategories] = useState<any[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [recipeInfo, setRecipeInfo] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!slug) return;
-    setLoading(true);
 
     platformApi
       .getStoreProfile(slug)
@@ -47,24 +47,31 @@ export default function StoreProfilePage() {
         toast.error("Failed to load store profile");
         console.error(err);
       });
-
-    platformApi
-      .searchMarketplace({ store: slug })
-      .then((data) => {
-        setProducts(data.items || []);
-      })
-      .catch((err) => console.error(err))
-      .finally(() => setLoading(false));
   }, [slug]);
 
-  const filteredProducts = products.filter((p) => {
-    const matchesCat = !selectedCategory || p.category_id === selectedCategory;
-    const matchesQ =
-      !searchQuery ||
-      p.product_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (p.brand && p.brand.toLowerCase().includes(searchQuery.toLowerCase()));
-    return matchesCat && matchesQ;
-  });
+  useEffect(() => {
+    if (!slug) return;
+    setLoading(true);
+
+    const timer = setTimeout(() => {
+      platformApi
+        .searchMarketplace({
+          store: slug,
+          q: searchQuery,
+          category: selectedCategory || undefined,
+        })
+        .then((data) => {
+          setProducts(data.items || []);
+          setRecipeInfo(data.recipe || null);
+        })
+        .catch((err) => console.error(err))
+        .finally(() => setLoading(false));
+    }, 200);
+
+    return () => clearTimeout(timer);
+  }, [slug, searchQuery, selectedCategory]);
+
+  const filteredProducts = products;
 
   if (loading && !profile) {
     return (
@@ -166,6 +173,44 @@ export default function StoreProfilePage() {
           </div>
         </div>
 
+        {/* Smart Recipe Recommendation Banner */}
+        {recipeInfo && (
+          <div className="bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 border border-amber-300 dark:border-amber-700/60 rounded-2xl p-4 sm:p-5 shadow-xs transition-all">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5">
+                <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center text-2xl shrink-0 shadow-sm">
+                  {recipeInfo.emoji || "🥘"}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] uppercase tracking-wider font-extrabold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/70 px-2.5 py-0.5 rounded-full border border-amber-300/60 dark:border-amber-700/50">
+                      Smart Recipe Search
+                    </span>
+                    <h3 className="font-extrabold text-base text-slate-900 dark:text-white">
+                      Cooking {recipeInfo.name}?
+                    </h3>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 max-w-xl">
+                    {recipeInfo.description || "Here are the grocery ingredients you need from this store:"}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-1">Recommended Ingredients:</span>
+                    {recipeInfo.ingredients.map((ing: string) => (
+                      <span
+                        key={ing}
+                        className="inline-flex items-center text-xs font-semibold px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-amber-200 dark:border-slate-700 shadow-2xs"
+                      >
+                        <span className="text-emerald-600 dark:text-emerald-400 font-bold mr-1">✓</span>
+                        {ing}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Products Grid */}
         {filteredProducts.length === 0 ? (
           <div className="text-center py-16 text-slate-400">
@@ -214,6 +259,8 @@ export default function StoreProfilePage() {
                       size="sm"
                       disabled={!inStock}
                       onClick={() => {
+                        const isLoose = item.unit && ["g", "kg", "ml", "l"].includes(String(item.unit).toLowerCase());
+                        const defaultPackQty = isLoose ? (item.price_unit_qty || 1000) : undefined;
                         addToCart(
                           { slug, name: profile.name, id: profile.id, deliveryFeePaise: profile.delivery_fee_paise, minOrderPaise: profile.min_order_paise },
                           {
@@ -222,6 +269,10 @@ export default function StoreProfilePage() {
                             brand: item.brand,
                             pricePaise: item.price_paise,
                             availability: item.availability,
+                            packQty: defaultPackQty,
+                            packLabel: isLoose ? (["g", "kg"].includes(String(item.unit).toLowerCase()) ? "1 kg" : "1 L") : undefined,
+                            unit: item.unit,
+                            ratePaise: isLoose ? item.price_paise : undefined,
                           },
                           1
                         );

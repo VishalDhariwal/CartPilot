@@ -116,17 +116,20 @@ export default function MarketplaceHomePage() {
   }, [searchQuery, selectedStoreSlug, selectedCategory, inStockOnly, customerLoc.lat, customerLoc.lng]);
 
   const handleAddToCart = (store: { slug: string; name: string; id?: string }, item: any) => {
-    const res = addToCart(
-      store,
-      {
-        productId: item.product_id,
-        name: item.name || item.product_name,
-        brand: item.brand,
-        pricePaise: item.price_paise,
-        availability: item.availability || "in_stock",
-      },
-      1
-    );
+    const isLoose = item.unit && ["g", "kg", "ml", "l"].includes(String(item.unit).toLowerCase());
+    const defaultPackQty = isLoose ? (item.price_unit_qty || 1000) : undefined;
+    const itemMeta = {
+      productId: item.product_id,
+      name: item.name || item.product_name,
+      brand: item.brand,
+      pricePaise: item.price_paise,
+      availability: item.availability || "in_stock",
+      packQty: defaultPackQty,
+      packLabel: isLoose ? (["g", "kg"].includes(String(item.unit).toLowerCase()) ? "1 kg" : "1 L") : undefined,
+      unit: item.unit,
+      ratePaise: isLoose ? item.price_paise : undefined,
+    };
+    const res = addToCart(store, itemMeta, 1);
 
     if (res.conflict) {
       setConflictModal({
@@ -134,7 +137,7 @@ export default function MarketplaceHomePage() {
         currentStore: res.currentStore || "current store",
         newStore: res.newStore || store.name,
         store,
-        item,
+        item: itemMeta,
       });
     } else {
       toast.success(`Added ${item.name || item.product_name} to cart`);
@@ -290,6 +293,44 @@ export default function MarketplaceHomePage() {
             In Stock Only
           </button>
         </div>
+
+        {/* Smart Recipe Recommendation Banner */}
+        {searchResults?.recipe && (
+          <div className="bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 border border-amber-300 dark:border-amber-700/60 rounded-2xl p-4 sm:p-5 shadow-xs transition-all">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5">
+                <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center text-2xl shrink-0 shadow-sm">
+                  {searchResults.recipe.emoji || "🥘"}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] uppercase tracking-wider font-extrabold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/70 px-2.5 py-0.5 rounded-full border border-amber-300/60 dark:border-amber-700/50">
+                      Smart Recipe Search
+                    </span>
+                    <h3 className="font-extrabold text-base text-slate-900 dark:text-white">
+                      Cooking {searchResults.recipe.name}?
+                    </h3>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 max-w-xl">
+                    {searchResults.recipe.description || "Here are the grocery ingredients you need for this recipe:"}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-1">Recommended Ingredients:</span>
+                    {searchResults.recipe.ingredients.map((ing: string) => (
+                      <span
+                        key={ing}
+                        className="inline-flex items-center text-xs font-semibold px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-amber-200 dark:border-slate-700 shadow-2xs"
+                      >
+                        <span className="text-emerald-600 dark:text-emerald-400 font-bold mr-1">✓</span>
+                        {ing}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Catalog Grid */}
         {loading ? (

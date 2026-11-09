@@ -51,6 +51,15 @@ export async function apiRequest<T = any>(
     headers.set("Authorization", `Bearer ${token}`);
   }
 
+  // Universal Idempotency: automatically attach a unique Idempotency-Key
+  // on all mutating operations (POST, PUT, PATCH, DELETE) if not already explicitly provided.
+  const reqMethod = (fetchOptions.method || "GET").toUpperCase();
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(reqMethod) && !headers.has("Idempotency-Key") && !headers.has("X-Idempotency-Key")) {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      headers.set("Idempotency-Key", crypto.randomUUID());
+    }
+  }
+
   if (!(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -312,6 +321,12 @@ export const platformApi = {
     return apiRequest(`/api/stores/${storeId}/pos/sales`, {
       method: "POST",
       body: JSON.stringify(saleData),
+    });
+  },
+  async syncOfflineSales(storeId: string, bills: any[]) {
+    return apiRequest(`/api/stores/${storeId}/pos/sync`, {
+      method: "POST",
+      body: JSON.stringify({ bills }),
     });
   },
   async posQuote(storeId: string, body: { items: any[]; discount_paise?: number }) {

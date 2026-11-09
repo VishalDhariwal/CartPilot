@@ -21,6 +21,8 @@ export interface OrderInboxSummary {
   waiting_count: number;
   packing_count: number;
   ready_count: number;
+  active_count?: number;
+  total_active?: number;
   oldest_waiting_minutes: number;
   latest: LatestOrderSummary[];
   server_time: string;
@@ -29,6 +31,7 @@ export interface OrderInboxSummary {
 interface OrderInboxContextType {
   summary: OrderInboxSummary | null;
   waitingCount: number;
+  activeCount: number;
   oldestWaitingMinutes: number;
   latestOrder: LatestOrderSummary | null;
   soundEnabled: boolean;
@@ -39,6 +42,7 @@ interface OrderInboxContextType {
 const OrderInboxContext = createContext<OrderInboxContextType>({
   summary: null,
   waitingCount: 0,
+  activeCount: 0,
   oldestWaitingMinutes: 0,
   latestOrder: null,
   soundEnabled: false,
@@ -245,8 +249,12 @@ export function OrderInboxProvider({
     };
   }, [storeId, fetchSummary]);
 
-  const waitingCount = summary?.waiting_count ?? 0;
-  const oldestWaitingMinutes = summary?.oldest_waiting_minutes ?? 0;
+  const waitingCount = summary?.waiting_count ?? (summary as any)?.waiting ?? 0;
+  const activeCount =
+    summary?.active_count ??
+    (summary as any)?.total_active ??
+    ((summary?.waiting_count ?? 0) + (summary?.packing_count ?? 0) + (summary?.ready_count ?? 0));
+  const oldestWaitingMinutes = summary?.oldest_waiting_minutes ?? Math.floor(((summary as any)?.oldest_waiting_seconds ?? 0) / 60);
   const latestOrder = summary?.latest && summary.latest.length > 0 ? summary.latest[0] : null;
 
   return (
@@ -254,6 +262,7 @@ export function OrderInboxProvider({
       value={{
         summary,
         waitingCount,
+        activeCount,
         oldestWaitingMinutes,
         latestOrder,
         soundEnabled,

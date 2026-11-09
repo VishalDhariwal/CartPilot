@@ -10,6 +10,7 @@ from psycopg2.extras import RealDictCursor
 from cartpilot_common.errors import NotFoundError
 from cartpilot_common.typesense_client import search_typesense_listings
 from cartpilot_common.ai_search import generate_embedding
+from cartpilot_common.recipes import find_recipe_intent
 
 logger = logging.getLogger("cartpilot.market.search")
 
@@ -424,10 +425,15 @@ def search_marketplace_typesense(
     else:
         sort_by = "updated_at:desc"
 
+    recipe = find_recipe_intent(clean_q) if clean_q else None
+    search_query_str = clean_q if clean_q else "*"
+
+    query_weights = "5,4,3,4,4,3,3,3,3,3,3,5,2" if recipe else "5,4,3,4,4,3,3,3,3,3,3,3,2"
+
     search_params: Dict[str, Any] = {
-        "q": clean_q if clean_q else "*",
+        "q": search_query_str,
         "query_by": "product_name,brand,category_name,tags_hi,tags_hinglish,tags_ta,tags_te,tags_mr,tags_bn,tags_gu,tags_kn,intent_keywords,description",
-        "query_by_weights": "5,4,3,4,4,3,3,3,3,3,3,3,2",
+        "query_by_weights": query_weights,
         "prefix": "true",
         "num_typos": "2",
         "filter_by": filter_by,
@@ -442,8 +448,8 @@ def search_marketplace_typesense(
         search_params["group_by"] = "product_id"
         search_params["group_limit"] = 10
 
-    # Hybrid Search via Dense BGE-M3 Embeddings (when query is non-empty)
-    if clean_q:
+    # Hybrid Search via Dense BGE-M3 Embeddings (when query is non-empty and not a pure recipe intent)
+    if clean_q and not recipe:
         try:
             emb = generate_embedding(clean_q)
             if emb:
@@ -583,6 +589,8 @@ def search_marketplace_typesense(
                 "category_name": primary_doc["category_name"],
                 "image_url": primary_doc.get("image_url"),
                 "unit": primary_doc.get("unit", "piece"),
+                "price_unit_qty": primary_doc.get("price_unit_qty", 1),
+                "pack_options": primary_doc.get("pack_options"),
                 "price_paise": primary_doc["price_paise"],
                 "mrp_paise": primary_doc.get("mrp_paise"),
                 "availability": primary_doc["availability"],
@@ -615,6 +623,8 @@ def search_marketplace_typesense(
                 "max_paise": 0,
             },
         },
+        "recipe": recipe,
+        "is_recipe_search": bool(recipe),
         "search_engine": "typesense_hybrid"
     }
 
@@ -700,16 +710,28 @@ def search_marketplace(
 
     # Text search
     score_expr = "0.0"
+    recipe = find_recipe_intent(clean_q) if clean_q else None
     if clean_q:
-        where_clauses.append(
-            "(ls.search_tsv @@ plainto_tsquery('english', %s) OR ls.product_name ILIKE %s OR similarity(ls.product_name, %s) >= 0.2)"
-        )
-        pattern = f"%{clean_q}%"
-        params.extend([clean_q, pattern, clean_q])
-        score_expr = f"""(
-            ts_rank_cd(ls.search_tsv, plainto_tsquery('english', %s)) * 2.0 +
-            similarity(ls.product_name, %s)
-        )"""
+        if recipe:
+            rec_conditions = ["ls.product_name ILIKE %s" for _ in recipe["search_terms"][:8]]
+            where_clauses.append(
+                f"(ls.search_tsv @@ plainto_tsquery('english', %s) OR ls.product_name ILIKE %s OR ({' OR '.join(rec_conditions)}))"
+            )
+            params.append(clean_q)
+            params.append(f"%{clean_q}%")
+            for term in recipe["search_terms"][:8]:
+                params.append(f"%{term}%")
+            score_expr = "1.0"
+        else:
+            where_clauses.append(
+                "(ls.search_tsv @@ plainto_tsquery('english', %s) OR ls.product_name ILIKE %s OR similarity(ls.product_name, %s) >= 0.2)"
+            )
+            pattern = f"%{clean_q}%"
+            params.extend([clean_q, pattern, clean_q])
+            score_expr = f"""(
+                ts_rank_cd(ls.search_tsv, plainto_tsquery('english', %s)) * 2.0 +
+                similarity(ls.product_name, %s)
+            )"""
 
     where_sql = " AND ".join(where_clauses)
 
@@ -810,6 +832,8 @@ def search_marketplace(
                 "category_name": r["category_name"],
                 "image_url": r["image_url"],
                 "unit": r["unit"],
+                "price_unit_qty": r.get("price_unit_qty", 1),
+                "pack_options": r.get("pack_options"),
                 "price_paise": r["price_paise"],
                 "mrp_paise": r["mrp_paise"],
                 "availability": r["availability"],
@@ -847,6 +871,8 @@ def search_marketplace(
                     "max_paise": price_bounds["max_price"] or 0,
                 },
             },
+            "recipe": recipe,
+            "is_recipe_search": bool(recipe),
         }
         search_cache.set(cache_key, out)
         return out
@@ -878,7 +904,7 @@ def search_marketplace(
             WITH filtered_offers AS (
                 SELECT
                     ls.product_id, ls.product_name, ls.brand, ls.category_id, ls.category_name,
-                    ls.image_url, ls.unit, ls.price_paise, ls.mrp_paise, ls.availability,
+                    ls.image_url, ls.unit, ls.price_unit_qty, ls.pack_options, ls.price_paise, ls.mrp_paise, ls.availability,
                     ls.store_id, ls.store_slug, ls.store_name, ls.store_lat, ls.store_lng,
                     {score_expr} AS score
                 FROM listing_search ls
@@ -898,7 +924,7 @@ def search_marketplace(
             best_offers AS (
                 SELECT
                     ro.product_id, ro.product_name, ro.brand, ro.category_id, ro.category_name,
-                    ro.image_url, ro.unit, ro.price_paise, ro.mrp_paise, ro.availability,
+                    ro.image_url, ro.unit, ro.price_unit_qty, ro.pack_options, ro.price_paise, ro.mrp_paise, ro.availability,
                     ro.store_id, ro.store_slug, ro.store_name, ro.store_lat, ro.store_lng,
                     COUNT(*) OVER(PARTITION BY ro.product_id) AS stores_count,
                     MIN(ro.price_paise) OVER(PARTITION BY ro.product_id) AS min_price_paise,
@@ -969,6 +995,8 @@ def search_marketplace(
                 "category_name": p["category_name"],
                 "image_url": p["image_url"],
                 "unit": p["unit"],
+                "price_unit_qty": p.get("price_unit_qty", 1),
+                "pack_options": p.get("pack_options"),
                 "price_paise": p["price_paise"],
                 "mrp_paise": p["mrp_paise"],
                 "availability": p["availability"],
@@ -1000,6 +1028,8 @@ def search_marketplace(
                 "max_paise": price_bounds["max_price"] or 0,
             },
         },
+        "recipe": recipe,
+        "is_recipe_search": bool(recipe),
     }
     search_cache.set(cache_key, out)
     return out
@@ -1068,6 +1098,16 @@ def suggest_autocomplete(
 
     pattern = f"%{clean_q}%"
     results: List[Dict[str, Any]] = []
+
+    # 0. Recipe Intent Suggestions (e.g. "halwa", "biryani", "poha")
+    recipe_match = find_recipe_intent(clean_q)
+    if recipe_match:
+        results.append({
+            "type": "recipe",
+            "label": f"🥘 {recipe_match['name']} ({', '.join(recipe_match['ingredients'][:3])}...)",
+            "id_or_slug": recipe_match["matched_alias"],
+            "recipe": recipe_match,
+        })
 
     # 1. Product suggestions via Typesense Fast Prefix & Multilingual Match
     try:

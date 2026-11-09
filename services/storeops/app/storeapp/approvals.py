@@ -133,11 +133,121 @@ def list_approvals(
                         "expires_at": None,
                     })
 
+                # 4. Low ratings (< 3 stars) requiring owner attention
+                try:
+                    cur.execute(
+                        """
+                        SELECT r.order_id, r.stars, r.tags, r.comment, r.created_at,
+                               c.name as customer_name, o.created_at as order_created_at
+                        FROM market.order_ratings r
+                        LEFT JOIN identity.customers c ON c.id = r.customer_id
+                        LEFT JOIN orders.orders o ON o.id = r.order_id
+                        WHERE r.store_id = %s AND r.stars < 3 AND r.hidden = false
+                        ORDER BY r.created_at DESC
+                        LIMIT 5;
+                        """,
+                        (store_id,),
+                    )
+                    from cartpilot_common.ids import compute_order_display_id
+                    for nr in cur.fetchall():
+                        sc = compute_order_display_id(None, nr["order_id"], nr.get("order_created_at") or nr.get("created_at"))
+                        cust = nr.get("customer_name") or "Customer"
+                        stars_num = nr["stars"]
+                        comment_text = nr.get("comment") or "Low rating submitted"
+                        items.append({
+                            "source": "negative_review",
+                            "id": f"rev_{nr['order_id']}",
+                            "kind": "negative_review",
+                            "title": f"⚠️ {stars_num}★ Review · {sc}",
+                            "subtitle": f"{cust}: \"{comment_text}\"",
+                            "amount_paise": None,
+                            "requested_by": cust,
+                            "status": "pending",
+                            "created_at": nr["created_at"].isoformat() if hasattr(nr["created_at"], "isoformat") else str(nr["created_at"]),
+                            "meta": {
+                                "order_id": nr["order_id"],
+                                "stars": stars_num,
+                                "tags": nr.get("tags") or [],
+                            },
+                        })
+                except Exception as e:
+                    print(f"Error fetching low ratings: {e}")
+
+                # 5. Counter Returns & Refunds
+                try:
+                    cur.execute(
+                        """
+                        SELECT r.id, r.pos_sale_id, r.kind, r.reason, r.refund_paise, r.refund_mode, r.created_at
+                        FROM pos.v_returns r
+                        WHERE r.store_id = %s
+                        ORDER BY r.created_at DESC
+                        LIMIT 5;
+                        """,
+                        (store_id,),
+                    )
+                    for cr in cur.fetchall():
+                        short_code = (cr.get("pos_sale_id") or cr["id"])[-4:].upper()
+                        refund_mode_str = (cr.get("refund_mode") or "cash").upper()
+                        items.append({
+                            "source": "counter_refund",
+                            "id": f"ref_{cr['id']}",
+                            "kind": "refund",
+                            "title": f"Refund #{short_code} ({refund_mode_str})",
+                            "subtitle": cr.get("reason") or "Counter return refund",
+                            "amount_paise": cr["refund_paise"],
+                            "requested_by": "Counter",
+                            "status": "pending",
+                            "created_at": cr["created_at"].isoformat() if hasattr(cr["created_at"], "isoformat") else str(cr["created_at"]),
+                            "meta": {
+                                "return_id": cr["id"],
+                                "pos_sale_id": cr.get("pos_sale_id"),
+                                "refund_mode": cr.get("refund_mode"),
+                            },
+                        })
+                except Exception as e:
+                    print(f"Error fetching counter refunds: {e}")
+
+                # 6. Online Cancelled / Refunded Orders
+                try:
+                    cur.execute(
+                        """
+                        SELECT o.id, o.total_paise, o.cancellation_reason, o.payment_status, o.updated_at, o.created_at,
+                               c.name as customer_name
+                        FROM orders.orders o
+                        LEFT JOIN identity.customers c ON c.id = o.customer_id
+                        WHERE o.store_id = %s AND (o.payment_status IN ('refund_pending', 'refunded') OR (o.status = 'CANCELLED' AND o.payment_status = 'paid'))
+                        ORDER BY o.updated_at DESC
+                        LIMIT 5;
+                        """,
+                        (store_id,),
+                    )
+                    from cartpilot_common.ids import compute_order_display_id
+                    for oref in cur.fetchall():
+                        sc = compute_order_display_id(None, oref["id"], oref.get("created_at"))
+                        p_stat = "Refunded" if oref["payment_status"] == "refunded" else "Refund Pending"
+                        items.append({
+                            "source": "online_refund",
+                            "id": f"oref_{oref['id']}",
+                            "kind": "refund",
+                            "title": f"Online {p_stat} · {sc}",
+                            "subtitle": oref.get("cancellation_reason") or f"Order {sc} cancelled with online refund",
+                            "amount_paise": oref["total_paise"],
+                            "requested_by": oref.get("customer_name") or "Online Customer",
+                            "status": "pending",
+                            "created_at": oref["updated_at"].isoformat() if hasattr(oref["updated_at"], "isoformat") else str(oref["updated_at"]),
+                            "meta": {
+                                "order_id": oref["id"],
+                                "payment_status": oref["payment_status"],
+                            },
+                        })
+                except Exception:
+                    pass
+
     # Sort newest first
     items.sort(key=lambda x: x["created_at"] or "", reverse=True)
     pending_count = sum(1 for it in items if it.get("status") == "pending")
 
-    return {"approvals": items, "pending_count": pending_count}
+    return {"items": items, "approvals": items, "pending_count": pending_count}
 
 
 @router.post("/requests")

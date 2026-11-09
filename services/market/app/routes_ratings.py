@@ -136,46 +136,32 @@ def rate_order(
                 s_prof = cur.fetchone()
                 tenant_id = s_prof["tenant_id"] if s_prof else "ten_demo_sharma"
 
-            # 2. Check existing rating
+            # 2. Check existing rating - once submitted, customer cannot change or update it
             cur.execute(
                 "SELECT created_at FROM order_ratings WHERE order_id = %s;",
                 (order_id,),
             )
             existing = cur.fetchone()
             if existing:
-                if (now - existing["created_at"]).total_seconds() > 86400:
-                    raise ConflictError("Ratings can only be edited within 24 hours of submission", code="RATING_LOCKED")
+                raise ConflictError("Rating has already been submitted and cannot be modified", code="RATING_LOCKED")
 
-                cur.execute(
-                    """
-                    UPDATE order_ratings
-                    SET stars = %s, tags = %s, comment = %s, updated_at = now()
-                    WHERE order_id = %s;
-                    """,
-                    (req.stars, clean_tags, req.comment.strip() if req.comment else None, order_id),
-                )
-            else:
-                cur.execute(
-                    """
-                    INSERT INTO order_ratings (
-                        order_id, tenant_id, store_id, customer_id, stars, tags, comment, created_at, updated_at
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, now(), now())
-                    ON CONFLICT (order_id) DO UPDATE SET
-                        stars = EXCLUDED.stars,
-                        tags = EXCLUDED.tags,
-                        comment = EXCLUDED.comment,
-                        updated_at = now();
-                    """,
-                    (
-                        order_id,
-                        tenant_id,
-                        store_id,
-                        customer.customer_id,
-                        req.stars,
-                        clean_tags,
-                        req.comment.strip() if req.comment else None,
-                    ),
-                )
+            cur.execute(
+                """
+                INSERT INTO order_ratings (
+                    order_id, tenant_id, store_id, customer_id, stars, tags, comment, created_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, now(), now())
+                ON CONFLICT (order_id) DO NOTHING;
+                """,
+                (
+                    order_id,
+                    tenant_id,
+                    store_id,
+                    customer.customer_id,
+                    req.stars,
+                    clean_tags,
+                    req.comment.strip() if req.comment else None,
+                ),
+            )
 
     # 3. Update store aggregate in store_directory read model using system privilege
     try:

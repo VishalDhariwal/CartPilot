@@ -146,6 +146,7 @@ export default function PosScreen() {
   const [voiceInputText, setVoiceInputText] = useState<string>("");
   const [isProcessingVoice, setIsProcessingVoice] = useState<boolean>(false);
   const recognitionRef = useRef<any>(null);
+  const shouldListenRef = useRef<boolean>(false);
 
   // Bill
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -342,7 +343,7 @@ export default function PosScreen() {
 
     // Normalize connectors into commas: "parle g 20 wale aur dettol sabun and 2 ltr amul taja milk"
     const cleanedText = text
-      .replace(/\s+(?:aur|and|plus|phir|then|also)\s+/gi, ", ")
+      .replace(/\s+(?:aur|and|plus|phir|then|also|और|तथा|एवं)\s+/gi, ", ")
       .replace(/[\n\r]+/g, ", ");
 
     const rawSegments = cleanedText
@@ -357,53 +358,40 @@ export default function PosScreen() {
         // 1. Detect target price / variant or budget amount (e.g. "20 wale", "10 wala", "50 rupaye ka", "50 ka", "₹100")
         let priceHint: number | null = null;
         const priceMatch =
-          segment.match(/(\d+)\s*(?:wale|wala|wali|rupaye|rupayee|rupee|rupees|rs|rupya|ka\b|ki\b|ke\b)/i) ||
-          segment.match(/(?:rupaye|rupee|rupees|rs|₹)\s*(\d+)/i) ||
-          segment.match(/(\d+)\s*(?:ka\s+de\s*do|ka\s+chahiye|bhav)/i);
+          segment.match(/(\d+)\s*(?:wale|wala|wali|rupaye|rupayee|rupee|rupees|rs|rupya|ka\b|ki\b|ke\b|रुपये|रुपया)/i) ||
+          segment.match(/(?:rupaye|rupee|rupees|rs|₹|रुपये|रुपया)\s*(\d+)/i) ||
+          segment.match(/(\d+)\s*(?:ka\s+de\s*do|ka\s+chahiye|bhav|का|की)/i);
         if (priceMatch) {
           priceHint = parseInt(priceMatch[1], 10);
         }
 
-        // 2. Detect quantity and unit (e.g., "2 ltr", "500 g", "3 packet", "do packet", "ek")
+        // 2. Detect quantity and unit (e.g., "2 ltr", "500 g", "3 packet", "do packet", "ek", "दो किलो")
         let qty = 1;
         let unitDetected: string | null = null;
 
         const wordNumberMap: Record<string, number> = {
-          ek: 1,
-          one: 1,
-          do: 2,
-          two: 2,
-          teen: 3,
-          three: 3,
-          char: 4,
-          chaar: 4,
-          four: 4,
-          paanch: 5,
-          panch: 5,
-          five: 5,
-          che: 6,
-          chhah: 6,
-          six: 6,
-          saat: 7,
-          seven: 7,
-          aath: 8,
-          eight: 8,
-          nau: 9,
-          nine: 9,
-          das: 10,
-          ten: 10,
-          aadha: 0.5,
+          one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
           half: 0.5,
+          ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5, panch: 5, che: 6, chhah: 6,
+          saat: 7, aath: 8, nau: 9, das: 10, aadha: 0.5, pao: 0.25, sawa: 1.25, dedh: 1.5, dhaai: 2.5,
+          "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10,
+          "आधा": 0.5, "पाव": 0.25, "डेढ़": 1.5, "ढाई": 2.5,
+          "१": 1, "२": 2, "३": 3, "४": 4, "५": 5, "६": 6, "७": 7, "८": 8, "९": 9, "१०": 10,
         };
 
-        const qtyUnitRegex = /\b(\d+(?:\.\d+)?)\s*(kg|kilo|g|gram|gm|ltr|liter|litre|l|packet|pkt|pc|pcs|bottle|can|box|bar|pouch)\b/i;
+        const qtyUnitRegex = /\b(\d+(?:\.\d+)?)\s*(kg|kilo|g|gram|gm|ltr|liter|litre|l|packet|pkt|pc|pcs|bottle|can|box|bar|pouch|किलो|किग्रा|ग्राम|लीटर|पैकेट|पैक)\b/i;
         const qtyUnitMatch = segment.match(qtyUnitRegex);
 
         let strippedSegment = segment;
 
         if (qtyUnitMatch) {
           qty = parseFloat(qtyUnitMatch[1]);
-          unitDetected = qtyUnitMatch[2].toLowerCase();
+          const rawUnit = qtyUnitMatch[2].toLowerCase();
+          if (["किलो", "किग्रा"].includes(rawUnit)) unitDetected = "kg";
+          else if (["ग्राम"].includes(rawUnit)) unitDetected = "g";
+          else if (["लीटर"].includes(rawUnit)) unitDetected = "ltr";
+          else if (["पैकेट", "पैक"].includes(rawUnit)) unitDetected = "packet";
+          else unitDetected = rawUnit;
           strippedSegment = strippedSegment.replace(qtyUnitMatch[0], " ");
         } else {
           const numMatch = segment.match(/\b(\d+)\b/);
@@ -415,7 +403,7 @@ export default function PosScreen() {
             }
           } else {
             for (const [w, n] of Object.entries(wordNumberMap)) {
-              const r = new RegExp(`\\b${w}\\b`, "i");
+              const r = new RegExp(`(^|\\s)${w}($|\\s)`, "i");
               if (r.test(strippedSegment)) {
                 qty = n;
                 strippedSegment = strippedSegment.replace(r, " ");
@@ -427,125 +415,107 @@ export default function PosScreen() {
 
         // Clean up colloquial fillers
         let queryTerm = strippedSegment
-          .replace(/\b(?:packet|pkt|wale|wala|wali|ka|ki|ke|rupaye|rupee|rs|de\s*do|chahiye|bhaiya|dena|lo|please|item)\b/gi, " ")
+          .replace(/\b(?:packet|pkt|wale|wala|wali|ka|ki|ke|rupaye|rupee|rs|de\s*do|chahiye|bhaiya|dena|lo|please|item|का|की|के|देदो|चाहिए|भैया|देना|लो|सामान)\b/gi, " ")
           .replace(/\s+/g, " ")
           .trim();
 
-        // Common Indian grocery spoken normalizations
+        // Common Indian grocery spoken normalizations (Devanagari & Hinglish)
         queryTerm = queryTerm
-          .replace(/\bbiscut\b/gi, "biscuit")
-          .replace(/\bsabun\b/gi, "soap")
-          .replace(/\bdoodh\b/gi, "milk")
+          // Hindi Devanagari to standard keywords
+          .replace(/\bसूजी\b/gi, "sooji")
+          .replace(/\bरवा\b/gi, "sooji")
+          .replace(/\bचीनी\b/gi, "sugar")
+          .replace(/\bशक्कर\b/gi, "sugar")
+          .replace(/\bआटा\b/gi, "atta")
+          .replace(/\bदूध\b/gi, "milk")
+          .replace(/\bघी\b/gi, "ghee")
+          .replace(/\bतेल\b/gi, "oil")
+          .replace(/\bचावल\b/gi, "rice")
+          .replace(/\bनमक\b/gi, "salt")
+          .replace(/\bहल्दी\b/gi, "haldi")
+          .replace(/\bमिर्च\b/gi, "chilli")
+          .replace(/\bचाय\b/gi, "tea")
+          .replace(/\bहलवा\b/gi, "halwa")
+          .replace(/\bबिस्कुट\b/gi, "biscuit")
+          .replace(/\bसाबुन\b/gi, "soap")
+          .replace(/\bआलू\b/gi, "potato")
+          .replace(/\bप्याज़|प्याज\b/gi, "onion")
+          .replace(/\bटमाटर\b/gi, "tomato")
+          .replace(/\bगाजर\b/gi, "carrot")
+          // Hinglish Phonetic Normalization
+          .replace(/\bsuji|rawa\b/gi, "sooji")
+          .replace(/\bcheeni|shakkar|chini\b/gi, "sugar")
+          .replace(/\baata\b/gi, "atta")
+          .replace(/\bdoodh|dudh\b/gi, "milk")
           .replace(/\btaja\b/gi, "taaza")
-          .replace(/\bcheeni\b/gi, "sugar")
           .replace(/\bnamak\b/gi, "salt")
           .replace(/\bchawal\b/gi, "rice")
-          .replace(/\bata\b/gi, "atta")
-          .replace(/\baloo\b/gi, "potato")
-          .replace(/\bpyaaz\b/gi, "onion")
+          .replace(/\bbiscut\b/gi, "biscuit")
+          .replace(/\bsabun\b/gi, "soap")
           .replace(/\btel\b/gi, "oil");
 
         if (!queryTerm) continue;
 
         // 3. Query catalog using posLookup with fallback matching
-        let res = await platformApi.posLookup(storeId, { q: queryTerm });
+        let res: any = await platformApi.posLookup(storeId, { q: queryTerm });
         let results = res.results || [];
 
         // Fallback matching for similar items if full phrase doesn't return results
         if (results.length === 0 && queryTerm.includes(" ")) {
           const words = queryTerm.split(/\s+/).filter((w) => w.length > 2);
           for (const word of words) {
-            const fbRes = await platformApi.posLookup(storeId, { q: word });
+            const fbRes: any = await platformApi.posLookup(storeId, { q: word });
             if (fbRes.results && fbRes.results.length > 0) {
               results = fbRes.results;
+              if (fbRes.recipe) res.recipe = fbRes.recipe;
               break;
             }
           }
         }
 
         if (results.length > 0) {
-          let best = results[0];
-          if (priceHint != null) {
-            const targetPaise = priceHint * 100;
-            let closest = results[0];
-            let minDiff = Math.abs((closest.price_paise || closest.mrp_paise || 0) - targetPaise);
-            for (const p of results) {
-              const diff = Math.abs((p.price_paise || p.mrp_paise || 0) - targetPaise);
-              if (diff < minDiff) {
-                minDiff = diff;
-                closest = p;
+          // Check if this was a recipe query (e.g. "halwa", "biryani", "poha")
+          const isRecipe = Boolean(res.recipe && results.length > 1);
+          const itemsToProcess = isRecipe ? results.slice(0, 4) : [results[0]];
+
+          for (const item of itemsToProcess) {
+            let best = item;
+            if (!isRecipe && priceHint != null) {
+              const targetPaise = priceHint * 100;
+              let closest = results[0];
+              let minDiff = Math.abs((closest.price_paise || closest.mrp_paise || 0) - targetPaise);
+              for (const p of results) {
+                const diff = Math.abs((p.price_paise || p.mrp_paise || 0) - targetPaise);
+                if (diff < minDiff) {
+                  minDiff = diff;
+                  closest = p;
+                }
               }
+              best = closest;
             }
-            best = closest;
-          }
 
-          // 4. Add product to cart (handling loose weight/amount vs packaged items)
-          if (best.unit && best.unit !== "piece") {
-            // Loose goods
-            let weightGrams = qty * 1000;
-            let enteredMode: "weight" | "amount" = "weight";
-            let reqAmountPaise: number | undefined = undefined;
+            // 4. Add product to cart (handling loose weight/amount vs packaged items)
+            if (best.unit && best.unit !== "piece") {
+              // Loose goods
+              let weightGrams = qty * 1000;
+              let enteredMode: "weight" | "amount" = "weight";
+              let reqAmountPaise: number | undefined = undefined;
 
-            // If user specified an amount (e.g. "50 rupaye ka aata", "100 ki cheeni") and no explicit weight unit:
-            if (priceHint != null && !qtyUnitMatch) {
-              const targetAmountPaise = priceHint * 100;
+              if (priceHint != null && !qtyUnitMatch) {
+                const targetAmountPaise = priceHint * 100;
+                const unitQty = best.price_unit_qty || 1000;
+                weightGrams = Math.max(10, Math.round((targetAmountPaise * unitQty) / best.price_paise));
+                enteredMode = "amount";
+                reqAmountPaise = targetAmountPaise;
+              } else if (unitDetected === "g" || unitDetected === "gm" || unitDetected === "gram") {
+                weightGrams = qty;
+              }
+
+              const price = best.price_paise;
               const unitQty = best.price_unit_qty || 1000;
-              // Calculate grams matching this amount from DB price
-              weightGrams = Math.max(10, Math.round((targetAmountPaise * unitQty) / best.price_paise));
-              enteredMode = "amount";
-              reqAmountPaise = targetAmountPaise;
-            } else if (unitDetected === "g" || unitDetected === "gm" || unitDetected === "gram") {
-              weightGrams = qty;
-            }
+              const lineTotalPaise = lineTotal(weightGrams, price, unitQty);
 
-            const price = best.price_paise;
-            const unitQty = best.price_unit_qty || 1000;
-            const lineTotalPaise = lineTotal(weightGrams, price, unitQty);
-
-            setCart((prev) => [
-              ...prev,
-              {
-                lineId: newLineId(),
-                productId: best.product_id,
-                name: best.name,
-                brand: best.brand,
-                ean: best.ean,
-                sku: best.store_sku || best.sku,
-                unit: best.unit || "g",
-                priceUnitQty: unitQty,
-                pricePaise: price,
-                qty: weightGrams,
-                lineTotalPaise,
-                enteredAs: enteredMode,
-                requestedAmountPaise: reqAmountPaise,
-                onHand: best.on_hand,
-              },
-            ]);
-
-            addedItems.push({
-              name: best.name,
-              qty: weightGrams,
-              unit: "g",
-              priceRupees: Math.round(lineTotalPaise / 100),
-              timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
-            });
-          } else {
-            // Packaged item (matched closest variant to price from DB)
-            const itemQty = Math.max(1, Math.round(qty));
-            setCart((prev) => {
-              const existing = prev.find((l) => l.productId === best.product_id && l.unit === "piece" && !l.priceOverridden);
-              if (existing) {
-                return prev.map((l) =>
-                  l.lineId === existing.lineId
-                    ? {
-                        ...l,
-                        qty: l.qty + itemQty,
-                        lineTotalPaise: lineTotal(l.qty + itemQty, l.pricePaise, 1),
-                      }
-                    : l
-                );
-              }
-              return [
+              setCart((prev) => [
                 ...prev,
                 {
                   lineId: newLineId(),
@@ -554,24 +524,72 @@ export default function PosScreen() {
                   brand: best.brand,
                   ean: best.ean,
                   sku: best.store_sku || best.sku,
-                  unit: "piece",
-                  priceUnitQty: 1,
-                  pricePaise: best.price_paise,
-                  qty: itemQty,
-                  lineTotalPaise: best.price_paise * itemQty,
-                  enteredAs: "qty",
+                  unit: best.unit || "g",
+                  priceUnitQty: unitQty,
+                  pricePaise: price,
+                  qty: weightGrams,
+                  lineTotalPaise,
+                  enteredAs: enteredMode,
+                  requestedAmountPaise: reqAmountPaise,
                   onHand: best.on_hand,
                 },
-              ];
-            });
+              ]);
 
-            addedItems.push({
-              name: best.name,
-              qty: itemQty,
-              unit: "pc",
-              priceRupees: Math.round((best.price_paise * itemQty) / 100),
-              timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
-            });
+              addedItems.push({
+                name: best.name,
+                qty: weightGrams,
+                unit: "g",
+                priceRupees: Math.round(lineTotalPaise / 100),
+                timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+              });
+            } else {
+              // Packaged item (matched closest variant to price from DB)
+              const itemQty = Math.max(1, Math.round(qty));
+              setCart((prev) => {
+                const existing = prev.find((l) => l.productId === best.product_id && l.unit === "piece" && !l.priceOverridden);
+                if (existing) {
+                  return prev.map((l) =>
+                    l.lineId === existing.lineId
+                      ? {
+                          ...l,
+                          qty: l.qty + itemQty,
+                          lineTotalPaise: lineTotal(l.qty + itemQty, l.pricePaise, 1),
+                        }
+                      : l
+                  );
+                }
+                return [
+                  ...prev,
+                  {
+                    lineId: newLineId(),
+                    productId: best.product_id,
+                    name: best.name,
+                    brand: best.brand,
+                    ean: best.ean,
+                    sku: best.store_sku || best.sku,
+                    unit: "piece",
+                    priceUnitQty: 1,
+                    pricePaise: best.price_paise,
+                    qty: itemQty,
+                    lineTotalPaise: best.price_paise * itemQty,
+                    enteredAs: "qty",
+                    onHand: best.on_hand,
+                  },
+                ];
+              });
+
+              addedItems.push({
+                name: best.name,
+                qty: itemQty,
+                unit: "pc",
+                priceRupees: Math.round((best.price_paise * itemQty) / 100),
+                timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+              });
+            }
+          }
+
+          if (isRecipe && res.recipe) {
+            toast.success(`🥘 Recipe matched: Added ${res.recipe.name} ingredients!`);
           }
         } else {
           toast.warning(`Could not find item matching: "${queryTerm}"`);
@@ -592,33 +610,60 @@ export default function PosScreen() {
   };
 
   // Toggle continuous speech recognition
-  const toggleListening = () => {
+  const toggleListening = async () => {
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRec) {
-      toast.error("Your browser does not support the Web Speech API. You can type/paste spoken items in the box below.");
+      toast.error("Your browser does not support the Web Speech API. You can type/paste spoken items in the search box.");
       return;
     }
 
-    if (isListening) {
+    if (isListening || shouldListenRef.current) {
+      shouldListenRef.current = false;
+      setIsListening(false);
+      toast.dismiss("voice-billing-status");
       if (recognitionRef.current) {
         try {
-          recognitionRef.current.stop();
+          recognitionRef.current.abort();
         } catch {}
       }
-      setIsListening(false);
+      if (interimTranscript.trim()) {
+        processSpokenPhrase(interimTranscript.trim());
+        setInterimTranscript("");
+      }
+      toast.info("Voice billing stopped.", { id: "voice-billing-status" });
       return;
+    }
+
+    // Explicit microphone permission check so the browser asks user if ungranted
+    try {
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((track) => track.stop());
+      }
+    } catch (permErr: any) {
+      console.warn("Microphone permission check notice:", permErr);
+      if (permErr?.name === "NotAllowedError" || permErr?.name === "PermissionDeniedError") {
+        toast.error("Microphone access blocked. Click the lock icon in your URL bar and allow microphone.");
+        return;
+      }
     }
 
     try {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch {}
+      }
+
       const recognition = new SpeechRec();
       recognition.continuous = true;
       recognition.interimResults = true;
       recognition.lang = speechLanguage;
+      shouldListenRef.current = true;
 
       recognition.onstart = () => {
         setIsListening(true);
         setInterimTranscript("");
-        toast.info("Voice Billing active! Start speaking items freely...");
       };
 
       recognition.onresult = (event: any) => {
@@ -647,22 +692,62 @@ export default function PosScreen() {
         console.warn("Speech recognition error:", event.error);
         if (event.error === "not-allowed") {
           toast.error("Microphone access denied. Please allow microphone permissions in your browser.");
+          shouldListenRef.current = false;
           setIsListening(false);
+        } else if (event.error === "no-speech") {
+          // Pause in speech - keep listening
+        } else if (event.error === "aborted") {
+          // Stopped intentionally
         }
       };
 
       recognition.onend = () => {
-        setIsListening(false);
+        // Continuous restart if user didn't explicitly toggle off
+        if (shouldListenRef.current) {
+          setTimeout(() => {
+            if (shouldListenRef.current) {
+              try {
+                recognition.start();
+              } catch {
+                setIsListening(false);
+              }
+            }
+          }, 200);
+        } else {
+          setIsListening(false);
+        }
       };
 
       recognitionRef.current = recognition;
       recognition.start();
+      toast.info(
+        speechLanguage === "hi-IN"
+          ? "🎤 माइक चालू है! सामान बोलें (जैसे: 2 किलो चीनी, सूजी, अमूल दूध)..."
+          : "🎤 Voice Billing active! Start speaking items freely (e.g. 2 kg sugar, sooji, milk)...",
+        { id: "voice-billing-status", duration: 5000 }
+      );
     } catch (err: any) {
       console.error("Could not start speech recognition:", err);
       toast.error("Could not activate microphone: " + (err.message || String(err)));
+      shouldListenRef.current = false;
       setIsListening(false);
     }
   };
+
+  const toggleListeningRef = useRef(toggleListening);
+  toggleListeningRef.current = toggleListening;
+
+  // Global F2 keyboard shortcut for hands-free voice billing toggle
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "F2") {
+        e.preventDefault();
+        toggleListeningRef.current();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   useEffect(() => {
     barcodeInputRef.current?.focus();
@@ -1153,28 +1238,58 @@ export default function PosScreen() {
 
           <div className="flex items-center gap-2.5">
             {/* Voice Billing Button */}
-            <Button
-              type="button"
-              onClick={toggleListening}
-              className={`h-9 px-3.5 rounded-xl font-bold text-xs gap-2 transition-all shadow-xs ${
-                isListening
-                  ? "bg-rose-600 hover:bg-rose-700 text-white animate-pulse ring-4 ring-rose-400/30"
-                  : "bg-emerald-600 hover:bg-emerald-700 text-white"
-              }`}
-            >
-              {isListening ? (
-                <>
-                  <MicOff className="w-4 h-4" />
-                  <span>{t("Listening...", "बोलें...")}</span>
-                </>
-              ) : (
-                <>
-                  <Mic className="w-4 h-4" />
-                  <span>{t("Use Voice", "बोलकर सामान जोड़ें")}</span>
-                  <kbd className="hidden md:inline-block ml-1 px-1.5 py-0.5 text-[10px] bg-emerald-700/60 rounded">F2</kbd>
-                </>
-              )}
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                onClick={toggleListening}
+                className={`h-9 px-3.5 rounded-xl font-bold text-xs gap-2 transition-all shadow-xs ${
+                  isListening
+                    ? "bg-rose-600 hover:bg-rose-700 text-white animate-pulse ring-4 ring-rose-400/30"
+                    : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                }`}
+              >
+                {isListening ? (
+                  <>
+                    <MicOff className="w-4 h-4" />
+                    <span>{t("Listening...", "बोलें...")}</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-4 h-4" />
+                    <span>{t("Use Voice", "बोलकर सामान जोड़ें")}</span>
+                    <kbd className="hidden md:inline-block ml-1 px-1.5 py-0.5 text-[10px] bg-emerald-700/60 rounded">F2</kbd>
+                  </>
+                )}
+              </Button>
+
+              {/* Language toggle: EN (Hinglish) vs हिन्दी */}
+              <div className="hidden sm:flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-0.5 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setSpeechLanguage("en-IN")}
+                  className={`px-2 py-1 rounded-lg transition-all ${
+                    speechLanguage === "en-IN"
+                      ? "bg-white dark:bg-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs font-bold"
+                      : "text-slate-500 hover:text-slate-700"
+                  }`}
+                  title="English & Hinglish speech recognition"
+                >
+                  EN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSpeechLanguage("hi-IN")}
+                  className={`px-2 py-1 rounded-lg transition-all ${
+                    speechLanguage === "hi-IN"
+                      ? "bg-white dark:bg-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs font-bold"
+                      : "text-slate-500 hover:text-slate-700"
+                  }`}
+                  title="हिन्दी (Hindi) speech recognition"
+                >
+                  हिन्दी
+                </button>
+              </div>
+            </div>
 
             {/* Held Bills */}
             {heldBills.length > 0 && (

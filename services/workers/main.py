@@ -19,6 +19,7 @@ from .notifier import run_notifier_loop
 from .core_worker import run_core_worker_loop
 from .inventory_consumer import run_inventory_consumer_loop
 from .catalog_consumer import run_catalog_consumer_loop
+from .kafka_consumer import run_kafka_consumer_loop
 
 logger = logging.getLogger("cartpilot.workers.main")
 
@@ -49,6 +50,7 @@ def run_all_workers() -> None:
         threading.Thread(target=run_core_worker_loop, name="worker-core", daemon=True),
         threading.Thread(target=run_inventory_consumer_loop, name="worker-inventory-consumer", daemon=True),
         threading.Thread(target=run_catalog_consumer_loop, name="worker-catalog-consumer", daemon=True),
+        threading.Thread(target=run_kafka_consumer_loop, name="worker-kafka-consumer", daemon=True),
         threading.Thread(target=run_master_heartbeat_loop, name="worker-master-heartbeat", daemon=True),
     ]
 

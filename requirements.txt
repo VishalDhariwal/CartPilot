@@ -44,6 +44,7 @@ sqlglot>=25.0.0
 
 # Cache & Distributed Event Streams
 redis>=5.0.0
+kafka-python-ng>=2.2.0
 
 # Search Engine
 typesense>=0.21.0

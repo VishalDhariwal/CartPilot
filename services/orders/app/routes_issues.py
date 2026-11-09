@@ -52,7 +52,7 @@ def list_store_issues(
             from services.orders.app.service import compute_order_display_id
             for r in rows:
                 store_info = r.get("store_name") or r.get("store_slug")
-                r["short_code"] = compute_order_display_id(store_info, r["order_full_id"])
+                r["short_code"] = compute_order_display_id(store_info, r["order_full_id"], r.get("created_at"))
                 if r.get("created_at"):
                     r["created_at"] = r["created_at"].isoformat()
                 if r.get("updated_at"):

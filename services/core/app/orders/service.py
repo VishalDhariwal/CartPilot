@@ -228,7 +228,14 @@ def create_customer_order(
                 packs = normalize_pack_options(sp.get("pack_options"))
                 pack_qty = it.get("pack_qty")
                 if pack_qty is None and packs:
-                    pack_qty = packs[0]
+                    if price_unit_qty in packs:
+                        pack_qty = price_unit_qty
+                    elif 1000 in packs:
+                        pack_qty = 1000
+                    else:
+                        pack_qty = min(packs, key=lambda p: abs(p - (price_unit_qty or 1000)))
+                elif pack_qty is None:
+                    pack_qty = price_unit_qty or 1000
                 pack_qty = int(pack_qty or 0)
                 if not packs or pack_qty not in packs:
                     raise ConflictError(
