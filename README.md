@@ -1,9 +1,6 @@
-<div align="center">
-
-# 🛒 CartPilot
-### Enterprise Omni-Channel Retail & Autonomous Kirana Operating System
-
-**The unified platform bridging high-speed brick-and-mortar retail with instant hyperlocal digital delivery.**
+# 🛒 CartPilot: Explainable Agentic Commerce Platform
+**Currently working on azure deployment 
+> **Autonomous AI Shopping Agents with Deterministic Guardrails, 4-Tier Hybrid Recommendations, Cryptographic Mandate Chains, and Merchant Autonomy Levers.**
 
 [![Production Ready](https://img.shields.io/badge/Status-Production_Ready-emerald?style=for-the-badge&logo=statuspage&logoColor=white)](https://github.com/VishalDhariwal/CartPilot)
 [![Architecture](https://img.shields.io/badge/Architecture-Event--Driven_Microservices-blue?style=for-the-badge&logo=apachekafka&logoColor=white)](docker-compose.yml)
