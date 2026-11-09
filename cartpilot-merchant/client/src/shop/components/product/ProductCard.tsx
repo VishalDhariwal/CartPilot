@@ -85,11 +85,11 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
 
   return (
     <div
-      className={`shop-product-card group relative flex flex-col justify-between bg-white rounded-xl border border-slate-200/90 overflow-hidden p-3 transition-all duration-200 hover:border-teal-500/50 ${className}`}
+      className={`shop-product-card group relative flex flex-col justify-between bg-white rounded-xl border border-slate-200/90 overflow-hidden p-3 transition-all duration-200 hover:border-teal-500/50 w-full h-[340px] sm:h-[356px] select-none ${className}`}
     >
       <Link href={`/p/${item.product_id}`} className="block focus:outline-none">
         {/* Product Image */}
-        <div className="relative aspect-square w-full rounded-lg overflow-hidden bg-slate-50 mb-2.5">
+        <div className="relative aspect-square w-full rounded-lg overflow-hidden bg-slate-50 mb-2">
           <ImageWithFallback
             src={item.image_url}
             alt={item.product_name || item.name}
@@ -100,15 +100,17 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
           </div>
         </div>
 
-        {/* Brand & Name */}
-        <div className="min-h-[46px] mb-2">
-          {item.brand && (
-            <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase truncate mb-0.5">
+        {/* Brand & Name (Strict Fixed Height) */}
+        <div className="h-[52px] mb-1 flex flex-col justify-start overflow-hidden">
+          {item.brand ? (
+            <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase truncate leading-none h-3.5 mb-1">
               {item.brand}
             </p>
+          ) : (
+            <span className="h-3.5 mb-1 block" aria-hidden />
           )}
           <h4
-            className="text-xs sm:text-sm font-semibold text-slate-800 line-clamp-2 leading-snug group-hover:text-teal-700 transition-colors"
+            className="text-xs sm:text-sm font-semibold text-slate-800 line-clamp-2 leading-snug h-[34px] group-hover:text-teal-700 transition-colors"
             title={item.product_name || item.name}
           >
             {item.product_name || item.name}
@@ -116,13 +118,13 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
         </div>
       </Link>
 
-      {/* Footer: Price, Store info, and Add button */}
-      <div className="mt-auto pt-2 border-t border-slate-100 flex flex-col gap-2">
+      {/* Footer: Price, Store info, and Add button (Strict Fixed Height) */}
+      <div className="mt-auto pt-2 border-t border-slate-100 flex flex-col justify-between h-[74px]">
         {/* Store & Distance */}
-        <div className="flex items-center justify-between text-[11px] text-slate-500">
+        <div className="flex items-center justify-between text-[11px] text-slate-500 h-4">
           <Link
             href={`/s/${resolvedSlug || ""}`}
-            className="inline-flex items-center gap-1 hover:text-teal-700 truncate max-w-[130px]"
+            className="inline-flex items-center gap-1 hover:text-teal-700 truncate max-w-[110px] sm:max-w-[130px]"
             title={resolvedName}
           >
             <Store className="w-3 h-3 text-slate-400 shrink-0" />
@@ -137,37 +139,31 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
           )}
         </div>
 
-        {loose ? (
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-baseline gap-1">
+        {/* Price & Action Row */}
+        <div className="flex items-center justify-between gap-1.5 h-8">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline gap-1 truncate">
               <PriceTag pricePaise={item.price_paise} mrpPaise={item.mrp_paise} size="sm" />
-              <span className="text-[11px] text-slate-500">{perUnitLabel(item.unit)}</span>
+              {loose && <span className="text-[11px] text-slate-500 shrink-0">{perUnitLabel(item.unit)}</span>}
             </div>
-            <PackAddControl
-              product={{ id: item.product_id, name: item.product_name || item.name, brand: item.brand, imageUrl: item.image_url }}
-              store={{ slug: resolvedSlug, name: resolvedName, id: resolvedId }}
-              availability={item.availability}
-              ratePaise={item.price_paise}
-              unit={item.unit}
-              priceUnitQty={item.price_unit_qty || 1000}
-              packOptions={item.pack_options}
-            />
           </div>
-        ) : (
-        /* Price & Action */
-        <div className="flex items-center justify-between gap-2">
-          <PriceTag
-            pricePaise={item.price_paise}
-            mrpPaise={item.mrp_paise}
-            size="sm"
-          />
 
-          <div>
-            {isOutOfStock ? (
+          <div className="shrink-0">
+            {loose ? (
+              <PackAddControl
+                product={{ id: item.product_id, name: item.product_name || item.name, brand: item.brand, imageUrl: item.image_url }}
+                store={{ slug: resolvedSlug, name: resolvedName, id: resolvedId }}
+                availability={item.availability}
+                ratePaise={item.price_paise}
+                unit={item.unit}
+                priceUnitQty={item.price_unit_qty || 1000}
+                packOptions={item.pack_options}
+              />
+            ) : isOutOfStock ? (
               <button
                 type="button"
                 disabled
-                className="h-8 px-3 rounded-lg text-xs font-semibold bg-slate-100 text-slate-400 cursor-not-allowed select-none"
+                className="h-8 px-2.5 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-400 cursor-not-allowed select-none"
               >
                 Unavailable
               </button>
@@ -181,8 +177,8 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
               <button
                 type="button"
                 onClick={handleAdd}
-                className="h-8 px-3.5 rounded-lg text-xs font-bold text-teal-800 bg-teal-50 border border-teal-600/30 hover:bg-teal-700 hover:text-white transition-all shadow-sm flex items-center gap-1 active:scale-95"
-                aria-label={`Add ${item.product_name} to cart`}
+                className="h-8 px-3 rounded-lg text-xs font-bold text-teal-800 bg-teal-50 border border-teal-600/30 hover:bg-teal-700 hover:text-white transition-all shadow-sm flex items-center gap-1 active:scale-95"
+                aria-label={`Add ${item.product_name || item.name} to cart`}
               >
                 <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                 <span>ADD</span>
@@ -190,7 +186,6 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
             )}
           </div>
         </div>
-        )}
       </div>
     </div>
   );

@@ -44,9 +44,9 @@ from services.storeops.app.storeapp.push import router as storeapp_push_router
 from services.storeops.app.storeapp.issues_ratings import router as storeapp_issues_ratings_router
 from services.storeops.app.ops.routes import router as storeapp_ops_agent_router
 
-from backend.core.errors import PlatformError, platform_error_handler
-from backend.core.ratelimit import RateLimitMiddleware
-from backend.core.tenancy_ctx import (
+from cartpilot_common.errors import PlatformError, platform_error_handler
+from cartpilot_common.ratelimit import RateLimitMiddleware
+from cartpilot_common.tenancy_ctx import (
     clear_request_context,
     get_current_request_id,
     get_current_store_id,
@@ -137,7 +137,7 @@ def healthz():
 @app.get("/readyz", tags=["Health"])
 def readyz():
     """Readiness probe: validates DB connection, storeops schema tables and contract view reads."""
-    from backend.core.db import get_pool_for_role
+    from cartpilot_common.db import get_pool_for_role
     try:
         pool = get_pool_for_role("svc_storeops")
         conn = pool.getconn()

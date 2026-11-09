@@ -35,9 +35,9 @@ import psycopg2.errors
 from starlette.testclient import TestClient
 
 from services.core.app.main import app
-from backend.core.auth import create_access_token
+from cartpilot_common.auth import create_access_token
 from cartpilot_common.db import sign_context
-from backend.core.db import system_transaction
+from cartpilot_common.db import system_transaction
 
 client = TestClient(app)
 

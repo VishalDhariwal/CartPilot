@@ -9,10 +9,10 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Query, 
 from pydantic import BaseModel, Field
 
 from cartpilot_common.activity import emit as log_activity
-from backend.core.auth import StoreContext, require_store_access
+from cartpilot_common.auth import StoreContext, require_store_access
 from cartpilot_common.db import transaction
 from cartpilot_common.errors import ConflictError, NotFoundError, PlatformError
-from backend.core.ids import new_id
+from cartpilot_common.ids import new_id
 from services.catalog.app.import_service import (
     commit_import_job,
     get_csv_template,

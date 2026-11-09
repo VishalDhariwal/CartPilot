@@ -65,7 +65,7 @@ services:
       dockerfile: Dockerfile
     container_name: cartpilot-worker
     restart: unless-stopped
-    command: ["python", "-m", "backend.workers.run"]
+    command: ["python", "-m", "services.workers.worker"]
     env_file:
       - .env
     environment:
@@ -76,7 +76,7 @@ services:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import sys; from backend.core.db import system_transaction; conn=system_transaction().__enter__(); cur=conn.cursor(); cur.execute(\"SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM worker_heartbeats WHERE name='main'\"); r=cur.fetchone(); sys.exit(0 if r and r['age'] is not None and float(r['age']) < 90 else 1)"]
+      test: ["CMD", "python", "-c", "import sys; from cartpilot_common.db import system_transaction; conn=system_transaction().__enter__(); cur=conn.cursor(); cur.execute(\"SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM worker_heartbeats WHERE name='main'\"); r=cur.fetchone(); sys.exit(0 if r and r['age'] is not None and float(r['age']) < 90 else 1)"]
       interval: 20s
       timeout: 5s
       retries: 3

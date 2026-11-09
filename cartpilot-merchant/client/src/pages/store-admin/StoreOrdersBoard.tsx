@@ -239,6 +239,26 @@ export default function StoreOrdersBoard() {
     loadCompletedOrders(true);
   }, [loadCompletedOrders]);
 
+  // Auto-open specific order if orderId query parameter is provided
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const targetOrderId = params.get("orderId");
+    if (!targetOrderId || !storeId) return;
+
+    const matched = orders.find((o) => o.id === targetOrderId || o.order_number === targetOrderId);
+    if (matched) {
+      setSelectedOrder(matched);
+      return;
+    }
+
+    platformApi.getStoreOrders(storeId, { search: targetOrderId }).then((res: any) => {
+      const found = (res.orders || []).find((o: any) => o.id === targetOrderId || o.order_number === targetOrderId) || (res.orders || [])[0];
+      if (found) {
+        setSelectedOrder(found);
+      }
+    }).catch(() => {});
+  }, [storeId, orders]);
+
   // Initial load and steady background polling (silent, no skeleton flicker)
   useEffect(() => {
     if (!storeId) return;

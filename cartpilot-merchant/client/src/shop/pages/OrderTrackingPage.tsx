@@ -249,6 +249,7 @@ export function OrderTrackingPage() {
   const storePhoneRaw = (order.store_phone || order.contact_phone || "").replace(/\D/g, "");
   const storePhoneClean = storePhoneRaw.startsWith("91") && storePhoneRaw.length === 12 ? storePhoneRaw : `91${storePhoneRaw}`;
   const uniformOrderId = formatOrderDisplayId(order);
+  const displayCode = uniformOrderId;
   const waHelpText = encodeURIComponent(
     `Hi ${order.store_name || "Store"}, I need help regarding my order ${uniformOrderId}.`
   );
@@ -292,7 +293,7 @@ export function OrderTrackingPage() {
                 </span>
               ) : (
                 <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800">
-                  {order.status.replace("_", " ").toUpperCase()}
+                  {(order.status || "").replace(/_/g, " ").toUpperCase()}
                 </span>
               )}
             </div>
@@ -302,7 +303,7 @@ export function OrderTrackingPage() {
             </p>
           </div>
 
-          {(order.status === "placed" || order.status === "created") && (
+          {(normalizedStatus === "placed" || normalizedStatus === "created" || normalizedStatus === "confirmed" || normalizedStatus === "reserved" || normalizedStatus === "pending_payment") && (
             <button
               type="button"
               disabled={cancelling}
@@ -725,25 +726,27 @@ export function OrderTrackingPage() {
             </div>
 
             {/* Item checkboxes */}
-            {order.lines && order.lines.length > 0 && (
+            {orderedItems && orderedItems.length > 0 && (
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-700">Which items are affected? (Optional)</label>
                 <div className="max-h-36 overflow-y-auto space-y-1 border border-slate-200 rounded-xl p-2 bg-slate-50">
-                  {order.lines.map((l: any) => {
-                    const checked = issueItemIds.includes(l.id);
+                  {orderedItems.map((l: any, idx: number) => {
+                    const itemId = l.id || l.product_id || String(idx);
+                    const checked = issueItemIds.includes(itemId);
+                    const name = l.product_name || l.name_snapshot || l.name || "Item";
                     return (
                       <label
-                        key={l.id}
+                        key={itemId}
                         className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-white text-xs cursor-pointer select-none"
                       >
                         <input
                           type="checkbox"
                           checked={checked}
-                          onChange={() => toggleItemSelect(l.id)}
+                          onChange={() => toggleItemSelect(itemId)}
                           className="rounded text-teal-700"
                         />
                         <span className="truncate flex-1 font-medium text-slate-800">
-                          {l.product_name} ({l.qty}x)
+                          {name} ({l.qty}x)
                         </span>
                       </label>
                     );

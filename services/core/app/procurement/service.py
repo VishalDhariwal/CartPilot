@@ -2,10 +2,10 @@ import logging
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from backend.core.db import transaction
-from backend.core.errors import ConflictError, NotFoundError, PlatformError
-from backend.core.ids import new_id
-from backend.core.pricing import line_total
+from cartpilot_common.db import transaction
+from cartpilot_common.errors import ConflictError, NotFoundError, PlatformError
+from cartpilot_common.ids import new_id
+from cartpilot_common.pricing import line_total
 from cartpilot_common.outbox import emit
 from services.core.app.clients.inventory_client import inventory_client
 
@@ -262,7 +262,7 @@ def receive_goods_receipt(
     Receives goods against a Purchase Order via Goods Receipt Note (GRN):
     1. Creates goods_receipts record.
     2. For each received line:
-       - Records an authoritative RECEIPT movement via backend.inventory.service (single writer, Invariant I1).
+       - Records an authoritative RECEIPT movement via services.inventory.app.service (single writer, Invariant I1).
        - Updates or inserts into batches with batch number and expiry date.
        - Increments po_items.received_qty.
     3. Updates purchase_orders status to 'received' or 'partially_received'.

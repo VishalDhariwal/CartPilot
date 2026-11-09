@@ -100,7 +100,6 @@ services:
     volumes:
       - ./packages:/app/packages
       - ./services/identity:/app/services/identity
-      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -152,7 +151,6 @@ services:
     volumes:
       - ./services/copilot:/app/services/copilot
       - ./packages/cartpilot_common:/app/packages/cartpilot_common
-      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -190,6 +188,7 @@ services:
       - DATABASE_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
       - DATABASE_PUBLIC_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
       - DATABASE_CUSTOMER_URL=postgresql://svc_market:svc_market_secret_pass@db:5432/cartpilot
+      - DATABASE_SYSTEM_URL=postgresql://cp_system:cp_system_secret_pass@db:5432/cartpilot
       - CP_IDENTITY_URL=http://identity:8001
       - TYPESENSE_URL=http://typesense:8108
       - TYPESENSE_API_KEY=cartpilot_typesense_secret_key_2026
@@ -200,7 +199,6 @@ services:
     volumes:
       - ./packages:/app/packages
       - ./services/market:/app/services/market
-      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -312,7 +310,6 @@ services:
     volumes:
       - ./packages:/app/packages
       - ./services/catalog:/app/services/catalog
-      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -356,7 +353,6 @@ services:
       - ./packages:/app/packages
       - ./services/orders:/app/services/orders
       - ./services/core:/app/services/core
-      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -400,7 +396,6 @@ services:
       - ./packages:/app/packages
       - ./services/orders:/app/services/orders
       - ./services/core:/app/services/core
-      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -449,7 +444,6 @@ services:
       - ./packages:/app/packages
       - ./services/orders:/app/services/orders
       - ./services/core:/app/services/core
-      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -500,7 +494,6 @@ services:
       - ./packages:/app/packages
       - ./services/orders:/app/services/orders
       - ./services/core:/app/services/core
-      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -596,7 +589,6 @@ services:
     volumes:
       - ./packages:/app/packages
       - ./services/workers:/app/services/workers
-      - ./backend:/app/backend
     networks:
       - cartpilot_net
     depends_on:
@@ -607,7 +599,7 @@ services:
       typesense:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import sys; from backend.core.db import system_transaction; conn=system_transaction().__enter__(); cur=conn.cursor(); cur.execute(\"SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM worker_heartbeats WHERE name='main'\"); r=cur.fetchone(); sys.exit(0 if r and r['age'] is not None and float(r['age']) < 90 else 1)"]
+      test: ["CMD", "python", "-c", "import sys; from cartpilot_common.db import system_transaction; conn=system_transaction().__enter__(); cur=conn.cursor(); cur.execute(\"SELECT EXTRACT(EPOCH FROM (NOW() - last_beat_at)) as age FROM worker_heartbeats WHERE name='main'\"); r=cur.fetchone(); sys.exit(0 if r and r['age'] is not None and float(r['age']) < 90 else 1)"]
       interval: 20s
       timeout: 5s
       retries: 3

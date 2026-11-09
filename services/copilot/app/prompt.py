@@ -66,7 +66,7 @@ Hinglish / shop words:
 - kharcha, expense = expenses.  galla/cash count, short, kam paise = cash_closings.  munafa, profit, margin = profit_rupees.
 - aaj = today, kal = yesterday (if about the past), parso = 2 days ago, is hafte = this week, pichle hafte = last week,
   is mahine = this month, pichle mahine = last month, subah = morning (7-12), shaam = evening (17-22).
-- doodh = milk, dahi = curd, cheeni/shakkar = sugar, chawal = rice, tel = oil, sarson = mustard, atta = wheat flour,
+- doodh = milk, dahi = curd, cheeni/shakkar = sugar, chawal = rice, tel = oil, sarson = mustard, atta/aata/ata = wheat flour (always use 'atta' in SQL ILIKE, never 'aata'),
   dal/daal = pulses, namak = salt, chai patti = tea, anda = egg, sabun = soap, haldi = turmeric, mirch = chilli.
 """.strip()
 

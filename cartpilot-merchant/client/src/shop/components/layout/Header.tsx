@@ -5,6 +5,7 @@ import { useCart } from "@/contexts/CartContext";
 import { useAuth, useStaffAuth } from "@/contexts/AuthContext";
 import { SearchBox } from "../search/SearchBox";
 import { LocationPicker } from "../store/LocationPicker";
+import { CartPilotLogo } from "@/components/common/CartPilotLogo";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,13 +44,8 @@ export function Header({ onOpenCart }: HeaderProps) {
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="h-16 flex items-center gap-3 sm:gap-5">
           {/* Brand */}
-          <Link href="/" className="flex items-center gap-2 shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-teal-700">
-            <span className="w-9 h-9 rounded-xl bg-teal-700 text-white grid place-items-center font-display font-extrabold text-[15px] tracking-tight">
-              CP
-            </span>
-            <span className="hidden sm:block font-display text-[19px] font-extrabold tracking-tight text-slate-900">
-              CartPilot
-            </span>
+          <Link href="/" className="flex items-center shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-teal-700">
+            <CartPilotLogo size="md" />
           </Link>
 
           {/* Delivery location (desktop) */}
@@ -74,11 +70,13 @@ export function Header({ onOpenCart }: HeaderProps) {
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="hidden md:inline-flex h-10 px-3 rounded-lg hover:bg-slate-100 text-slate-800 text-sm font-semibold items-center gap-2 transition-colors"
+                    className="hidden md:inline-flex h-10 px-3 rounded-lg hover:bg-slate-100 text-slate-800 text-sm font-semibold items-center gap-2 transition-colors shrink-0 max-w-[200px]"
                   >
-                    <User className="w-4 h-4 text-teal-700" />
-                    <span className="max-w-[140px] truncate">{user?.name?.trim() || user?.phone || "Account"}</span>
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                    <User className="w-4 h-4 text-teal-700 shrink-0" />
+                    <span className="max-w-[120px] lg:max-w-[150px] truncate" title={user?.name?.trim() || user?.phone || "Account"}>
+                      {user?.name?.trim() || user?.phone || "Account"}
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-52 bg-white rounded-xl border border-slate-200">
@@ -99,6 +97,11 @@ export function Header({ onOpenCart }: HeaderProps) {
                     Help & FAQs
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => setLocation("/auth")} className="cursor-pointer text-sm text-teal-700 font-semibold">
+                    <Store className="w-4 h-4 mr-2 text-teal-600" />
+                    Store Owner Portal
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={logout} className="cursor-pointer text-sm text-rose-600">
                     <LogOut className="w-4 h-4 mr-2" />
                     Sign out
@@ -106,13 +109,21 @@ export function Header({ onOpenCart }: HeaderProps) {
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
-              <Link
-                href="/login"
-                className="hidden md:inline-flex h-10 px-3 rounded-lg hover:bg-slate-100 text-slate-800 text-sm font-semibold items-center gap-2 transition-colors"
-              >
-                <User className="w-4 h-4 text-slate-500" />
-                Log in
-              </Link>
+              <div className="flex items-center gap-1.5">
+                <Link
+                  href="/auth"
+                  className="hidden xl:inline-flex text-xs font-semibold text-slate-500 hover:text-teal-700 transition-colors px-2 py-1"
+                >
+                  Store Login
+                </Link>
+                <Link
+                  href="/login"
+                  className="hidden md:inline-flex h-10 px-3 rounded-lg hover:bg-slate-100 text-slate-800 text-sm font-semibold items-center gap-2 transition-colors"
+                >
+                  <User className="w-4 h-4 text-slate-500" />
+                  Log in
+                </Link>
+              </div>
             )}
 
             {/* Cart - Dedicated Page Link */}

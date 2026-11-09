@@ -4,7 +4,7 @@ Marketplace MCP & Universal Commerce Protocol (UCP) Discovery (Spec 16 §2.2, §
 
 from typing import Any, Dict
 from fastapi.responses import PlainTextResponse
-from backend.mcp_server import buyer_mcp
+from cartpilot_common.mcp_server import buyer_mcp
 
 
 def get_ucp_profile() -> Dict[str, Any]:

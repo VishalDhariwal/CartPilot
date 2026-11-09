@@ -1,7 +1,7 @@
 import pytest
 import json
-from backend.db import get_db, init_db
-from backend.engine.guardrail import (
+from cartpilot_common.db import get_db, init_db
+from cartpilot_common.engine.guardrail import (
     recompute_and_sanitize_cart,
     classify_reversibility,
     validate_cart,

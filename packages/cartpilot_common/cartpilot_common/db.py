@@ -1,3 +1,40 @@
+import sys
+
+# Legacy compatibility re-exports
+from cartpilot_common.legacy_db import (
+    get_db,
+    init_db,
+    is_postgres,
+    PostgresRow,
+    PostgresCursorWrapper,
+    PostgresConnectionWrapper,
+    get_database_url,
+)
+import cartpilot_common.legacy_db as legacy_db
+
+def __getattr__(name):
+    if name in ('DB_PATH', 'BASE_DIR'):
+        return getattr(legacy_db, name)
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
+# Sync legacy_db attributes dynamically
+class _DBModuleProxy(sys.modules[__name__].__class__):
+    @property
+    def DB_PATH(self):
+        return legacy_db.DB_PATH
+    @DB_PATH.setter
+    def DB_PATH(self, val):
+        legacy_db.DB_PATH = val
+    @property
+    def BASE_DIR(self):
+        return legacy_db.BASE_DIR
+    @BASE_DIR.setter
+    def BASE_DIR(self, val):
+        legacy_db.BASE_DIR = val
+
+sys.modules[__name__].__class__ = _DBModuleProxy
+
+
 """
 Database Connection & Transaction Engine (Spec 16 §3.1, §3.3 & §6).
 Multi-pool architecture per service login with signed context generation and fail-closed RLS.
@@ -267,6 +304,11 @@ def transaction(
         pool.putconn(conn)
 
 
+# Legacy DB compatibility export
+from cartpilot_common.legacy_db import get_db, is_postgres
+
+
+
 @contextmanager
 def customer_transaction(customer_id: str) -> Generator[psycopg2.extensions.connection, None, None]:
     """Shopper/Customer transaction under customer RLS."""
@@ -287,6 +329,11 @@ def customer_transaction(customer_id: str) -> Generator[psycopg2.extensions.conn
         pool.putconn(conn)
 
 
+# Legacy DB compatibility export
+from cartpilot_common.legacy_db import get_db, is_postgres
+
+
+
 @contextmanager
 def public_transaction() -> Generator[psycopg2.extensions.connection, None, None]:
     """Public read-only transaction using cp_public or active service role."""
@@ -303,6 +350,11 @@ def public_transaction() -> Generator[psycopg2.extensions.connection, None, None
         raise
     finally:
         pool.putconn(conn)
+
+
+# Legacy DB compatibility export
+from cartpilot_common.legacy_db import get_db, is_postgres
+
 
 
 @contextmanager
@@ -334,3 +386,17 @@ def system_transaction(
         raise
     finally:
         pool.putconn(conn)
+
+
+# Legacy DB compatibility export
+from cartpilot_common.legacy_db import get_db, is_postgres
+
+
+def init_db():
+    from cartpilot_common.legacy_db import init_db as _legacy_init_db
+    return _legacy_init_db()
+
+
+# Legacy DB compatibility export
+from cartpilot_common.legacy_db import get_db, is_postgres
+

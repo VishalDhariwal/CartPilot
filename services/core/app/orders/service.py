@@ -2,20 +2,20 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from backend.core.db import transaction
-from backend.core.errors import ConflictError, InsufficientStockError, NotFoundError, PlatformError
-from backend.core.ids import new_id
-from backend.core.outbox import emit
+from cartpilot_common.db import transaction
+from cartpilot_common.errors import ConflictError, InsufficientStockError, NotFoundError, PlatformError
+from cartpilot_common.ids import new_id
+from cartpilot_common.outbox import emit
 from services.core.app.clients.inventory_client import inventory_client
 import json
-from backend.core.pricing import (
+from cartpilot_common.pricing import (
     calculate_tax_breakdown,
     line_total as calc_line_total,
 )
-from backend.inventory.availability import LOOSE_UNITS, normalize_pack_options, pack_label as make_pack_label
-from backend.marketplace.search import haversine_distance_km, is_open_at, is_store_currently_open
-from backend.orders.payments import create_payment_order, refund_payment
-from backend.orders.state_machine import (
+from cartpilot_common.availability import LOOSE_UNITS, normalize_pack_options, pack_label as make_pack_label
+from cartpilot_common.marketplace.search import haversine_distance_km, is_open_at, is_store_currently_open
+from services.orders.app.payments import create_payment_order, refund_payment
+from services.orders.app.state_machine import (
     ACTOR_CUSTOMER,
     ACTOR_STAFF,
     ACTOR_SYSTEM,

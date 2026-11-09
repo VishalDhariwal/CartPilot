@@ -4,9 +4,9 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field
 
 from cartpilot_common.activity import emit as log_activity
-from backend.core.auth import StoreContext, require_store_access
-from backend.core.db import transaction
-from backend.core.errors import NotFoundError
+from cartpilot_common.auth import StoreContext, require_store_access
+from cartpilot_common.db import transaction
+from cartpilot_common.errors import NotFoundError
 from services.orders.app.config import OUTBOX_SCHEMA
 
 router = APIRouter(prefix="/api/stores/{store_id}/issues", tags=["Store Issues"])

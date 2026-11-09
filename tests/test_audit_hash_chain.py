@@ -1,8 +1,8 @@
 import pytest
-from backend.db import get_db, init_db
-from backend.engine.mandates import create_audit_log
-from backend.engine.audit_hash import compute_audit_hash
-from backend.engine.audit_verifier import verify_audit_chain
+from cartpilot_common.db import get_db, init_db
+from cartpilot_common.engine.mandates import create_audit_log
+from cartpilot_common.engine.audit_hash import compute_audit_hash
+from cartpilot_common.engine.audit_verifier import verify_audit_chain
 
 
 @pytest.fixture(autouse=True)

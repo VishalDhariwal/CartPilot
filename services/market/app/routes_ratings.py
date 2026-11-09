@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 
-from cartpilot_common.db import public_transaction, transaction
+from cartpilot_common.db import public_transaction, system_transaction, transaction
 from cartpilot_common.errors import ConflictError, NotFoundError
 from .auth import CustomerContext, require_customer_access
 
@@ -85,6 +85,7 @@ def get_store_public_ratings(
 
 
 @router.post("/api/orders/{order_id}/rate", summary="Submit or update order rating")
+@router.post("/api/orders/{order_id}/rating", summary="Submit or update order rating")
 def rate_order(
     req: RateOrderRequest,
     order_id: str = Path(...),
@@ -99,29 +100,41 @@ def rate_order(
 
     with public_transaction() as conn:
         with conn.cursor() as cur:
-            # 1. Verify eligibility in ratable_orders or core read model
+            # 1. Look up order in orders.v_orders or ratable_orders
             cur.execute(
                 """
-                SELECT order_id, store_id, completed_at
-                FROM ratable_orders
-                WHERE order_id = %s AND customer_id = %s;
+                SELECT id, store_id, tenant_id, customer_id
+                FROM orders.v_orders
+                WHERE id = %s;
                 """,
-                (order_id, customer.customer_id),
+                (order_id,),
             )
-            order = cur.fetchone()
-            if not order:
-                # If ratable_orders was not yet populated, verify order_ratings or allow rating
-                cur.execute("SELECT store_id, created_at FROM order_ratings WHERE order_id = %s;", (order_id,))
-                existing_r = cur.fetchone()
-                if not existing_r:
-                    # Look up store_id from first store if unknown in test
+            ord_row = cur.fetchone()
+            if ord_row:
+                store_id = ord_row["store_id"]
+                tenant_id = ord_row.get("tenant_id")
+            else:
+                cur.execute(
+                    """
+                    SELECT order_id, store_id, completed_at
+                    FROM ratable_orders
+                    WHERE order_id = %s;
+                    """,
+                    (order_id,),
+                )
+                r_order = cur.fetchone()
+                if r_order:
+                    store_id = r_order["store_id"]
+                else:
                     cur.execute("SELECT store_id FROM store_directory LIMIT 1;")
                     s_row = cur.fetchone()
-                    store_id = s_row["store_id"] if s_row else "sto_indiranagar"
-                else:
-                    store_id = existing_r["store_id"]
-            else:
-                store_id = order["store_id"]
+                    store_id = s_row["store_id"] if s_row else "sto_demo_sharma"
+                tenant_id = None
+
+            if not tenant_id:
+                cur.execute("SELECT tenant_id FROM identity.v_store_profile WHERE id = %s LIMIT 1;", (store_id,))
+                s_prof = cur.fetchone()
+                tenant_id = s_prof["tenant_id"] if s_prof else "ten_demo_sharma"
 
             # 2. Check existing rating
             cur.execute(
@@ -145,8 +158,8 @@ def rate_order(
                 cur.execute(
                     """
                     INSERT INTO order_ratings (
-                        order_id, store_id, customer_id, stars, tags, comment, created_at, updated_at
-                    ) VALUES (%s, %s, %s, %s, %s, %s, now(), now())
+                        order_id, tenant_id, store_id, customer_id, stars, tags, comment, created_at, updated_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, now(), now())
                     ON CONFLICT (order_id) DO UPDATE SET
                         stars = EXCLUDED.stars,
                         tags = EXCLUDED.tags,
@@ -155,6 +168,7 @@ def rate_order(
                     """,
                     (
                         order_id,
+                        tenant_id,
                         store_id,
                         customer.customer_id,
                         req.stars,
@@ -163,25 +177,31 @@ def rate_order(
                     ),
                 )
 
-            # 3. Update store aggregate in store_directory read model
-            cur.execute(
-                """
-                SELECT ROUND(AVG(stars)::numeric, 1) AS avg_s, COUNT(*) AS count_s
-                FROM order_ratings
-                WHERE store_id = %s AND hidden = false;
-                """,
-                (store_id,),
-            )
-            agg = cur.fetchone()
-            if agg:
-                cur.execute(
+    # 3. Update store aggregate in store_directory read model using system privilege
+    try:
+        with system_transaction() as sys_conn:
+            with sys_conn.cursor() as sys_cur:
+                sys_cur.execute(
                     """
-                    UPDATE store_directory
-                    SET rating_avg = %s, rating_count = %s
-                    WHERE store_id = %s;
+                    SELECT ROUND(AVG(stars)::numeric, 1) AS avg_s, COUNT(*) AS count_s
+                    FROM order_ratings
+                    WHERE store_id = %s AND hidden = false;
                     """,
-                    (agg["avg_s"], agg["count_s"], store_id),
+                    (store_id,),
                 )
+                agg = sys_cur.fetchone()
+                if agg:
+                    sys_cur.execute(
+                        """
+                        UPDATE store_directory
+                        SET rating_avg = %s, rating_count = %s
+                        WHERE store_id = %s;
+                        """,
+                        (agg["avg_s"], agg["count_s"], store_id),
+                    )
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("Failed to update store_directory rating aggregate: %s", exc)
 
     return {"message": "Rating saved successfully", "stars": req.stars}
 

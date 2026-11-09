@@ -45,7 +45,24 @@ export default function MoneyPage() {
   const isOwner = hasRole(role, "owner");
   const isOwnerOrManager = hasRole(role, "manager");
 
-  const [activeTab, setActiveTab] = useState("close_day");
+  const getInitialTab = () => {
+    const params = new URLSearchParams(window.location.search);
+    const t = params.get("tab");
+    if (t === "close" || t === "close_day") return "close_day";
+    if (t === "dues" || t === "supplier_dues") return "supplier_dues";
+    if (t && ["sales", "profit", "expenses", "returns", "gst", "udhaar"].includes(t)) return t;
+    return "close_day";
+  };
+
+  const [activeTab, setActiveTab] = useState(getInitialTab);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const t = params.get("tab");
+    if (t === "close" || t === "close_day") setActiveTab("close_day");
+    else if (t === "dues" || t === "supplier_dues") setActiveTab("supplier_dues");
+    else if (t && ["sales", "profit", "expenses", "returns", "gst", "udhaar"].includes(t)) setActiveTab(t);
+  }, []);
 
   // 8.1 Close Day State
   const [closingDate, setClosingDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -684,14 +701,12 @@ export default function MoneyPage() {
               <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
                 {salesData ? rupees(salesData.totals?.sales_paise || 0) : "—"}
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">Counter + Online</p>
             </div>
             <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
               <span className="text-xs font-semibold text-slate-400 block">Bills</span>
               <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
                 {salesData?.totals?.bills ?? 0}
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">Total completed transactions</p>
             </div>
             <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
               <span className="text-xs font-semibold text-slate-400 block">Average Bill</span>
@@ -700,7 +715,6 @@ export default function MoneyPage() {
                   ? rupees(salesData.totals.avg_bill_paise)
                   : "—"}
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">Per bill basket value</p>
             </div>
           </div>
 

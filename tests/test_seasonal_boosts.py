@@ -2,8 +2,8 @@ import os
 import json
 import pytest
 from datetime import datetime
-from backend.db import get_db, init_db
-from backend.agents.growth_agent import apply_seasonal_boosts
+from cartpilot_common.db import get_db, init_db
+from cartpilot_common.agents.growth_agent import apply_seasonal_boosts
 
 
 TEST_DB_PATH = "/tmp/test_seasonal_boosts.db"
@@ -18,8 +18,8 @@ def setup_seasonal_test_db():
         except Exception:
             pass
     os.environ["CARTPILOT_DB"] = TEST_DB_PATH
-    import backend.db
-    backend.db.DB_PATH = TEST_DB_PATH
+    import cartpilot_common.db as backend_db
+    backend_db.DB_PATH = TEST_DB_PATH
     init_db()
 
     conn = get_db()
@@ -57,7 +57,7 @@ def setup_seasonal_test_db():
         os.environ["CARTPILOT_DB"] = orig_db
     else:
         os.environ.pop("CARTPILOT_DB", None)
-    backend.db.DB_PATH = os.environ.get("CARTPILOT_DB") or os.path.join(backend.db.BASE_DIR, "cartpilot.db")
+    backend_db.DB_PATH = os.environ.get("CARTPILOT_DB") or os.path.join(backend_db.BASE_DIR, "cartpilot.db")
 
 
 def test_apply_seasonal_boosts_and_manual_protection():

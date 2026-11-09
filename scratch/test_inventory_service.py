@@ -20,7 +20,7 @@ os.environ["CP_SERVICE"] = "inventory"
 os.environ["CP_SERVICE_ROLE"] = "svc_inventory"
 
 from cartpilot_common.db import get_pool, system_transaction, transaction
-from backend.core.errors import InsufficientStockError
+from cartpilot_common.errors import InsufficientStockError
 from services.inventory.app.service import (
     record_movement,
     reserve_items,

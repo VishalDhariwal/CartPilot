@@ -76,12 +76,12 @@ export function AssistantChatWidget() {
 
   return (
     <>
-      {/* 1. Closed state: Floating Action Button */}
+      {/* 1. Closed state: Floating Action Button (desktop only, mobile has bottom nav Assistant button) */}
       {!isOpen && (
         <button
           type="button"
           onClick={() => setIsOpen(true)}
-          className="fixed bottom-6 right-6 z-40 h-12 pl-4 pr-5 rounded-full bg-teal-700 hover:bg-teal-800 !text-white text-sm font-bold inline-flex items-center gap-2.5 shadow-xl hover:shadow-2xl transition-all hover:scale-105 active:scale-95 cursor-pointer"
+          className="hidden md:inline-flex fixed bottom-6 right-6 z-40 h-12 pl-4 pr-5 rounded-full bg-teal-700 hover:bg-teal-800 !text-white text-sm font-bold items-center gap-2.5 shadow-xl hover:shadow-2xl transition-all hover:scale-105 active:scale-95 cursor-pointer"
           aria-label="Open CartPilot Shopping Assistant"
         >
           <Sparkles className="w-4 h-4 text-amber-300 animate-pulse" />

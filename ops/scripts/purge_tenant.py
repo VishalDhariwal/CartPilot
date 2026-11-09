@@ -14,7 +14,7 @@ import sys
 from datetime import datetime
 import psycopg2
 from psycopg2.extras import RealDictCursor
-from backend.core.config import get_settings
+from cartpilot_common.config import get_settings
 
 def get_purge_tables(conn):
     with conn.cursor() as cur:

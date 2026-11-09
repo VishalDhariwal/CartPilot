@@ -17,6 +17,7 @@ Agentic Architecture:
 8. Turn logged in copilot_messages.
 """
 
+import json
 import os
 import re
 import time
@@ -26,7 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field
 
-from backend.engine.llm import generate_structured, get_active_provider, get_active_model
+from cartpilot_common.engine.llm import generate_structured, get_active_provider, get_active_model
 from cartpilot_common.db import transaction
 
 from .actions import try_match_action_intent
@@ -38,9 +39,7 @@ from .metadata import get_allowed_schema, get_schema_overview, get_view_friendly
 from .prompt import ColumnSpec, ChartHint
 from .validator import CopilotValidationError, ValidatedQuery, validate_query
 
-CACHE_TTL_SECONDS = 60.0
 MAX_ATTEMPTS = 3
-_copilot_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 
 class Step1IntentOrSchema(BaseModel):
@@ -121,12 +120,6 @@ def tool_get_exact_schema(view_names: List[str], role: str = "owner", staff_can_
     if not schema_parts:
         return tool_get_exact_schema(["copilot.daily_sales", "copilot.items"], role, staff_can_see_money)
     return "\n\n".join(schema_parts)
-
-
-def _clean_expired_cache() -> None:
-    now = time.monotonic()
-    for k in [k for k, (ts, _) in _copilot_cache.items() if now - ts > CACHE_TTL_SECONDS]:
-        _copilot_cache.pop(k, None)
 
 
 def _load_conversation_memory(conversation_id: str, store_id: str, tenant_id: str) -> List[Dict[str, Any]]:
@@ -220,8 +213,11 @@ def _save_message_log(
     row_count: int, truncated: bool, duration_ms: int, llm_ms: int, status: str, error: Optional[str],
     repaired: bool, summary_rejected: bool, provider: Optional[str] = None, model: Optional[str] = None,
     answer_text: Optional[str] = None,
+    table_data: Optional[dict] = None,
+    chart_data: Optional[dict] = None,
+    suggestions: Optional[list] = None,
 ) -> None:
-    """Persists the turn to copilot.copilot_messages (never storing result rows)."""
+    """Persists the turn to copilot.copilot_messages."""
     try:
         with transaction(tenant_id=tenant_id, store_id=store_id) as conn:
             with conn.cursor() as cur:
@@ -231,9 +227,10 @@ def _save_message_log(
                         id, conversation_id, tenant_id, store_id, user_id,
                         question, language, source, sql_generated, sql_executed,
                         views_used, row_count, truncated, duration_ms, llm_ms,
-                        status, error, repaired, summary_rejected, provider, model, created_at, answer_text
+                        status, error, repaired, summary_rejected, provider, model, created_at, answer_text,
+                        table_data, chart_data, suggestions
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                              %s, %s, %s, %s, %s, %s, now(), %s);
+                              %s, %s, %s, %s, %s, %s, now(), %s, %s, %s, %s);
                     """,
                     (
                         message_id, conversation_id, tenant_id, store_id, user_id,
@@ -241,6 +238,9 @@ def _save_message_log(
                         views_used, row_count, truncated, duration_ms, llm_ms,
                         status, (error or "")[:500] or None, repaired, summary_rejected, provider, model,
                         (answer_text or "")[:1000] or None,
+                        json.dumps(table_data) if table_data else None,
+                        json.dumps(chart_data) if chart_data else None,
+                        json.dumps(suggestions) if suggestions else None,
                     ),
                 )
                 cur.execute(
@@ -293,12 +293,6 @@ def process_ask_question(
     is_new_conv = not conversation_id
     conversation_id = conversation_id or f"conv_{uuid.uuid4().hex[:16]}"
 
-    _clean_expired_cache()
-    cache_key = f"{store_id}:{role}:{clean_q.lower()}:{conversation_id}"
-    hit = _copilot_cache.get(cache_key)
-    if hit and time.monotonic() - hit[0] < CACHE_TTL_SECONDS:
-        return hit[1]
-
     message_id = f"msg_{uuid.uuid4().hex[:16]}"
 
     # 1. Action Intent Check: Price change proposals and owner approval execution (strictly RBAC enforced)
@@ -347,6 +341,9 @@ def process_ask_question(
             provider="copilot_action",
             model="rbac_owner_action",
             answer_text=action_match["answer"].get("text"),
+            table_data=action_match.get("table"),
+            chart_data=action_match.get("chart"),
+            suggestions=action_match.get("suggestions"),
         )
         return action_match
 
@@ -601,6 +598,19 @@ Strict Rules:
     - Write ONE short, friendly sentence explaining what you checked in plain business language (e.g. 'Looked up active items with no sales in the past 30 days.').
     - NEVER write numbered technical steps ('1. Query...', '2. Filter...'), SQL clauses, view names ('copilot.items'), or code in the plan.
 
+11. Grocery Commodities & Canonical Spellings:
+    - Products in the catalog use standard transliterations. When searching with ILIKE:
+      * For wheat flour / aata / ata: ALWAYS use `ILIKE '%atta%'` or `category ILIKE '%Atta%'` (the catalog stores 'Atta', NOT 'aata').
+      * For pulses / daal: use `ILIKE '%dal%'` or `category ILIKE '%Dal%'`.
+      * For sugar / cheeni: use `ILIKE '%sugar%'` or `ILIKE '%cheeni%'`.
+      * For oil / tel: use `ILIKE '%oil%'` or `category ILIKE '%Oil%'`.
+      * For milk / doodh: use `ILIKE '%milk%'` or `category ILIKE '%Dairy%'`.
+    - When asked for stock or quantity of a product type (e.g. 'how many units of aata/atta do we have'):
+      Query the individual products with their quantities:
+      `SELECT item_name, unit_label, in_stock_qty FROM copilot.items WHERE item_name ILIKE '%atta%' OR category ILIKE '%Atta%' ORDER BY in_stock_qty DESC;`
+      Or sum matching items:
+      `SELECT round(sum(in_stock_qty), 2) AS total_atta_units FROM copilot.items WHERE item_name ILIKE '%atta%' OR category ILIKE '%Atta%';`
+
 Shop context:
 {calendar_block}
 {grounding_block}
@@ -715,8 +725,16 @@ Shop context:
             except Exception:
                 pass
 
-        # Fuzzy name fallback if 0 rows found
-        if exec_result.row_count == 0 and mentions_names(validated.sql):
+        # Fuzzy name fallback if 0 rows found or single aggregate row with all NULL/0
+        is_empty_or_null_aggregate = (
+            exec_result.row_count == 0
+            or (
+                exec_result.row_count == 1
+                and len(exec_result.rows) > 0
+                and all(v is None or v == 0 for v in exec_result.rows[0].values())
+            )
+        )
+        if is_empty_or_null_aggregate and mentions_names(validated.sql):
             if not fuzzy_tried:
                 fuzzy_tried = True
                 fz = rewrite_names(validated.sql, store_id, tenant_id, timezone_name)
@@ -724,7 +742,10 @@ Shop context:
                     try:
                         fz_valid = validate_query(fz["sql"], role=role, staff_can_see_money=staff_can_see_money)
                         fz_res = execute_copilot_query(sql=fz_valid.sql, store_id=store_id, tenant_id=tenant_id, tz_name=timezone_name)
-                        if not fz_res.error and fz_res.row_count > 0:
+                        fz_has_data = not fz_res.error and fz_res.row_count > 0 and (
+                            not all(v is None for v in fz_res.rows[0].values()) if len(fz_res.rows) > 0 else False
+                        )
+                        if fz_has_data:
                             validated, exec_result = fz_valid, fz_res
                             name_note = "Showing " + "; ".join(f"'{real}' for '{typed}'" for typed, real in fz["replacements"])
                             break
@@ -806,6 +827,9 @@ Shop context:
         summary_rejected=built.get("summary_rejected", False),
         repaired=attempt > 1,
         answer_text=answer_obj.get("text"),
+        table_data=built.get("table"),
+        chart_data=built.get("chart"),
+        suggestions=built.get("suggestions"),
     )
 
     friendly = get_view_friendly_names()
@@ -828,5 +852,4 @@ Shop context:
         },
         "suggestions": built.get("suggestions", []),
     }
-    _copilot_cache[cache_key] = (time.monotonic(), resp)
     return resp

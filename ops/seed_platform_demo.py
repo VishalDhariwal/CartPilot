@@ -14,12 +14,12 @@ if _PROJECT_ROOT not in sys.path:
 # Ensure environment loaded
 load_dotenv()
 
-from backend.core.auth import hash_password
-from backend.core.db import transaction
-from backend.core.ids import new_id
-from backend.inventory.reconcile import run_store_reconciliation
-from backend.inventory.service import record_movement
-from backend.marketplace.listing_index import rebuild_index
+from cartpilot_common.auth import hash_password
+from cartpilot_common.db import transaction
+from cartpilot_common.ids import new_id
+from services.inventory.app.reconcile import run_store_reconciliation
+from services.inventory.app.service import record_movement
+from cartpilot_common.marketplace.listing_index import rebuild_index
 
 CATALOG_PATH = Path(__file__).resolve().parent.parent / "seed_catalog.json"
 
@@ -119,7 +119,7 @@ def seed_demo_data():
 
     fulfillment_json = json.dumps(["pickup", "delivery", "reserve"])
 
-    from backend.core.db import system_transaction
+    from cartpilot_common.db import system_transaction
     with system_transaction() as conn:
         with conn.cursor() as cur:
             # 1. Seed Tenant
@@ -246,7 +246,7 @@ def seed_demo_data():
     # -----------------------------------------------------------------------
     now_utc = datetime.now(timezone.utc)
     start_date = now_utc - timedelta(days=60)
-    print("⏳ Simulating 60-day stock movement ledger via backend.inventory.service...")
+    print("⏳ Simulating 60-day stock movement ledger via services.inventory.app.service...")
 
     # Identify 15% slow movers (products that rarely sell)
     slow_movers = set(product_ids[:45])

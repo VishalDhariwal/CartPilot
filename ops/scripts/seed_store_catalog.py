@@ -12,9 +12,9 @@ from datetime import datetime, date, timedelta, timezone
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
-from backend.core.config import get_settings
-from backend.core.ids import new_id
-from backend.inventory.service import record_movement
+from cartpilot_common.config import get_settings
+from cartpilot_common.ids import new_id
+from services.inventory.app.service import record_movement
 from ops.scripts.backfill_skus import backfill_tenant_skus
 
 

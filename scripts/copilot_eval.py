@@ -21,9 +21,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 load_dotenv(BASE_DIR / ".env")
 
-from backend.copilot.executor import execute_copilot_query, is_copilot_configured
-from backend.copilot.service import process_ask_question
-from backend.core.db import system_transaction
+from services.copilot.app.executor import execute_copilot_query, is_copilot_configured
+from services.copilot.app.service import process_ask_question
+from cartpilot_common.db import system_transaction
 
 
 def _get_demo_store() -> Tuple[str, str]:

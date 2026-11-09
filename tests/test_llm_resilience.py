@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import patch, MagicMock
 from pydantic import BaseModel, Field
-from backend.engine.llm import generate_structured, LLMNonRecoverableError, LLMValidationError
+from cartpilot_common.engine.llm import generate_structured, LLMNonRecoverableError, LLMValidationError
 
 
 class SampleSchema(BaseModel):

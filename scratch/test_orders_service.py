@@ -30,8 +30,8 @@ os.environ["CP_SERVICE"] = "orders"
 os.environ["CP_SERVICE_ROLE"] = "svc_orders"
 os.environ["BYPASS_RAZORPAY"] = "true"
 
-from backend.core.errors import ConflictError, InsufficientStockError
-from backend.core.ids import new_id
+from cartpilot_common.errors import ConflictError, InsufficientStockError
+from cartpilot_common.ids import new_id
 from cartpilot_common.context import set_current_request_id, set_current_store_id, set_current_tenant_id
 from services.orders.app.config import get_settings
 from services.orders.app.main import app
@@ -542,7 +542,7 @@ with get_orders_conn() as conn:
         conn.commit()
 
 # Update issue resolution via store endpoint handler
-from backend.core.auth import StoreContext
+from cartpilot_common.auth import StoreContext
 mock_store_ctx = StoreContext(
     store_id=STORE_ID,
     tenant_id=TENANT_ID,

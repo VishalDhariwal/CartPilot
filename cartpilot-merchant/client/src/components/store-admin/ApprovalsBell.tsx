@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { Check, X, AlertTriangle, Bell, Clock } from "lucide-react";
+import { Link } from "wouter";
+import { Check, X, AlertTriangle, Bell, Clock, ShoppingBag, ArrowRight } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -13,6 +14,7 @@ import { platformApi } from "@/lib/api/platform";
 import { rupees } from "@/lib/pricing";
 import { toast } from "sonner";
 import { hasRole } from "@/contexts/AuthContext";
+import { useOrderInbox } from "@/hooks/useOrderInbox";
 import type { StoreRole } from "@/lib/session";
 
 export interface ApprovalItem {
@@ -97,7 +99,8 @@ export function ApprovalsBell({
     }
   };
 
-  const count = items.length;
+  const { waitingCount, summary } = useOrderInbox();
+  const totalCount = items.length + waitingCount;
 
   return (
     <>
@@ -105,15 +108,19 @@ export function ApprovalsBell({
         type="button"
         onClick={() => setOpen(true)}
         className={`relative w-8 h-8 rounded-lg grid place-items-center transition-colors ${
-          count > 0 ? "text-slate-800 hover:bg-slate-100" : "text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+          totalCount > 0 ? "text-slate-800 hover:bg-slate-100" : "text-slate-400 hover:text-slate-700 hover:bg-slate-100"
         }`}
-        title={count > 0 ? `${count} request${count > 1 ? "s" : ""} waiting for your OK` : "Requests"}
-        aria-label="Requests"
+        title={
+          totalCount > 0
+            ? `${waitingCount > 0 ? `${waitingCount} new order${waitingCount > 1 ? "s" : ""}, ` : ""}${items.length} request${items.length !== 1 ? "s" : ""}`
+            : "Notifications"
+        }
+        aria-label="Notifications"
       >
         <Bell className="w-[18px] h-[18px]" />
-        {count > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold grid place-items-center ring-2 ring-white">
-            {count}
+        {totalCount > 0 && (
+          <span className={`absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold grid place-items-center ring-2 ring-white ${waitingCount > 0 ? "animate-pulse" : ""}`}>
+            {totalCount}
           </span>
         )}
       </button>
@@ -123,25 +130,74 @@ export function ApprovalsBell({
           <SheetHeader className="p-4 border-b border-slate-100 bg-slate-50/50">
             <div className="flex items-center justify-between">
               <SheetTitle className="text-base font-bold text-slate-900">
-                Requests
+                Notifications
               </SheetTitle>
-              {count > 0 && (
+              {totalCount > 0 && (
                 <span className="text-xs font-semibold bg-rose-100 text-rose-800 px-2 py-0.5 rounded-full">
-                  {count} waiting
+                  {totalCount} waiting
                 </span>
               )}
             </div>
             <SheetDescription className="text-xs text-slate-500">
-              Things waiting for your OK: staff discounts above the limit, bill cancels and returns, and assistant suggestions.
+              New online orders, staff approval requests, bill reviews and alerts.
             </SheetDescription>
           </SheetHeader>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            {items.length === 0 ? (
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {/* Online Orders Section */}
+            {waitingCount > 0 && (
+              <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50/70 shadow-sm space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
+                    <h4 className="text-sm font-extrabold text-slate-900">
+                      {waitingCount} Online Order{waitingCount > 1 ? "s" : ""} Waiting
+                    </h4>
+                  </div>
+                  <Link
+                    href="/store-admin/orders"
+                    onClick={() => setOpen(false)}
+                    className="text-xs font-bold text-teal-700 hover:underline flex items-center gap-1"
+                  >
+                    View all <ArrowRight className="w-3 h-3" />
+                  </Link>
+                </div>
+                <p className="text-xs text-slate-600">
+                  New customer orders waiting to be accepted and packed.
+                </p>
+
+                {summary?.latest && summary.latest.slice(0, 3).map((ord) => (
+                  <div
+                    key={ord.id}
+                    className="bg-white rounded-lg p-2.5 border border-rose-100 flex items-center justify-between text-xs"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-900">{ord.order_number || ord.id.slice(0, 8)}</p>
+                      <p className="text-[11px] text-slate-500">{ord.customer_name} · {ord.item_count} items</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-extrabold text-slate-900">{rupees(ord.total_paise)}</p>
+                      <span className="text-[10px] font-bold text-rose-600 uppercase tracking-wider">{ord.status}</span>
+                    </div>
+                  </div>
+                ))}
+
+                <Link
+                  href="/store-admin/orders"
+                  onClick={() => setOpen(false)}
+                  className="w-full h-8 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition-all"
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" /> Open Orders Page
+                </Link>
+              </div>
+            )}
+
+            {/* Approvals & Staff Requests */}
+            {items.length === 0 && waitingCount === 0 ? (
               <div className="py-12 text-center text-slate-400">
                 <Check className="w-10 h-10 mx-auto text-emerald-500 mb-2 opacity-80" />
-                <p className="text-sm font-semibold text-slate-700">Nothing waiting</p>
-                <p className="text-xs text-slate-500 mt-1">When staff ask for your OK, it shows up here.</p>
+                <p className="text-sm font-semibold text-slate-700">All caught up</p>
+                <p className="text-xs text-slate-500 mt-1">When new orders or staff requests arrive, they will appear here.</p>
               </div>
             ) : (
               items.map((it) => (

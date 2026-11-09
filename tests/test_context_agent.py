@@ -1,6 +1,6 @@
 import pytest
 from datetime import datetime, date
-from backend.agents.context_agent import (
+from cartpilot_common.agents.context_agent import (
     get_context,
     fetch_live_weather,
     get_upcoming_festivals,

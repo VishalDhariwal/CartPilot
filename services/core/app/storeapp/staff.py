@@ -3,8 +3,8 @@ from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Path, Query
 
-from backend.core.auth import StoreContext, require_store_access
-from backend.core.db import transaction
+from cartpilot_common.auth import StoreContext, require_store_access
+from cartpilot_common.db import transaction
 
 router = APIRouter(prefix="/api/stores/{store_id}/staff", tags=["Store Staff"])
 

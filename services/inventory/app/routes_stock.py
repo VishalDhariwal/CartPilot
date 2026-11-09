@@ -12,10 +12,10 @@ from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, Field
 
 from cartpilot_common.activity import emit as log_activity
-from backend.core.auth import StoreContext, require_store_access
+from cartpilot_common.auth import StoreContext, require_store_access
 from cartpilot_common.db import transaction
-from backend.core.errors import ConflictError, ForbiddenError, NotFoundError, PlatformError
-from backend.core.pricing import line_total
+from cartpilot_common.errors import ConflictError, ForbiddenError, NotFoundError, PlatformError
+from cartpilot_common.pricing import line_total
 from cartpilot_common.availability import compute_availability
 from services.inventory.app.service import record_movement
 from services.core.app.ops.forecasting import compute_sales_velocity

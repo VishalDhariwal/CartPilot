@@ -44,8 +44,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from fastapi.testclient import TestClient
-from backend.core.ids import new_id
-from backend.core.auth import StoreContext, StaffContext, current_staff
+from cartpilot_common.ids import new_id
+from cartpilot_common.auth import StoreContext, StaffContext, current_staff
 from cartpilot_common.context import (
     set_current_request_id,
     set_current_store_id,

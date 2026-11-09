@@ -32,10 +32,18 @@ export function PackAddControl({
   const [pack, setPack] = useState<number>(packs[0] || 0);
 
   if (!packs.length) {
-    return <span className="text-[11px] text-slate-400">Available at the store counter</span>;
+    return (
+      <span className="h-8 px-2.5 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-500 inline-flex items-center whitespace-nowrap" title="Available at store counter">
+        Store counter
+      </span>
+    );
   }
   if (availability === "out_of_stock") {
-    return <span className="text-xs font-medium text-slate-400 px-3 py-1 bg-slate-100 rounded-md">Out of stock</span>;
+    return (
+      <span className="h-8 px-2.5 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-400 inline-flex items-center whitespace-nowrap">
+        Out of stock
+      </span>
+    );
   }
 
   const price = packPricePaise(pack, ratePaise, priceUnitQty);
@@ -69,16 +77,16 @@ export function PackAddControl({
 
   const h = size === "sm" ? "h-8" : "h-10";
   return (
-    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+    <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
       <select
         value={pack}
         onChange={(e) => setPack(Number(e.target.value))}
-        className={`${h} rounded-lg border border-slate-200 bg-white px-1.5 text-xs font-semibold text-slate-700`}
+        className={`${h} rounded-lg border border-slate-200 bg-white px-1 text-xs font-semibold text-slate-700 max-w-[85px] truncate`}
         aria-label="Pack size"
       >
         {packs.map((p) => (
           <option key={p} value={p}>
-            {packLabel(p, unit)} · {formatINR(packPricePaise(p, ratePaise, priceUnitQty))}
+            {packLabel(p, unit)}
           </option>
         ))}
       </select>
@@ -88,7 +96,7 @@ export function PackAddControl({
         <button
           type="button"
           onClick={handleAdd}
-          className={`${h} px-3 rounded-lg text-xs font-bold text-teal-800 bg-teal-50 border border-teal-600/30 hover:bg-teal-700 hover:text-white transition-all shadow-sm flex items-center gap-1 active:scale-95`}
+          className={`${h} px-2.5 rounded-lg text-xs font-bold text-teal-800 bg-teal-50 border border-teal-600/30 hover:bg-teal-700 hover:text-white transition-all shadow-sm flex items-center gap-1 active:scale-95 shrink-0`}
         >
           <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
           <span>ADD</span>

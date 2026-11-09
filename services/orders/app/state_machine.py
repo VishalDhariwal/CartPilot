@@ -2,7 +2,7 @@ import logging
 import secrets
 from typing import Any, Dict, Optional, Set
 
-from backend.core.errors import ConflictError, ForbiddenError, PlatformError
+from cartpilot_common.errors import ConflictError, ForbiddenError, PlatformError
 from cartpilot_common.outbox import emit
 from services.core.app.clients.inventory_client import inventory_client
 

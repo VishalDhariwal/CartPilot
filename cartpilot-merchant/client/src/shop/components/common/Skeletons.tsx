@@ -2,7 +2,7 @@ import React from "react";
 
 export function ProductCardSkeleton() {
   return (
-    <div className="bg-white rounded-xl border border-slate-200/80 p-3 flex flex-col justify-between animate-pulse">
+    <div className="bg-white rounded-xl border border-slate-200/80 p-3 flex flex-col justify-between animate-pulse w-full h-[340px] sm:h-[356px]">
       <div>
         <div className="w-full aspect-square bg-slate-100 rounded-lg mb-3" />
         <div className="h-3 w-16 bg-slate-200 rounded mb-2" />

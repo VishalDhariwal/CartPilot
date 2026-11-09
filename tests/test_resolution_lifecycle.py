@@ -24,15 +24,15 @@ import pytest
 import uuid
 import json
 from datetime import datetime, timezone
-from backend.db import get_db, init_db
-from backend.engine.mandates import (
+from cartpilot_common.db import get_db, init_db
+from cartpilot_common.engine.mandates import (
     create_intent_mandate,
     create_cart_mandate,
     create_payment_mandate,
     update_payment_mandate_status,
     get_cart_state
 )
-from backend.engine.resolution_engine import (
+from cartpilot_common.engine.resolution_engine import (
     evaluate_resolution_eligibility,
     create_and_execute_refund,
     settle_refund_webhook,
@@ -43,7 +43,7 @@ from backend.engine.resolution_engine import (
     RefundStatus,
     ResolutionAction
 )
-from backend.agents.resolution_agent import classify_customer_intent, decide_resolution
+from cartpilot_common.agents.resolution_agent import classify_customer_intent, decide_resolution
 
 
 import os
@@ -59,8 +59,8 @@ def setup_test_db():
         except Exception:
             pass
     os.environ["CARTPILOT_DB"] = TEST_DB_PATH
-    import backend.db
-    backend.db.DB_PATH = TEST_DB_PATH
+    import cartpilot_common.db as backend_db
+    backend_db.DB_PATH = TEST_DB_PATH
     init_db()
     yield
     if os.path.exists(TEST_DB_PATH):
@@ -72,7 +72,7 @@ def setup_test_db():
         os.environ["CARTPILOT_DB"] = orig_db
     else:
         os.environ.pop("CARTPILOT_DB", None)
-    backend.db.DB_PATH = os.environ.get("CARTPILOT_DB") or os.path.join(backend.db.BASE_DIR, "cartpilot.db")
+    backend_db.DB_PATH = os.environ.get("CARTPILOT_DB") or os.path.join(backend_db.BASE_DIR, "cartpilot.db")
 
 
 def _create_test_order(
@@ -265,8 +265,8 @@ def test_refund_api_failure_handling(monkeypatch):
     def mock_fail_refund(pid, amt):
         raise RuntimeError("Gateway connection timed out")
 
-    import backend.integrations.razorpay_client
-    monkeypatch.setattr(backend.integrations.razorpay_client, "refund_payment", mock_fail_refund)
+    import cartpilot_common.integrations.razorpay_client
+    monkeypatch.setattr(cartpilot_common.integrations.razorpay_client, "refund_payment", mock_fail_refund)
 
     exec_res = create_and_execute_refund(cart_id, reason="Customer cancel")
     assert exec_res["status"] == "failed"
@@ -285,8 +285,8 @@ def test_refund_pending_state(monkeypatch):
             "status": "pending"
         }
 
-    import backend.integrations.razorpay_client
-    monkeypatch.setattr(backend.integrations.razorpay_client, "refund_payment", mock_pending_refund)
+    import cartpilot_common.integrations.razorpay_client
+    monkeypatch.setattr(cartpilot_common.integrations.razorpay_client, "refund_payment", mock_pending_refund)
 
     exec_res = create_and_execute_refund(cart_id, reason="Pending gateway refund")
     assert exec_res["status"] == "processing"
@@ -338,7 +338,7 @@ def test_ai_misclassification_overridden_by_engine(monkeypatch):
 
     # Mock AI returning CANCEL_ORDER despite order being delivered
     def mock_ai_classify(req, ctx=None):
-        from backend.agents.resolution_agent import CustomerResolutionIntent
+        from cartpilot_common.agents.resolution_agent import CustomerResolutionIntent
         return CustomerResolutionIntent(
             intent="CANCEL_ORDER",
             reason="Customer wants cancel",
@@ -347,8 +347,8 @@ def test_ai_misclassification_overridden_by_engine(monkeypatch):
             explanation="I want to cancel my delivered order"
         )
 
-    import backend.agents.resolution_agent
-    monkeypatch.setattr(backend.agents.resolution_agent, "classify_customer_intent", mock_ai_classify)
+    import cartpilot_common.agents.resolution_agent
+    monkeypatch.setattr(cartpilot_common.agents.resolution_agent, "classify_customer_intent", mock_ai_classify)
 
     # Even though AI returned CANCEL_ORDER, the engine must safely enforce RETURN_REVIEW_REQUIRED
     eval_res = evaluate_resolution_eligibility(cart_id, "CANCEL_ORDER")
@@ -390,7 +390,7 @@ def test_audit_log_chronological_integrity():
 # ─── 16. Public Buyer MCP Isolation (cancel_order disabled) ──────────────────
 def test_public_mcp_isolation():
     import asyncio
-    from backend.mcp_server import buyer_mcp
+    from cartpilot_common.mcp_server import buyer_mcp
     
     tools = asyncio.run(buyer_mcp.list_tools())
     tool_names = [t.name for t in tools]
@@ -399,8 +399,8 @@ def test_public_mcp_isolation():
 
 # ─── 17. Refunded Order Excluded from Realized & Attributed Revenue ──────────
 def test_refunded_order_excluded_from_growth_revenue_and_recoverable_carts():
-    from backend.agents.growth_agent import get_growth_metrics
-    from backend.agents.recovery_agent import detect_recoverable_carts
+    from cartpilot_common.agents.growth_agent import get_growth_metrics
+    from cartpilot_common.agents.recovery_agent import detect_recoverable_carts
 
     cart_id, payment_id, _ = _create_test_order(amount_paise=250000, is_paid=True)
 
@@ -439,8 +439,8 @@ def test_refunded_order_excluded_from_growth_revenue_and_recoverable_carts():
 
 # ─── 18. Cancelled Unpaid Order Excluded from Recoverable Carts ───────────────
 def test_cancelled_unpaid_order_excluded_from_recoverable_carts():
-    from backend.agents.recovery_agent import detect_recoverable_carts
-    from backend.agents.growth_agent import get_growth_metrics
+    from cartpilot_common.agents.recovery_agent import detect_recoverable_carts
+    from cartpilot_common.agents.growth_agent import get_growth_metrics
 
     cart_id, _, _ = _create_test_order(amount_paise=180000, is_paid=False)
 

@@ -184,8 +184,23 @@ export function CartPage() {
     );
   }
 
+  const [storeMinOrder, setStoreMinOrder] = useState<number | null>(null);
+
+  useEffect(() => {
+    const slug = cart?.storeSlug || (cart as any)?.store_slug;
+    if (slug) {
+      getStoreProfile(slug)
+        .then((s: any) => {
+          if (s?.min_order_paise != null) {
+            setStoreMinOrder(s.min_order_paise);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [cart?.storeSlug]);
+
   const deliveryFee = fulfillmentMode === "delivery" ? (cart.deliveryFeePaise ?? 0) : 0;
-  const minOrder = cart.minOrderPaise ?? 0;
+  const minOrder = cart.minOrderPaise ?? storeMinOrder ?? 0;
   const isBelowMin = minOrder > 0 && subtotalPaise < minOrder;
   const totalPaise = subtotalPaise + deliveryFee;
 
@@ -236,8 +251,8 @@ export function CartPage() {
       const payload: CreateOrderPayload = {
         store_slug: resolvedStoreSlug || undefined,
         store_id: cart.storeId,
-        fulfillment: isCash && fulfillmentMode === "pickup" ? "reserve" : fulfillmentMode,
-        payment_method: isCash ? "pay_at_store" : "online",
+        fulfillment: fulfillmentMode,
+        payment_method: isCash ? (fulfillmentMode === "pickup" ? "pay_at_store" : "cod") : "online",
         items: cart.items.map((it) => ({ product_id: it.productId, qty: it.qty, pack_qty: it.packQty })),
         idempotency_key: idempotencyKey,
         phone: finalPhone,
@@ -262,10 +277,10 @@ export function CartPage() {
       const uniformOrderId = formatOrderDisplayId(order, resolvedStoreSlug || cart.storeSlug || cart.storeName);
       toast.success(
         mode === "cash"
-          ? `🎉 Order ${uniformOrderId} Placed! Pay at Store Counter`
+          ? `🎉 Order ${uniformOrderId} Placed! ${fulfillmentMode === "delivery" ? "Cash on Delivery" : "Pay at Store Counter"}`
           : `🎉 Order ${uniformOrderId} Paid & Confirmed!`,
         {
-          description: `Total: ${formatINR((order.total_paise || totalPaise) / 100)}. Sent directly to store counter.`,
+          description: `Total: ${formatINR(order.total_paise || totalPaise)}. Sent directly to store counter.`,
           duration: 5000,
           position: "top-right",
         }
@@ -590,7 +605,9 @@ export function CartPage() {
                   ) : (
                     <Banknote className="w-4 h-4 text-emerald-400" />
                   )}
-                  <span className="!text-white">Pay at Store Counter</span>
+                  <span className="!text-white">
+                    {fulfillmentMode === "delivery" ? "Cash on Delivery (COD)" : "Pay at Store Counter"}
+                  </span>
                 </div>
                 <span className="font-extrabold text-emerald-400">{formatINR(totalPaise)}</span>
               </button>

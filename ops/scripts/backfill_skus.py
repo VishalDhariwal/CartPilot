@@ -12,7 +12,7 @@ import sys
 from typing import Dict, List, Optional
 import psycopg2
 from psycopg2.extras import RealDictCursor
-from backend.catalog.sku import (
+from services.catalog.app.sku import (
     CATEGORY_CODE_MAP,
     assign_sku,
     extract_pack_info_from_name,
@@ -20,7 +20,7 @@ from backend.catalog.sku import (
     resolve_category_code,
     variant_for,
 )
-from backend.core.config import get_settings
+from cartpilot_common.config import get_settings
 
 
 def sort_key_for_product(prod: Dict) -> tuple:

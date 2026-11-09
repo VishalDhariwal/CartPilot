@@ -11,8 +11,8 @@ import os
 import sys
 import psycopg2
 from psycopg2.extras import RealDictCursor
-from backend.core.config import get_settings
-from backend.core.db import system_transaction
+from cartpilot_common.config import get_settings
+from cartpilot_common.db import system_transaction
 
 def get_tenant_tables(conn):
     with conn.cursor() as cur:

@@ -61,8 +61,7 @@ def main():
         if worker_file.exists():
             runpy.run_path(str(worker_file), run_name="__main__")
         else:
-            # Fallback to backend.workers.run
-            runpy.run_module("backend.workers.run", run_name="__main__")
+                        runpy.run_path(str(PROJECT_ROOT / "services" / "workers" / "worker.py"), run_name="__main__")
         return
 
     # Web services
@@ -93,7 +92,7 @@ def main():
                 sys.path.insert(0, str(market_path))
             uvicorn.run("services.market.app.main:app", host="0.0.0.0", port=port, log_level="info")
         else:
-            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+            uvicorn.run("services.legacy.app.main:app", host="0.0.0.0", port=port, log_level="info")
 
     elif service == "copilot":
         copilot_path = PROJECT_ROOT / "services" / "copilot"
@@ -102,7 +101,7 @@ def main():
                 sys.path.insert(0, str(copilot_path))
             uvicorn.run("services.copilot.app.main:app", host="0.0.0.0", port=port, log_level="info")
         else:
-            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+            uvicorn.run("services.legacy.app.main:app", host="0.0.0.0", port=port, log_level="info")
 
     elif service == "catalog":
         catalog_path = PROJECT_ROOT / "services" / "catalog"
@@ -111,7 +110,7 @@ def main():
                 sys.path.insert(0, str(catalog_path))
             uvicorn.run("services.catalog.app.main:app", host="0.0.0.0", port=port, log_level="info")
         else:
-            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+            uvicorn.run("services.legacy.app.main:app", host="0.0.0.0", port=port, log_level="info")
 
     elif service == "inventory":
         inv_path = PROJECT_ROOT / "services" / "inventory"
@@ -120,7 +119,7 @@ def main():
                 sys.path.insert(0, str(inv_path))
             uvicorn.run("services.inventory.app.main:app", host="0.0.0.0", port=port, log_level="info")
         else:
-            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+            uvicorn.run("services.legacy.app.main:app", host="0.0.0.0", port=port, log_level="info")
 
     elif service == "procurement":
         proc_path = PROJECT_ROOT / "services" / "procurement"
@@ -129,7 +128,7 @@ def main():
                 sys.path.insert(0, str(proc_path))
             uvicorn.run("services.procurement.app.main:app", host="0.0.0.0", port=port, log_level="info")
         else:
-            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+            uvicorn.run("services.legacy.app.main:app", host="0.0.0.0", port=port, log_level="info")
 
     elif service == "orders":
         orders_path = PROJECT_ROOT / "services" / "orders"
@@ -138,7 +137,7 @@ def main():
                 sys.path.insert(0, str(orders_path))
             uvicorn.run("services.orders.app.main:app", host="0.0.0.0", port=port, log_level="info")
         else:
-            uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+            uvicorn.run("services.legacy.app.main:app", host="0.0.0.0", port=port, log_level="info")
 
     elif service == "pos":
         pos_path = PROJECT_ROOT / "services" / "pos"
@@ -174,7 +173,7 @@ def main():
 
     else:
         # monolith / legacy
-        uvicorn.run("backend.main:app", host="0.0.0.0", port=port, log_level="info")
+        uvicorn.run("services.legacy.app.main:app", host="0.0.0.0", port=port, log_level="info")
 
 
 if __name__ == "__main__":

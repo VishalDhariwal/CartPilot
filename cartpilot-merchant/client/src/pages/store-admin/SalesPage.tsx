@@ -507,11 +507,6 @@ export default function SalesPage() {
           <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
             {salesData ? rupees(totals.sales_paise || 0) : "—"}
           </div>
-          <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-2 font-medium">
-            <span>Counter: <strong className="text-slate-700">{rupees(totals.counter_paise || 0)}</strong></span>
-            <span>•</span>
-            <span>Online: <strong className="text-slate-700">{rupees(totals.online_paise || 0)}</strong></span>
-          </div>
         </div>
 
         {/* Bills Count */}
@@ -523,9 +518,6 @@ export default function SalesPage() {
           <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
             {totals.bills ?? 0}
           </div>
-          <p className="text-[11px] text-slate-500 mt-2">
-            Completed checkout transactions
-          </p>
         </div>
 
         {/* Average Bill */}
@@ -537,9 +529,6 @@ export default function SalesPage() {
           <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
             {totals.avg_bill_paise != null ? rupees(totals.avg_bill_paise) : "—"}
           </div>
-          <p className="text-[11px] text-slate-500 mt-2">
-            Average revenue per bill
-          </p>
         </div>
 
         {/* Digital vs Cash */}
@@ -551,9 +540,6 @@ export default function SalesPage() {
           <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
             {rupees((byMode.upi || 0) + (byMode.card || 0))}
           </div>
-          <p className="text-[11px] text-slate-500 mt-2">
-            Digital payments ({rupees(byMode.cash || 0)} cash)
-          </p>
         </div>
       </div>
 

@@ -20,7 +20,6 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 COPY packages/ ./packages/
 COPY services/ ./services/
-COPY backend/ ./backend/
 COPY ops/ ./ops/
 COPY seed_catalog.json .
 COPY docs/ ./docs/

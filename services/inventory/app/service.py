@@ -16,8 +16,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from cartpilot_common.availability import LOOSE_UNITS, effective_buffer, normalize_pack_options
 from cartpilot_common.outbox import emit
-from backend.core.errors import InsufficientStockError, NotFoundError, ConflictError
-from backend.core.ids import new_id
+from cartpilot_common.errors import InsufficientStockError, NotFoundError, ConflictError
+from cartpilot_common.ids import new_id
 from services.inventory.app.audit import (
     compute_movement_hash,
     get_and_lock_chain_head,

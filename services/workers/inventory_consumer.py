@@ -372,7 +372,7 @@ def handle_inventory_event(
             order_id = payload.get("order_id")
             if order_id:
                 try:
-                    from backend.orders.state_machine import transition_order, ACTOR_SYSTEM, STATUS_EXPIRED
+                    from services.orders.app.state_machine import transition_order, ACTOR_SYSTEM, STATUS_EXPIRED
                     cur.execute("SELECT id, status FROM orders.orders WHERE id = %s;", (order_id,))
                     order_row = cur.fetchone()
                     if order_row and order_row["status"] in ("PENDING_PAYMENT", "RESERVED"):

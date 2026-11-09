@@ -1,8 +1,8 @@
 import os
 import json
 import pytest
-from backend.db import get_db, init_db
-from backend.recommendations.lift_engine import find_cross_sell
+from cartpilot_common.db import get_db, init_db
+from cartpilot_common.recommendations.lift_engine import find_cross_sell
 
 
 TEST_DB_PATH = "/tmp/test_seasonal_recsys.db"
@@ -17,8 +17,8 @@ def setup_seasonal_recsys_db():
         except Exception:
             pass
     os.environ["CARTPILOT_DB"] = TEST_DB_PATH
-    import backend.db
-    backend.db.DB_PATH = TEST_DB_PATH
+    import cartpilot_common.db as backend_db
+    backend_db.DB_PATH = TEST_DB_PATH
     init_db()
 
     conn = get_db()
@@ -73,7 +73,7 @@ def setup_seasonal_recsys_db():
         os.environ["CARTPILOT_DB"] = orig_db
     else:
         os.environ.pop("CARTPILOT_DB", None)
-    backend.db.DB_PATH = os.environ.get("CARTPILOT_DB") or os.path.join(backend.db.BASE_DIR, "cartpilot.db")
+    backend_db.DB_PATH = os.environ.get("CARTPILOT_DB") or os.path.join(backend_db.BASE_DIR, "cartpilot.db")
 
 
 def test_seasonal_boost_weight_elevates_cross_sell_ranking():

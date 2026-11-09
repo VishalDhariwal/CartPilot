@@ -3,7 +3,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 
-from backend.catalog.import_service import (
+from services.catalog.app.import_service import (
     commit_import_job,
     get_csv_template,
     normalize_product_key,
@@ -12,11 +12,11 @@ from backend.catalog.import_service import (
     parse_tax_rate_bps,
     parse_unit,
 )
-from backend.core.auth import StoreContext, require_store_access
-from backend.core.db import transaction
-from backend.core.errors import ConflictError, NotFoundError, PlatformError
-from backend.core.ids import new_id
-from backend.core.money import rupees_to_paise
+from cartpilot_common.auth import StoreContext, require_store_access
+from cartpilot_common.db import transaction
+from cartpilot_common.errors import ConflictError, NotFoundError, PlatformError
+from cartpilot_common.ids import new_id
+from cartpilot_common.money import rupees_to_paise
 from cartpilot_common.activity import emit as log_activity
 from cartpilot_common.availability import compute_availability
 from cartpilot_common.outbox import emit
@@ -694,7 +694,7 @@ def add_single_product(
                 )
 
             # 3b. Assign or generate canonical SKU (Spec 15 §B4)
-            from backend.catalog.sku import assign_sku
+            from services.catalog.app.sku import assign_sku
             assigned_sku = assign_sku(
                 conn,
                 store_ctx.tenant_id,
@@ -951,7 +951,7 @@ def update_product_sku(
     """
     Updates a product's SKU with validation, archiving old SKU to aliases (Spec 15 §B5).
     """
-    from backend.catalog.sku import assign_sku, validate_sku
+    from services.catalog.app.sku import assign_sku, validate_sku
 
     clean_sku = req.sku.strip().upper()
     if not validate_sku(clean_sku):
@@ -1026,7 +1026,7 @@ def move_product_family(
     """
     Moves a product to another product family (merging families) (Spec 15 §B5).
     """
-    from backend.catalog.sku import variant_for
+    from services.catalog.app.sku import variant_for
 
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
@@ -1171,7 +1171,7 @@ def regenerate_missing_skus(
     Regenerates SKUs for items without one in this tenant (Spec 15 §B5).
     Never renumbers items that already have SKUs.
     """
-    from backend.catalog.sku import assign_sku
+    from services.catalog.app.sku import assign_sku
 
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:

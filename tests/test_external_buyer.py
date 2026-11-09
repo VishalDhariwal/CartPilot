@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
-from backend.main import app
-from backend.db import init_db, get_db
+from services.legacy.app.main import app
+from cartpilot_common.db import init_db, get_db
 
 
 @pytest.fixture(autouse=True)

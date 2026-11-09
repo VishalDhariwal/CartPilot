@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Path
 from pydantic import BaseModel, Field
 
 from cartpilot_common.activity import emit as log_activity
-from backend.core.auth import StoreContext, require_store_access
+from cartpilot_common.auth import StoreContext, require_store_access
 from cartpilot_common.db import transaction
 from cartpilot_common.errors import ConflictError, NotFoundError
 from cartpilot_common.outbox import emit

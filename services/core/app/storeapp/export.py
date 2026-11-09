@@ -5,8 +5,8 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Path, Query
 from fastapi.responses import StreamingResponse
 
-from backend.core.auth import StoreContext, require_store_access
-from backend.core.db import transaction
+from cartpilot_common.auth import StoreContext, require_store_access
+from cartpilot_common.db import transaction
 
 router = APIRouter(prefix="/api/stores/{store_id}/export", tags=["Store Data Exports"])
 

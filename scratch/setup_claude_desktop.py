@@ -45,7 +45,7 @@ if "mcpServers" not in existing_config:
 # Configure CartPilot MCP server with all project env variables
 existing_config["mcpServers"]["cartpilot"] = {
     "command": PYTHON_BIN,
-    "args": ["-B", "-m", "backend.mcp_server"],
+    "args": ["-B", "-m", "cartpilot_common.mcp_server"],
     "cwd": PROJECT_DIR,
     "env": env_vars
 }

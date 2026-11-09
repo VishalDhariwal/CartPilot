@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from cartpilot_common.db import transaction, system_transaction
-from backend.core.errors import InsufficientStockError
+from cartpilot_common.errors import InsufficientStockError
 from services.inventory.app.service import (
     reserve_items,
     release_reservations,

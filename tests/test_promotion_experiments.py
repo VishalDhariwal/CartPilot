@@ -1,8 +1,8 @@
 import json
 import pytest
 from datetime import datetime, timedelta
-from backend.db import get_db, init_db
-from backend.agents.growth_agent import (
+from cartpilot_common.db import get_db, init_db
+from cartpilot_common.agents.growth_agent import (
     calculate_inventory_velocity_metrics,
     calculate_buyer_relevance_score,
     get_promotion_system_state,
@@ -11,7 +11,7 @@ from backend.agents.growth_agent import (
     detect_all_opportunities,
     execute_growth_action
 )
-from backend.agents.growth_worker import check_action_idempotency, execute_autonomous_cycle
+from cartpilot_common.agents.growth_worker import check_action_idempotency, execute_autonomous_cycle
 
 
 @pytest.fixture(autouse=True)

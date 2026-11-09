@@ -48,5 +48,15 @@ export function formatQty(qty: number, unit: string): string {
 export const rupees = (paise: number | null | undefined): string => {
   const n = Number(paise);
   if (isNaN(n) || !isFinite(n)) return "₹0.00";
-  return `₹${(n / 100).toFixed(2)}`;
+  const absPaise = Math.abs(n);
+  const sign = n < 0 ? "-" : "";
+  const rs = absPaise / 100;
+
+  if (rs >= 100000) {
+    const lakhs = rs / 100000;
+    const formatted = lakhs.toFixed(2).replace(/\.?0+$/, "");
+    return `${sign}₹${formatted} L`;
+  }
+
+  return `${sign}₹${rs.toFixed(2)}`;
 };

@@ -16,7 +16,7 @@ import re
 from typing import Any, Dict, Optional, Tuple
 import psycopg2.extensions
 from psycopg2.extras import RealDictCursor
-from backend.core.synonyms import STOPWORDS, SYNONYMS
+from cartpilot_common.synonyms import STOPWORDS, SYNONYMS
 
 SKU_REGEX = re.compile(
     r"^[A-Z]{3}-[0-9]{3,4}-(LOOSE|[0-9]+(G|KG|ML|L|PC)|[0-9]+X[0-9]+(G|KG|ML|L|PC))(-[A-Z0-9]{1,8})?$"

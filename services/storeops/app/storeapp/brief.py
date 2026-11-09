@@ -24,8 +24,20 @@ def build_today_brief(
     if waiting_orders_count > 0 and oldest_waiting_minutes > 10:
         plural_orders = "orders are" if waiting_orders_count != 1 else "order is"
         plural_min = "minutes" if oldest_waiting_minutes != 1 else "minute"
+        if oldest_waiting_minutes >= 60:
+            hours = oldest_waiting_minutes // 60
+            rem_min = oldest_waiting_minutes % 60
+            if hours < 24:
+                time_str = f"{hours}h {rem_min}m" if rem_min else f"{hours}h"
+            else:
+                days = hours // 24
+                rem_h = hours % 24
+                time_str = f"{days}d {rem_h}h" if rem_h else f"{days}d"
+        else:
+            time_str = f"{oldest_waiting_minutes} {plural_min}"
+
         lines.append({
-            "text": f"{waiting_orders_count} online {plural_orders} waiting; the oldest for {oldest_waiting_minutes} {plural_min}.",
+            "text": f"{waiting_orders_count} online {plural_orders} waiting; the oldest for {time_str}.",
             "why": {
                 "orders_waiting": waiting_orders_count,
                 "oldest_waiting_minutes": oldest_waiting_minutes,

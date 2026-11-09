@@ -3,16 +3,16 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from backend.core.errors import ConflictError, InsufficientStockError, NotFoundError, PlatformError
-from backend.core.ids import new_id
+from cartpilot_common.errors import ConflictError, InsufficientStockError, NotFoundError, PlatformError
+from cartpilot_common.ids import new_id
 from cartpilot_common.outbox import emit
 from services.core.app.clients.inventory_client import inventory_client
-from backend.core.pricing import (
+from cartpilot_common.pricing import (
     calculate_tax_breakdown,
     line_total as calc_line_total,
 )
-from backend.inventory.availability import LOOSE_UNITS, normalize_pack_options, pack_label as make_pack_label
-from backend.marketplace.search import haversine_distance_km, is_open_at
+from cartpilot_common.availability import LOOSE_UNITS, normalize_pack_options, pack_label as make_pack_label
+from cartpilot_common.marketplace.search import haversine_distance_km, is_open_at
 from services.orders.app.config import OUTBOX_SCHEMA
 from services.orders.app.payments import create_payment_order, refund_payment
 from services.orders.app.state_machine import (
@@ -152,7 +152,11 @@ def create_customer_order(
         elif not isinstance(modes, list):
             modes = ["pickup"]
 
-        if fulfillment not in modes:
+        allowed_modes = set(modes)
+        if "pickup" in allowed_modes:
+            allowed_modes.add("reserve")
+
+        if fulfillment not in allowed_modes:
             raise ConflictError(f"Store does not support '{fulfillment}' fulfillment")
 
         # Delivery validation and fee
@@ -291,7 +295,7 @@ def create_customer_order(
             payment_status = "pay_at_store"
             ttl_minutes = int(settings.get("reserve_hold_minutes", 1440))
             expires_at = now + timedelta(minutes=ttl_minutes)
-            pickup_code = generate_pickup_code()
+            pickup_code = generate_pickup_code() if fulfillment in ("pickup", "reserve") else None
         else:
             initial_status = STATUS_PENDING_PAYMENT
             payment_status = "unpaid"

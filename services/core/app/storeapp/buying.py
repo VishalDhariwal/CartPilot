@@ -6,15 +6,15 @@ from fastapi import APIRouter, Depends, Path
 from pydantic import BaseModel, Field
 
 from cartpilot_common.activity import emit as log_activity
-from backend.core.auth import StoreContext, require_store_access
-from backend.core.db import transaction
-from backend.core.errors import NotFoundError, PlatformError
-from backend.core.ids import new_id
-from backend.core.outbox import emit
-from backend.core.pricing import line_total
-from backend.inventory.availability import compute_availability
+from cartpilot_common.auth import StoreContext, require_store_access
+from cartpilot_common.db import transaction
+from cartpilot_common.errors import NotFoundError, PlatformError
+from cartpilot_common.ids import new_id
+from cartpilot_common.outbox import emit
+from cartpilot_common.pricing import line_total
+from cartpilot_common.availability import compute_availability
 from services.core.app.clients.inventory_client import inventory_client
-from backend.ops_agent.forecasting import compute_sales_velocity
+from services.storeops.app.ops.forecasting import compute_sales_velocity
 
 router = APIRouter(prefix="/api/stores/{store_id}/buying", tags=["Store Buying"])
 

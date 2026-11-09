@@ -33,8 +33,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from fastapi.testclient import TestClient
-from backend.core.ids import new_id
-from backend.core.auth import StoreContext, require_store_access
+from cartpilot_common.ids import new_id
+from cartpilot_common.auth import StoreContext, require_store_access
 from cartpilot_common.context import (
     set_current_request_id,
     set_current_store_id,
@@ -272,7 +272,7 @@ with get_admin_conn() as conn:
         print("  • Fixtures seeded: Store, Product @ ₹120/kg, Initial Stock = 50,000 g")
 
 
-from backend.core.auth import current_staff, StaffContext
+from cartpilot_common.auth import current_staff, StaffContext
 
 def mock_current_staff():
     return StaffContext(

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from cartpilot_common.activity import emit as log_activity
 from cartpilot_common.db import transaction
-from backend.core.auth import StoreContext, require_store_access
+from cartpilot_common.auth import StoreContext, require_store_access
 from services.procurement.app.config import OUTBOX_SCHEMA
 from services.procurement.app.service import (
     create_purchase_order,
@@ -234,6 +234,16 @@ def create_po(
             created_by_user_id=store_ctx.user_id,
             notes=req.notes,
         )
+        log_activity(
+            conn,
+            store_ctx,
+            action="po_created",
+            summary=f"Created PO {po.get('po_number')} ({len(req.items)} items)",
+            entity_type="purchase_order",
+            entity_id=po.get("id"),
+            amount_paise=po.get("total_cost_paise"),
+            schema=OUTBOX_SCHEMA,
+        )
     return {"message": "Purchase order created", "purchase_order": po}
 
 
@@ -245,6 +255,17 @@ def issue_po(
 ):
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         po = issue_purchase_order(conn, po_id=po_id, store_id=store_id)
+        sup_name = po.get("supplier_name") or "supplier"
+        log_activity(
+            conn,
+            store_ctx,
+            action="po_issued",
+            summary=f"Placed PO {po.get('po_number')} with {sup_name}",
+            entity_type="purchase_order",
+            entity_id=po.get("id"),
+            amount_paise=po.get("total_cost_paise"),
+            schema=OUTBOX_SCHEMA,
+        )
     return {"message": "Purchase order issued to supplier", "purchase_order": po}
 
 

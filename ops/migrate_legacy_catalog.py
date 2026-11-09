@@ -19,11 +19,11 @@ if _PROJECT_ROOT not in sys.path:
 from dotenv import load_dotenv
 load_dotenv()
 
-from backend.core.db import transaction
-from backend.core.ids import new_id
-from backend.core.auth import hash_password
-from backend.inventory.service import record_movement
-from backend.marketplace.listing_index import rebuild_index
+from cartpilot_common.db import transaction
+from cartpilot_common.ids import new_id
+from cartpilot_common.auth import hash_password
+from services.inventory.app.service import record_movement
+from cartpilot_common.marketplace.listing_index import rebuild_index
 
 CATALOG_PATH = Path(_PROJECT_ROOT) / "seed_catalog.json"
 GENESIS_HASH = "0" * 64
@@ -93,7 +93,7 @@ def migrate_legacy_catalog(limit: Optional[int] = None) -> Dict[str, Any]:
         "enable_auto_po": True,
     })
 
-    from backend.core.db import system_transaction
+    from cartpilot_common.db import system_transaction
     with system_transaction() as conn:
         with conn.cursor() as cur:
             # 1. Provision Demo Tenant

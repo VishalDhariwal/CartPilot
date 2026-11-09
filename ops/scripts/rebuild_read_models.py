@@ -25,7 +25,7 @@ def main():
 
     # 1. Rebuild marketplace search and listing index
     try:
-        from backend.marketplace.listing_index import rebuild_index
+        from cartpilot_common.marketplace.listing_index import rebuild_index
         count = rebuild_index()
         print(f"  ✅ Marketplace listing index rebuilt: {count} active listings indexed.")
     except Exception as e:

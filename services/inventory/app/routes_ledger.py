@@ -9,10 +9,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Depends, Path, Query
 from fastapi.responses import Response
 
-from backend.core.auth import StoreContext, require_store_access
+from cartpilot_common.auth import StoreContext, require_store_access
 from cartpilot_common.db import transaction
-from backend.core.errors import PlatformError
-from backend.core.xlsx import build_xlsx
+from cartpilot_common.errors import PlatformError
+from cartpilot_common.xlsx import build_xlsx
 
 router = APIRouter(prefix="/api/stores/{store_id}/stock", tags=["Stock Ledger"])
 

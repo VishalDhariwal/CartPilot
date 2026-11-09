@@ -63,7 +63,7 @@ export function EmptyState({
 
   return (
     <div
-      className={`flex flex-col items-center justify-center text-center p-8 md:p-12 bg-white rounded-2xl border border-slate-200/80 max-w-lg mx-auto ${className}`}
+      className={`flex flex-col items-center justify-center text-center p-8 md:p-12 bg-white rounded-2xl border border-slate-200/80 w-full ${className}`}
     >
       <div className="w-16 h-16 rounded-2xl bg-teal-50 border border-teal-100 flex items-center justify-center text-teal-700 mb-4 shadow-sm">
         {icon || <SearchX className="w-8 h-8 text-teal-700" />}

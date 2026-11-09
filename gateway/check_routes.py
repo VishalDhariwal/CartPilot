@@ -107,10 +107,10 @@ def main():
     all_routes: Set[str] = set()
 
     try:
-        from backend.main import app as monolith_app
+        from services.legacy.app.main import app as monolith_app
         all_routes.update(extract_app_routes(monolith_app))
     except Exception as e:
-        print(f"⚠️ Warning: Could not import backend.main:app: {e}", file=sys.stderr)
+        print(f"⚠️ Warning: Could not import services.storeops.app.main:app: {e}", file=sys.stderr)
 
     try:
         from services.identity.app.main import app as id_app

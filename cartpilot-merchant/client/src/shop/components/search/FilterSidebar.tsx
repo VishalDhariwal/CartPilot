@@ -3,6 +3,42 @@ import { Check, X, SlidersHorizontal, RotateCcw, Search } from "lucide-react";
 import type { SearchFacets } from "../../api/types";
 import { formatINR } from "../../lib/format";
 
+const CATEGORY_NAMES: Record<string, string> = {
+  cat_stationery: "Stationery & Office",
+  cat_electronics: "Electronics Accessories",
+  cat_pharma: "Pharma",
+  cat_tobacco: "Tobacco & Pan",
+  cat_alcohol: "Alcohol",
+  cat_grocery: "Grocery & Staples",
+  cat_dairy: "Dairy & Breakfast",
+  cat_beverages: "Beverages",
+  cat_snacks: "Snacks & Munchies",
+  cat_personal_care: "Personal Care",
+  cat_household: "Household Care",
+  cat_baby_care: "Baby Care",
+  cat_atta_flour: "Atta, Flours & Sooji",
+  cat_rice: "Rice & Poha",
+  cat_dals: "Dals & Pulses",
+  cat_oils_ghee: "Oils & Ghee",
+  cat_spices: "Masala & Spices",
+  cat_dry_fruits: "Dry Fruits & Nuts",
+  cat_instant: "Noodles, Breakfast & Ready to Eat",
+  cat_bakery: "Bread & Bakery",
+  cat_biscuits: "Biscuits & Cookies",
+  cat_frozen: "Frozen & Ice Cream",
+  cat_home_kitchen: "Home, Kitchen & Pooja",
+};
+
+export function formatCategoryLabel(raw?: string): string {
+  if (!raw) return "";
+  if (CATEGORY_NAMES[raw]) return CATEGORY_NAMES[raw];
+  if (raw.startsWith("cat_") || raw.includes("_")) {
+    const cleaned = raw.replace(/^cat_/, "").replace(/_/g, " ");
+    return cleaned.replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+  return raw;
+}
+
 interface FilterSidebarProps {
   facets: SearchFacets;
   selectedCategory?: string;
@@ -133,7 +169,7 @@ export function FilterSidebar({
                       : "hover:bg-slate-50 text-slate-700"
                   }`}
                 >
-                  <span className="truncate pr-2">{c.name}</span>
+                  <span className="truncate pr-2">{formatCategoryLabel(c.name || c.id)}</span>
                   <span className="text-[10px] text-slate-400 shrink-0 font-normal">
                     {(c as any).cnt ?? c.count ?? 0}
                   </span>

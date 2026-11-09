@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useLocation } from "wouter";
-import { Loader2, Phone, Lock, User, AlertCircle } from "lucide-react";
+import { Loader2, Phone, Lock, User, AlertCircle, Store } from "lucide-react";
+import { Link } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
 
 // Only allow redirects back into the web store (never to another site or the store-admin app).
@@ -147,6 +148,17 @@ export function LoginPage() {
             Log in
           </button>
         </form>
+
+        <div className="pt-4 border-t border-slate-100 text-center space-y-1.5">
+          <p className="text-xs text-slate-500">Store owner or merchant partner?</p>
+          <Link
+            href="/auth"
+            className="text-xs font-bold text-teal-700 hover:text-teal-900 inline-flex items-center justify-center gap-1.5 hover:underline"
+          >
+            <Store className="w-3.5 h-3.5 text-teal-600" />
+            Store Owner Login &amp; Store Registration &rarr;
+          </Link>
+        </div>
       </div>
     </div>
   );

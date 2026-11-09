@@ -9,10 +9,10 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, Field
 
-from backend.core.auth import StoreContext, require_store_access
+from cartpilot_common.auth import StoreContext, require_store_access
 from cartpilot_common.db import transaction
-from backend.core.errors import NotFoundError, PlatformError
-from backend.core.ids import new_id
+from cartpilot_common.errors import NotFoundError, PlatformError
+from cartpilot_common.ids import new_id
 from cartpilot_common.availability import compute_availability
 from services.inventory.app.reconcile import run_store_reconciliation
 from services.inventory.app.service import adjust_to_count, record_movement, repack_stock
