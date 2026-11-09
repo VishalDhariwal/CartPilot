@@ -108,23 +108,37 @@ def pos_product_lookup(
     conditions = ["sp.store_id = %s", "sp.active = true"]
     params: List[Any] = [store_id]
     order_clause = "sp.name ASC"
+    recipe = None
     if ean:
         conditions.append("sp.ean = %s")
         params.append(ean.strip())
     else:
         raw_q = q.strip()
-        conditions.append("""(
-            sp.name ILIKE %s OR sp.ean ILIKE %s OR sp.brand ILIKE %s OR sp.sku ILIKE %s
-        )""")
-        term = f"%{raw_q}%"
-        params.extend([term, term, term, term])
-        order_clause = """CASE 
-            WHEN UPPER(sp.sku) = UPPER(%s) THEN 0 
-            WHEN UPPER(sp.ean) = UPPER(%s) THEN 1
-            WHEN sp.name ILIKE %s THEN 2
-            ELSE 3 
-        END, sp.name ASC"""
-        params.extend([raw_q, raw_q, f"{raw_q}%"])
+        from cartpilot_common.recipes import find_recipe_intent
+        recipe = find_recipe_intent(raw_q)
+        if recipe:
+            rec_conditions = ["sp.name ILIKE %s" for _ in recipe["search_terms"][:8]]
+            conditions.append(f"""(
+                sp.name ILIKE %s OR sp.brand ILIKE %s OR ({' OR '.join(rec_conditions)})
+            )""")
+            term = f"%{raw_q}%"
+            params.extend([term, term])
+            for t in recipe["search_terms"][:8]:
+                params.append(f"%{t}%")
+            order_clause = "sp.name ASC"
+        else:
+            conditions.append("""(
+                sp.name ILIKE %s OR sp.ean ILIKE %s OR sp.brand ILIKE %s OR sp.sku ILIKE %s
+            )""")
+            term = f"%{raw_q}%"
+            params.extend([term, term, term, term])
+            order_clause = """CASE 
+                WHEN UPPER(sp.sku) = UPPER(%s) THEN 0 
+                WHEN UPPER(sp.ean) = UPPER(%s) THEN 1
+                WHEN sp.name ILIKE %s THEN 2
+                ELSE 3 
+            END, sp.name ASC"""
+            params.extend([raw_q, raw_q, f"{raw_q}%"])
 
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
@@ -142,7 +156,7 @@ def pos_product_lookup(
                 tuple(params),
             )
             rows = [dict(r) for r in cur.fetchall()]
-    return {"results": rows, "count": len(rows)}
+    return {"results": rows, "count": len(rows), "recipe": recipe}
 
 
 @router.get("/config")

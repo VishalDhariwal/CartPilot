@@ -253,7 +253,14 @@ export function CartPage() {
         store_id: cart.storeId,
         fulfillment: fulfillmentMode,
         payment_method: isCash ? (fulfillmentMode === "pickup" ? "pay_at_store" : "cod") : "online",
-        items: cart.items.map((it) => ({ product_id: it.productId, qty: it.qty, pack_qty: it.packQty })),
+        items: cart.items.map((it) => {
+          const isLoose = it.unit && ["g", "kg", "ml", "l"].includes(String(it.unit).toLowerCase());
+          return {
+            product_id: it.productId,
+            qty: it.qty,
+            pack_qty: it.packQty || (isLoose ? 1000 : undefined),
+          };
+        }),
         idempotency_key: idempotencyKey,
         phone: finalPhone,
         notes: notes.trim() || undefined,

@@ -52,6 +52,10 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
       pricePaise: item.price_paise,
       availability: item.availability,
       imageUrl: item.image_url,
+      packQty: loose ? (item.price_unit_qty || 1000) : undefined,
+      packLabel: loose ? (["g", "kg"].includes(String(item.unit).toLowerCase()) ? "1 kg" : "1 L") : undefined,
+      unit: item.unit,
+      ratePaise: loose ? item.price_paise : undefined,
     };
 
     const res = addToCart(storeMeta, itemMeta, 1);

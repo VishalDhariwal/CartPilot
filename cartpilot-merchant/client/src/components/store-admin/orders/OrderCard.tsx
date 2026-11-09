@@ -12,6 +12,7 @@ import {
   Package,
   Truck,
   ShoppingBag,
+  Star,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -51,6 +52,14 @@ export interface OrderItemData {
   line_total_paise: number;
 }
 
+export interface OrderRatingData {
+  stars: number;
+  tags?: string[];
+  comment?: string | null;
+  store_reply?: string | null;
+  created_at?: string;
+}
+
 export interface StoreOrder {
   id: string;
   short_code: string;
@@ -71,6 +80,7 @@ export interface StoreOrder {
   pickup_code?: string | null;
   created_at: string;
   items?: OrderItemData[];
+  rating?: OrderRatingData | null;
 }
 
 interface OrderCardProps {
@@ -372,6 +382,12 @@ export function OrderCard({
             {STAGE[order.status] && (
               <span className={`text-[11px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${STAGE[order.status].tag}`}>
                 {STAGE[order.status].label}
+              </span>
+            )}
+            {order.rating && (
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 flex items-center gap-1 shadow-2xs">
+                <Star className="w-3 h-3 text-amber-500 fill-amber-500" />
+                {order.rating.stars}★
               </span>
             )}
           </div>

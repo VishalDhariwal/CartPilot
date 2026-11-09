@@ -88,12 +88,22 @@ export interface SearchResponse {
   page: number;
   page_size: number;
   facets: SearchFacets;
+  recipe?: {
+    key: string;
+    name: string;
+    emoji?: string;
+    description: string;
+    ingredients: string[];
+    search_terms: string[];
+  } | null;
+  is_recipe_search?: boolean;
 }
 
 export interface AutocompleteSuggestion {
-  type: "product" | "brand" | "category" | "store";
+  type: "product" | "brand" | "category" | "store" | "recipe";
   label: string;
   id_or_slug: string;
+  recipe?: any;
 }
 
 export interface ProductDetailsResponse {

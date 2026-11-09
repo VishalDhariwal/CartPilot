@@ -50,7 +50,27 @@ async function put(record: QueuedSale): Promise<void> {
 }
 
 export async function saveOfflineSale(storeId: string, saleData: any): Promise<void> {
-  await put({ ...saleData, store_id: storeId, queued_at: new Date().toISOString(), failed: false });
+  const seqKey = `cartpilot_pos_seq_${storeId}`;
+  let nextSeq = 1;
+  try {
+    nextSeq = (parseInt(localStorage.getItem(seqKey) || "0", 10) || 0) + 1;
+    localStorage.setItem(seqKey, String(nextSeq));
+  } catch {
+    /* ignore storage errors */
+  }
+
+  const recordedAt = saleData.sold_at || new Date().toISOString();
+
+  await put({
+    ...saleData,
+    store_id: storeId,
+    offline_seq_num: nextSeq,
+    client_recorded_at: recordedAt,
+    sold_at: recordedAt,
+    offline: true,
+    queued_at: new Date().toISOString(),
+    failed: false,
+  });
 }
 
 async function getAll(storeId: string): Promise<QueuedSale[]> {
@@ -103,7 +123,43 @@ async function sendOne(storeId: string, sale: QueuedSale): Promise<"synced" | "f
 export async function syncPendingSales(storeId: string): Promise<{ synced: number; failed: number }> {
   let synced = 0;
   let failed = 0;
-  for (const sale of await getPendingSales(storeId)) {
+  const pending = await getPendingSales(storeId);
+  if (!pending.length) return { synced: 0, failed: 0 };
+
+  // If 2 or more bills, attempt high-efficiency batch sync first
+  if (pending.length >= 2) {
+    try {
+      const batchPayload = pending.map(({ store_id, queued_at, failed, last_error, ...p }) => ({
+        ...p,
+        offline: true,
+      }));
+      const res = await platformApi.syncOfflineSales(storeId, batchPayload);
+      if (res?.results && Array.isArray(res.results)) {
+        for (const item of res.results) {
+          if (item.status === "synced") {
+            await removePendingSale(item.client_txn_id);
+            synced++;
+          } else {
+            const orig = pending.find((p) => p.client_txn_id === item.client_txn_id);
+            if (orig) {
+              await put({
+                ...orig,
+                failed: true,
+                last_error: { message: item.error || "Batch sync error", at: new Date().toISOString() },
+              });
+            }
+            failed++;
+          }
+        }
+        return { synced, failed };
+      }
+    } catch (batchErr: any) {
+      if (!batchErr?.status) return { synced: 0, failed: 0 }; // offline: keep waiting
+      // Otherwise fall through to individual loop
+    }
+  }
+
+  for (const sale of pending) {
     const r = await sendOne(storeId, sale);
     if (r === "offline") break;
     if (r === "synced") synced++;

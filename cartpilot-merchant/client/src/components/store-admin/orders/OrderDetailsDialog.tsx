@@ -15,6 +15,7 @@ import {
   Banknote,
   Receipt,
   AlertCircle,
+  Star,
 } from "lucide-react";
 import {
   Dialog,
@@ -505,6 +506,65 @@ export function OrderDetailsDialog({
                 </span>
               </div>
             </div>
+
+            {/* Customer Rating & Review (Spec 16) */}
+            {order.rating && (
+              <div className="bg-gradient-to-br from-amber-50/80 to-amber-100/40 rounded-xl p-4 border border-amber-200/90 shadow-2xs space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] uppercase font-bold text-amber-900 tracking-wider">
+                      Customer Rating & Review
+                    </span>
+                    <div className="flex items-center gap-0.5">
+                      {[1, 2, 3, 4, 5].map((s) => (
+                        <Star
+                          key={s}
+                          className={`w-4 h-4 ${
+                            s <= (order.rating?.stars || 0)
+                              ? "text-amber-500 fill-amber-500"
+                              : "text-slate-200"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <span className="text-xs font-extrabold text-amber-950 font-mono">
+                      {order.rating.stars} / 5
+                    </span>
+                  </div>
+                  {order.rating.created_at && (
+                    <span className="text-[11px] text-slate-500 font-medium">
+                      Rated {timeAgo(order.rating.created_at)}
+                    </span>
+                  )}
+                </div>
+
+                {order.rating.tags && order.rating.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {order.rating.tags.map((tag, idx) => (
+                      <span
+                        key={idx}
+                        className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white text-amber-900 border border-amber-200 shadow-2xs"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {order.rating.comment && (
+                  <div className="bg-white/90 p-2.5 rounded-lg border border-amber-100 text-xs text-slate-800 italic">
+                    "{order.rating.comment}"
+                  </div>
+                )}
+
+                {order.rating.store_reply && (
+                  <div className="bg-teal-50/90 border border-teal-200 rounded-lg p-2.5 space-y-0.5">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-teal-800">Store Reply</p>
+                    <p className="text-xs text-teal-950 italic">"{order.rating.store_reply}"</p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Footer Actions */}

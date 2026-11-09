@@ -405,8 +405,9 @@ export function OrderTrackingPage() {
                 <button
                   key={s}
                   type="button"
-                  onClick={() => setRatingStars(s)}
-                  className="p-1 hover:scale-110 transition-transform"
+                  disabled={ratingSubmitted}
+                  onClick={() => !ratingSubmitted && setRatingStars(s)}
+                  className={`p-1 transition-transform ${ratingSubmitted ? "cursor-default opacity-90" : "hover:scale-110"}`}
                 >
                   <Star
                     className={`w-7 h-7 ${
@@ -430,20 +431,24 @@ export function OrderTrackingPage() {
 
             {/* Tag Chips */}
             <div className="space-y-1.5">
-              <span className="text-xs text-slate-500 font-semibold block">Select tags:</span>
+              <span className="text-xs text-slate-500 font-semibold block">
+                {ratingSubmitted ? "Selected feedback:" : "Select tags:"}
+              </span>
               <div className="flex flex-wrap gap-2">
                 {RATING_TAG_OPTIONS.map((tag) => {
                   const active = selectedTags.includes(tag.id);
+                  if (ratingSubmitted && !active) return null;
                   return (
                     <button
                       key={tag.id}
                       type="button"
-                      onClick={() => toggleTag(tag.id)}
+                      disabled={ratingSubmitted}
+                      onClick={() => !ratingSubmitted && toggleTag(tag.id)}
                       className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
                         active
                           ? "bg-amber-100 text-amber-900 border-amber-300 shadow-xs"
                           : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
-                      }`}
+                      } ${ratingSubmitted ? "cursor-default" : ""}`}
                     >
                       {tag.label}
                     </button>
@@ -458,21 +463,36 @@ export function OrderTrackingPage() {
                 placeholder="Share any details about fresh produce, quick packing, delivery, or packaging..."
                 value={ratingComment}
                 onChange={(e) => setRatingComment(e.target.value)}
+                readOnly={ratingSubmitted}
+                disabled={ratingSubmitted}
                 maxLength={500}
                 rows={2}
-                className="text-xs resize-none"
+                className={`text-xs resize-none ${ratingSubmitted ? "bg-slate-50 text-slate-700 cursor-default" : ""}`}
               />
-              <span className="text-[10px] text-slate-400 block text-right">{ratingComment.length}/500</span>
+              {!ratingSubmitted && (
+                <span className="text-[10px] text-slate-400 block text-right">{ratingComment.length}/500</span>
+              )}
             </div>
 
-            <div className="flex justify-end">
-              <Button
-                onClick={handleRatingSubmit}
-                disabled={submittingRating}
-                className="h-9 px-4 text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white"
-              >
-                {submittingRating ? "Saving..." : ratingSubmitted ? "Update Rating" : "Submit Rating"}
-              </Button>
+            <div className="flex items-center justify-between">
+              {ratingSubmitted ? (
+                <div className="flex items-center gap-1.5 text-xs text-slate-500 italic">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Rating submitted & locked. Ratings cannot be modified.</span>
+                </div>
+              ) : (
+                <span className="text-[11px] text-slate-400">Your feedback helps local kiranas improve.</span>
+              )}
+
+              {!ratingSubmitted && (
+                <Button
+                  onClick={handleRatingSubmit}
+                  disabled={submittingRating}
+                  className="h-9 px-4 text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white"
+                >
+                  {submittingRating ? "Saving..." : "Submit Rating"}
+                </Button>
+              )}
             </div>
 
             {/* Store reply if owner replied */}

@@ -173,7 +173,7 @@ def list_my_orders(
 
             for r in rows:
                 store_info = r.get("store_name") or r.get("store_slug")
-                short_code = compute_order_display_id(store_info, r["id"])
+                short_code = compute_order_display_id(store_info, r["id"], r.get("created_at"))
                 r["short_code"] = short_code
                 r["display_id"] = short_code
 

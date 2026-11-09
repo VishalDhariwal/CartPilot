@@ -251,7 +251,7 @@ export function Isometric3DPieChart({
           );
         })}
 
-        {/* 3D Callout Pointer Line & Dot for Hovered Slice (like in reference image) */}
+        {/* 3D Callout Pointer Line & Dot for Hovered Slice */}
         {hoveredSlice && (() => {
           const elevDist = 15;
           const dx = Math.cos(hoveredSlice.midAngle) * elevDist;
@@ -261,9 +261,14 @@ export function Isometric3DPieChart({
 
           const anchor = polarToCart(cX, cY, rx * 0.65, ry * 0.65, hoveredSlice.midAngle);
           const isRight = Math.cos(hoveredSlice.midAngle) >= 0;
-          const elbowX = isRight ? anchor.x + 24 : anchor.x - 24;
-          const elbowY = anchor.y - 18;
-          const targetX = isRight ? elbowX + 36 : elbowX - 36;
+
+          // Connect directly to the callout details card edge
+          // Card is at left-2 (x=8 to 170) if !isRight, or right-2 (x=190 to 352) if isRight
+          const targetX = isRight ? 186 : 174;
+          const targetY = 36;
+          const elbowX = isRight
+            ? Math.max(anchor.x + 12, targetX - 30)
+            : Math.min(anchor.x - 12, targetX + 30);
 
           return (
             <g className="pointer-events-none animate-in fade-in duration-150">
@@ -276,9 +281,9 @@ export function Isometric3DPieChart({
                 stroke={hoveredSlice.color.side}
                 strokeWidth={2}
               />
-              {/* Stepped leader line */}
+              {/* Stepped leader line connecting slice to details card */}
               <polyline
-                points={`${anchor.x},${anchor.y} ${elbowX},${elbowY} ${targetX},${elbowY}`}
+                points={`${anchor.x.toFixed(1)},${anchor.y.toFixed(1)} ${elbowX.toFixed(1)},${targetY.toFixed(1)} ${targetX.toFixed(1)},${targetY.toFixed(1)}`}
                 fill="none"
                 stroke={hoveredSlice.color.side}
                 strokeWidth={1.5}
@@ -286,11 +291,11 @@ export function Isometric3DPieChart({
                 strokeLinejoin="round"
                 strokeDasharray="2 2"
               />
-              {/* Terminal target dot */}
+              {/* Terminal target dot touching card */}
               <circle
                 cx={targetX}
-                cy={elbowY}
-                r={4}
+                cy={targetY}
+                r={3.5}
                 fill={hoveredSlice.color.side}
                 stroke="#ffffff"
                 strokeWidth={1.5}
@@ -300,27 +305,34 @@ export function Isometric3DPieChart({
         })()}
       </svg>
 
-      {/* Hover Floating Details Card */}
-      {hoveredSlice && (
-        <div className="absolute top-2 right-2 pointer-events-none z-20 bg-slate-900/95 backdrop-blur-sm text-white rounded-xl py-1.5 px-3 shadow-xl border border-slate-700/80 animate-in fade-in zoom-in-95 duration-100 max-w-[170px]">
-          <p className="font-bold text-[11px] text-slate-100 truncate" title={hoveredSlice.item.name}>
-            {hoveredSlice.item.name}
-          </p>
-          <div className="mt-0.5 space-y-0.5">
-            {canSeeMoney && hoveredSlice.item.gross_sales_paise != null && (
-              <p className="text-emerald-400 font-black text-xs">
-                {rupees(hoveredSlice.item.gross_sales_paise)}
-              </p>
-            )}
-            <p className="text-slate-300 text-[10px] flex items-center justify-between gap-2">
-              <span>{hoveredSlice.item.qty} units</span>
-              <span className="text-amber-300 font-bold">
-                {totalMetric > 0 ? ((hoveredSlice.val / totalMetric) * 100).toFixed(0) : 0}%
-              </span>
+      {/* Hover Floating Details Card - positioned on the side where the slice and arrow point */}
+      {hoveredSlice && (() => {
+        const isRight = Math.cos(hoveredSlice.midAngle) >= 0;
+        return (
+          <div
+            className={`absolute top-2 ${
+              isRight ? "right-2" : "left-2"
+            } pointer-events-none z-20 bg-slate-900/95 backdrop-blur-sm text-white rounded-xl py-1.5 px-3 shadow-xl border border-slate-700/80 animate-in fade-in zoom-in-95 duration-100 max-w-[170px]`}
+          >
+            <p className="font-bold text-[11px] text-slate-100 truncate" title={hoveredSlice.item.name}>
+              {hoveredSlice.item.name}
             </p>
+            <div className="mt-0.5 space-y-0.5">
+              {canSeeMoney && hoveredSlice.item.gross_sales_paise != null && (
+                <p className="text-emerald-400 font-black text-xs">
+                  {rupees(hoveredSlice.item.gross_sales_paise)}
+                </p>
+              )}
+              <p className="text-slate-300 text-[10px] flex items-center justify-between gap-2">
+                <span>{hoveredSlice.item.qty} units</span>
+                <span className="text-amber-300 font-bold">
+                  {totalMetric > 0 ? ((hoveredSlice.val / totalMetric) * 100).toFixed(0) : 0}%
+                </span>
+              </p>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

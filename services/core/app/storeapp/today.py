@@ -630,33 +630,7 @@ def get_store_today(
                     "meta": {"count": approvals_pending},
                 })
 
-            # Running out top candidates
-            if running_out_candidates:
-                uncovered = [
-                    c for c in running_out_candidates
-                    if c.get("open_po_qty", 0) == 0 and c.get("replenishment_shortfall", 0) > 0
-                ]
-                if uncovered:
-                    top_ro = uncovered[0]
-                    sev = "red" if top_ro.get("risk_status") in ("CRITICAL_STOCKOUT_RISK", "NO_STOCK") else "amber"
-                    days_left = top_ro.get("days_left")
-                    if days_left is not None and days_left > 0:
-                        action_text = f"{top_ro['name']}: ~{days_left} days left ({top_ro['on_hand_formatted']} in stock)"
-                    else:
-                        action_text = f"{top_ro['name']}: Out of stock ({top_ro['on_hand_formatted']} in stock)"
-                    needs_you.append({
-                        "kind": "running_out",
-                        "severity": sev,
-                        "text": action_text,
-                        "link": f"/store-admin/buying?productId={top_ro['product_id']}",
-                        "button_text": "Buy",
-                        "meta": {
-                            "product_id": top_ro["product_id"],
-                            "product": top_ro,
-                            "risk_status": top_ro.get("risk_status"),
-                            "days_of_supply": top_ro.get("days_of_supply"),
-                        },
-                    })
+            # Note: Running out / short items are displayed in their own dedicated "Running out soon" section below.
 
             # Flagged bills
             cur.execute("SELECT COUNT(*) AS flagged_count FROM pos.v_sales WHERE store_id = %s AND needs_review = true;", (store_id,))
@@ -693,17 +667,6 @@ def get_store_today(
                     "link": "/store-admin/stock?filter=out",
                     "button_text": "Resolve",
                     "meta": {"count": neg_count},
-                })
-
-            # Yesterday not closed
-            if not yesterday_closed and store_ctx.role in ("owner", "manager"):
-                needs_you.append({
-                    "kind": "yesterday_unclosed",
-                    "severity": "amber",
-                    "text": "Yesterday's cash wasn't closed",
-                    "link": "/store-admin/money?tab=close_day",
-                    "button_text": "Resolve",
-                    "meta": {},
                 })
 
             # Supplier due <= 3 days / overdue
@@ -800,42 +763,6 @@ def get_store_today(
                 (store_id, tz_name, today_date, store_id, tz_name, today_date),
             )
             top_today_rows = cur.fetchall()
-            is_recent = False
-            if not top_today_rows:
-                # Fall back to past 30 days if today has no sales yet
-                cur.execute(
-                    """
-                    SELECT
-                        product_name,
-                        SUM(line_total_paise) AS gross_sales_paise,
-                        SUM(qty) AS total_qty
-                    FROM (
-                        SELECT p.name AS product_name, psi.line_total_paise, psi.qty
-                        FROM pos.v_sale_lines psi
-                        JOIN pos.v_sales ps ON ps.id = psi.pos_sale_id
-                        JOIN catalog.v_items p ON p.id = psi.product_id
-                        WHERE ps.store_id = %s
-                          AND ps.status <> 'voided'
-                          AND (ps.sold_at AT TIME ZONE %s) >= (now() - interval '30 days')
-
-                        UNION ALL
-
-                        SELECT oi.name_snapshot AS product_name, oi.line_total_paise, oi.qty
-                        FROM orders.v_order_lines oi
-                        JOIN orders.v_orders o ON o.id = oi.order_id
-                        WHERE o.store_id = %s
-                          AND o.status NOT IN ('CANCELLED', 'REJECTED')
-                          AND (COALESCE(o.updated_at, o.created_at) AT TIME ZONE %s) >= (now() - interval '30 days')
-                    ) t
-                    GROUP BY product_name
-                    ORDER BY gross_sales_paise DESC
-                    LIMIT 5;
-                    """,
-                    (store_id, tz_name, store_id, tz_name),
-                )
-                top_today_rows = cur.fetchall()
-                if top_today_rows:
-                    is_recent = True
 
             top_selling_today = [
                 {
@@ -843,7 +770,6 @@ def get_store_today(
                     "gross_sales_paise": int(r["gross_sales_paise"]) if can_see_money else None,
                     "gross_sales_rupees": round(int(r["gross_sales_paise"]) / 100.0, 2) if can_see_money else None,
                     "qty": int(r["total_qty"]),
-                    "is_recent": is_recent,
                 }
                 for r in top_today_rows
             ]

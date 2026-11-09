@@ -565,56 +565,11 @@ export default function SalesPage() {
             </p> */}
           </div>
 
-          {/* Metric Selector Pills */}
+          {/* Chart Controls */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex p-1 bg-slate-100 rounded-xl text-xs">
-              <button
-                type="button"
-                onClick={() => setChartMetric("net_sales")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${chartMetric === "net_sales"
-                  ? "bg-white text-emerald-700 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-                  }`}
-              >
-                <TrendingUp className="w-3.5 h-3.5" />
-                Net Sales
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setChartMetric("channels")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${chartMetric === "channels"
-                  ? "bg-white text-violet-700 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-                  }`}
-              >
-                <Layers className="w-3.5 h-3.5" />
-                Counter vs Online
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setChartMetric("payments")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${chartMetric === "payments"
-                  ? "bg-white text-indigo-700 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-                  }`}
-              >
-                <CreditCard className="w-3.5 h-3.5" />
-                Payment Modes
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setChartMetric("volume")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${chartMetric === "volume"
-                  ? "bg-white text-blue-700 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-                  }`}
-              >
-                <Receipt className="w-3.5 h-3.5" />
-                Bills Count
-              </button>
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
+              <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
+              Net Sales
             </div>
 
             {/* Line / Area Style Toggle */}
@@ -728,83 +683,20 @@ export default function SalesPage() {
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(v) =>
-                      chartMetric === "volume"
-                        ? String(v)
-                        : `₹${v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : v}`
+                      `₹${v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : v}`
                     }
                   />
                   <Tooltip content={<CustomChartTooltip />} />
 
-                  {/* Dynamic series based on metric selection */}
-                  {chartMetric === "net_sales" && (
-                    <Area
-                      type="monotone"
-                      dataKey="netSales"
-                      name="Net Sales"
-                      stroke="#10b981"
-                      strokeWidth={2.5}
-                      fill="url(#emeraldGradient)"
-                      activeDot={{ r: 6, stroke: "#fff", strokeWidth: 2 }}
-                    />
-                  )}
-
-                  {chartMetric === "channels" && (
-                    <>
-                      <Area
-                        type="monotone"
-                        dataKey="counter"
-                        name="Counter POS"
-                        stroke="#059669"
-                        strokeWidth={2.5}
-                        fill="url(#emeraldGradient)"
-                        activeDot={{ r: 5, stroke: "#fff", strokeWidth: 2 }}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="online"
-                        name="Online Store"
-                        stroke="#8b5cf6"
-                        strokeWidth={2.5}
-                        fill="url(#violetGradient)"
-                        activeDot={{ r: 5, stroke: "#fff", strokeWidth: 2 }}
-                      />
-                    </>
-                  )}
-
-                  {chartMetric === "payments" && (
-                    <>
-                      <Area
-                        type="monotone"
-                        dataKey="upi"
-                        name="UPI & Digital"
-                        stroke="#6366f1"
-                        strokeWidth={2.5}
-                        fill="url(#indigoGradient)"
-                        activeDot={{ r: 5, stroke: "#fff", strokeWidth: 2 }}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="cash"
-                        name="Cash"
-                        stroke="#10b981"
-                        strokeWidth={2.5}
-                        fill="url(#emeraldGradient)"
-                        activeDot={{ r: 5, stroke: "#fff", strokeWidth: 2 }}
-                      />
-                    </>
-                  )}
-
-                  {chartMetric === "volume" && (
-                    <Area
-                      type="monotone"
-                      dataKey="bills"
-                      name="Bills Count"
-                      stroke="#2563eb"
-                      strokeWidth={2.5}
-                      fill="url(#blueGradient)"
-                      activeDot={{ r: 6, stroke: "#fff", strokeWidth: 2 }}
-                    />
-                  )}
+                  <Area
+                    type="monotone"
+                    dataKey="netSales"
+                    name="Net Sales"
+                    stroke="#10b981"
+                    strokeWidth={2.5}
+                    fill="url(#emeraldGradient)"
+                    activeDot={{ r: 6, stroke: "#fff", strokeWidth: 2 }}
+                  />
                 </AreaChart>
               ) : (
                 <LineChart data={chartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
@@ -822,82 +714,20 @@ export default function SalesPage() {
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(v) =>
-                      chartMetric === "volume"
-                        ? String(v)
-                        : `₹${v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : v}`
+                      `₹${v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : v}`
                     }
                   />
                   <Tooltip content={<CustomChartTooltip />} />
 
-                  {chartMetric === "net_sales" && (
-                    <Line
-                      type="monotone"
-                      dataKey="netSales"
-                      name="Net Sales"
-                      stroke="#10b981"
-                      strokeWidth={2.5}
-                      dot={{ r: 3.5, strokeWidth: 1.5, fill: "#fff" }}
-                      activeDot={{ r: 6, stroke: "#fff", strokeWidth: 2 }}
-                    />
-                  )}
-
-                  {chartMetric === "channels" && (
-                    <>
-                      <Line
-                        type="monotone"
-                        dataKey="counter"
-                        name="Counter POS"
-                        stroke="#059669"
-                        strokeWidth={2.5}
-                        dot={{ r: 3.5, strokeWidth: 1.5, fill: "#fff" }}
-                        activeDot={{ r: 5, stroke: "#fff", strokeWidth: 2 }}
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="online"
-                        name="Online Store"
-                        stroke="#8b5cf6"
-                        strokeWidth={2.5}
-                        dot={{ r: 3.5, strokeWidth: 1.5, fill: "#fff" }}
-                        activeDot={{ r: 5, stroke: "#fff", strokeWidth: 2 }}
-                      />
-                    </>
-                  )}
-
-                  {chartMetric === "payments" && (
-                    <>
-                      <Line
-                        type="monotone"
-                        dataKey="upi"
-                        name="UPI & Digital"
-                        stroke="#6366f1"
-                        strokeWidth={2.5}
-                        dot={{ r: 3.5, strokeWidth: 1.5, fill: "#fff" }}
-                        activeDot={{ r: 5, stroke: "#fff", strokeWidth: 2 }}
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="cash"
-                        name="Cash"
-                        stroke="#10b981"
-                        strokeWidth={2.5}
-                        dot={{ r: 3.5, strokeWidth: 1.5, fill: "#fff" }}
-                        activeDot={{ r: 5, stroke: "#fff", strokeWidth: 2 }}
-                      />
-                    </>
-                  )}
-
-                  {chartMetric === "volume" && (
-                    <Line
-                      type="monotone"
-                      dataKey="bills"
-                      name="Bills Count"
-                      stroke="#2563eb"
-                      strokeWidth={2.5}
-                      dot={{ r: 3.5, strokeWidth: 1.5, fill: "#fff" }}
-                      activeDot={{ r: 6, stroke: "#fff", strokeWidth: 2 }}
-                    />
-                  )}
+                  <Line
+                    type="monotone"
+                    dataKey="netSales"
+                    name="Net Sales"
+                    stroke="#10b981"
+                    strokeWidth={2.5}
+                    dot={{ r: 3.5, strokeWidth: 1.5, fill: "#fff" }}
+                    activeDot={{ r: 6, stroke: "#fff", strokeWidth: 2 }}
+                  />
                 </LineChart>
               )}
             </ResponsiveContainer>

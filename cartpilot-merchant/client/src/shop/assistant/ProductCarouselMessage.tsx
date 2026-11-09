@@ -32,6 +32,7 @@ export function ProductCarouselMessage({
       id: resolvedId,
     };
 
+    const isLoose = item.unit && ["g", "kg", "ml", "l"].includes(String(item.unit).toLowerCase());
     const itemMeta = {
       productId: item.product_id,
       name: item.product_name || item.name,
@@ -39,6 +40,10 @@ export function ProductCarouselMessage({
       pricePaise: item.price_paise,
       availability: item.availability || "in_stock",
       imageUrl: item.image_url,
+      packQty: isLoose ? (item.price_unit_qty || 1000) : undefined,
+      packLabel: isLoose ? (["g", "kg"].includes(String(item.unit).toLowerCase()) ? "1 kg" : "1 L") : undefined,
+      unit: item.unit,
+      ratePaise: isLoose ? item.price_paise : undefined,
     };
 
     const res = addToCart(storeMeta, itemMeta, 1);

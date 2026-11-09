@@ -82,6 +82,10 @@ export function SearchBox({
       setLocation(`/search?brand=${encodeURIComponent(s.id_or_slug)}`);
     } else if (s.type === "store") {
       setLocation(`/s/${s.id_or_slug}`);
+    } else if (s.type === "recipe") {
+      const qVal = s.id_or_slug || "biryani";
+      setQuery(qVal);
+      setLocation(`/search?q=${encodeURIComponent(qVal)}`);
     }
   };
 
@@ -124,6 +128,10 @@ export function SearchBox({
         return <Layers className="w-3.5 h-3.5 text-indigo-600" />;
       case "store":
         return <Store className="w-3.5 h-3.5 text-emerald-600" />;
+      case "recipe":
+        return <span className="text-xs">🥘</span>;
+      default:
+        return <Search className="w-3.5 h-3.5 text-slate-400" />;
     }
   };
 
@@ -194,7 +202,13 @@ export function SearchBox({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">
+                  <span
+                    className={`text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded ${
+                      s.type === "recipe"
+                        ? "text-amber-700 bg-amber-100 dark:text-amber-300 dark:bg-amber-900/60 font-extrabold"
+                        : "text-slate-400 bg-slate-100"
+                    }`}
+                  >
                     {s.type}
                   </span>
                   <ArrowRight className="w-3.5 h-3.5 text-slate-300" />

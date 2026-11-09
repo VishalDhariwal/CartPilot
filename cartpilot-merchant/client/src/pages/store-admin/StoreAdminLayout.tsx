@@ -272,7 +272,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
       return !c;
     });
   const { isOnline, apiDegraded, pendingCount, failedCount, triggerSync } = useOfflineSync(activeStoreId);
-  const { waitingCount } = useOrderInbox();
+  const { waitingCount, activeCount } = useOrderInbox();
 
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [currentPw, setCurrentPw] = useState("");
@@ -412,13 +412,13 @@ function AdminShell({ children }: { children: React.ReactNode }) {
     extraCounts.onlinePaused;
 
   const renderBadge = (key?: string) => {
-    if (key === "newOrders" && waitingCount > 0) {
+    if (key === "newOrders" && activeCount > 0) {
       return (
         <span
-          className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[11px] font-bold grid place-items-center tabular-nums animate-pulse"
-          title={`${waitingCount} new orders waiting`}
+          className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[11px] font-bold grid place-items-center tabular-nums"
+          title={`${activeCount} live orders`}
         >
-          {waitingCount}
+          {activeCount}
         </span>
       );
     }
@@ -709,9 +709,6 @@ function AdminShell({ children }: { children: React.ReactNode }) {
             </div>
           </header>
 
-          {/* Global sticky new order banner (POS and Ask pages render cleanly without it) */}
-          {!isPosPage && !isAskPage && <NewOrderAlert />}
-
           {/* Page Content (Ask uses the full flex viewport area) */}
           <main className={isAskPage ? "flex-1 min-h-0 flex flex-col overflow-hidden" : ""}>
             {isAskPage ? (
@@ -835,9 +832,9 @@ function AdminShell({ children }: { children: React.ReactNode }) {
               >
                 <Icon className="w-5 h-5 mb-0.5" />
                 <span>{item.label}</span>
-                {item.badgeKey === "newOrders" && waitingCount > 0 && (
+                {item.badgeKey === "newOrders" && activeCount > 0 && (
                   <span className="absolute top-1 right-[calc(50%-18px)] min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold grid place-items-center">
-                    {waitingCount}
+                    {activeCount}
                   </span>
                 )}
               </Link>

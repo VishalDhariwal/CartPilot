@@ -32,22 +32,35 @@ from services.orders.app.state_machine import (
 logger = logging.getLogger("cartpilot.orders.service")
 
 
-def compute_order_display_id(store_name_or_slug: Optional[str], order_id: str) -> str:
+def compute_order_display_id(
+    store_name_or_slug: Optional[str],
+    order_id: str,
+    created_at: Optional[Any] = None,
+) -> str:
     """
-    Conventional order ID format: <store_initials>_<9_digit_number>
-    e.g. ssk_989742514
+    Standard order ID format: ODR-YYYYMMDD-XXXX (e.g. ODR-20261108-0A1).
+    Deterministic, sequential/alphanumeric suffix from order_id CRC32.
     """
-    import re, zlib
-    raw = store_name_or_slug or "ord"
-    words = re.sub(r'[^a-zA-Z0-9]', ' ', str(raw)).split()
-    if len(words) >= 2:
-        prefix = "".join(w[0] for w in words).lower()[:4]
-    elif len(words) == 1:
-        prefix = words[0][:3].lower()
+    import zlib
+    from datetime import datetime, timezone
+
+    if not order_id:
+        return "ODR-UNKNOWN"
+
+    raw_str = str(order_id).strip()
+    if raw_str.startswith("ODR-") and len(raw_str) >= 14:
+        return raw_str.upper()
+
+    if isinstance(created_at, datetime):
+        date_str = created_at.strftime("%Y%m%d")
+    elif isinstance(created_at, str) and len(created_at) >= 10:
+        date_str = created_at[:10].replace("-", "")
     else:
-        prefix = "ord"
-    num = (zlib.crc32(order_id.encode()) % 900000000) + 100000000
-    return f"{prefix}_{num}"
+        date_str = datetime.now(timezone.utc).strftime("%Y%m%d")
+
+    code = (zlib.crc32(raw_str.encode()) % 4096)
+    suffix = f"{code:03X}"
+    return f"ODR-{date_str}-{suffix}"
 
 
 def create_customer_order(
@@ -230,7 +243,14 @@ def create_customer_order(
                 packs = normalize_pack_options(sp.get("pack_options"))
                 pack_qty = it.get("pack_qty")
                 if pack_qty is None and packs:
-                    pack_qty = packs[0]
+                    if price_unit_qty in packs:
+                        pack_qty = price_unit_qty
+                    elif 1000 in packs:
+                        pack_qty = 1000
+                    else:
+                        pack_qty = min(packs, key=lambda p: abs(p - (price_unit_qty or 1000)))
+                elif pack_qty is None:
+                    pack_qty = price_unit_qty or 1000
                 pack_qty = int(pack_qty or 0)
                 if not packs or pack_qty not in packs:
                     raise ConflictError(
@@ -423,7 +443,7 @@ def create_customer_order(
             schema=OUTBOX_SCHEMA,
         )
 
-    display_id = compute_order_display_id(store_slug, order_id)
+    display_id = compute_order_display_id(store_slug, order_id, now)
 
     return {
         "order": {
@@ -646,7 +666,7 @@ def get_order_details(conn, order_id: str) -> Optional[Dict[str, Any]]:
             return None
         order = dict(order)
 
-        display_id = compute_order_display_id(order.get("store_name") or order.get("store_slug"), order["id"])
+        display_id = compute_order_display_id(order.get("store_name") or order.get("store_slug"), order["id"], order.get("created_at"))
         order["display_id"] = display_id
         order["short_code"] = display_id
 
@@ -676,5 +696,31 @@ def get_order_details(conn, order_id: str) -> Optional[Dict[str, Any]]:
             (order_id,),
         )
         order["timeline"] = [dict(r) for r in cur.fetchall()]
+
+        # Customer rating for completed orders (Spec 16)
+        try:
+            cur.execute(
+                """
+                SELECT stars, tags, comment, store_reply, store_replied_at, created_at, updated_at
+                FROM market.order_ratings
+                WHERE order_id = %s;
+                """,
+                (order_id,),
+            )
+            rating_row = cur.fetchone()
+            if rating_row:
+                r_dict = dict(rating_row)
+                if r_dict.get("created_at"):
+                    r_dict["created_at"] = r_dict["created_at"].isoformat()
+                if r_dict.get("updated_at"):
+                    r_dict["updated_at"] = r_dict["updated_at"].isoformat()
+                if r_dict.get("store_replied_at"):
+                    r_dict["store_replied_at"] = r_dict["store_replied_at"].isoformat()
+                order["rating"] = r_dict
+            else:
+                order["rating"] = None
+        except Exception as e:
+            logger.warning(f"Failed to fetch order rating for {order_id}: {e}")
+            order["rating"] = None
 
         return order
