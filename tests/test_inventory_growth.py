@@ -1,8 +1,8 @@
 import pytest
 import json
 from datetime import datetime
-from backend.db import get_db
-from backend.agents.growth_agent import (
+from cartpilot_common.db import get_db
+from cartpilot_common.agents.growth_agent import (
     calculate_inventory_velocity_metrics,
     calculate_buyer_relevance_score,
     find_matched_controls,

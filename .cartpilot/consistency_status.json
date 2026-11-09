@@ -1,0 +1,84 @@
+{
+  "timestamp": "2026-10-25T21:20:01.605146+00:00",
+  "store_id": "sto_c6_6f1c8e3f",
+  "since": "7d",
+  "repaired": false,
+  "total_findings": 2,
+  "total_repaired": 0,
+  "status": "DRIFT_DETECTED",
+  "checks": {
+    "pos_sale_movements": {
+      "missing_movements": 0,
+      "missing_details": [],
+      "orphaned_movements": 0,
+      "repaired": 0
+    },
+    "pos_return_movements": {
+      "missing_movements": 0,
+      "missing_details": [],
+      "repaired": 0
+    },
+    "grn_receipt_movements": {
+      "missing_movements": 0,
+      "missing_details": [],
+      "repaired": 0
+    },
+    "order_sale_movements": {
+      "missing_movements": 0,
+      "missing_details": [],
+      "repaired": 0
+    },
+    "stale_holds": {
+      "stale_holds": 0,
+      "stale_details": [],
+      "repaired": 0
+    },
+    "expired_orders_no_hold": {
+      "expired_orders": 0,
+      "expired_details": [],
+      "repaired": 0
+    },
+    "stock_ledger_drift": {
+      "drift_count": 1,
+      "drift_details": [
+        {
+          "store_id": "sto_c6_6f1c8e3f",
+          "tenant_id": "ten_c6_6f1c8e3f",
+          "product_id": "prd_c6_6f1c8e3f",
+          "on_hand": 100000,
+          "ledger_sum": 0,
+          "drift": 100000
+        }
+      ],
+      "repaired": 0
+    },
+    "pos_sales_totals": {
+      "mismatches": 0,
+      "details": []
+    },
+    "cash_drawer_discrepancies": {
+      "discrepancies": 1,
+      "details": [
+        {
+          "closing_id": "close_01a174ef49ab72b1aa5e9b22c58c8a2b",
+          "store_id": "sto_c6_6f1c8e3f",
+          "business_date": "2026-10-26",
+          "counted_cash_paise": 50000,
+          "expected_cash_paise": 0,
+          "difference_paise": 50000,
+          "note": "Track C6 automated test day closing"
+        }
+      ]
+    },
+    "outbox_lag": {
+      "identity": 0,
+      "catalog": 141,
+      "inventory": 84,
+      "pos": 31,
+      "orders": 0,
+      "procurement": 6,
+      "market": 0,
+      "storeops": 10255
+    }
+  }
+}

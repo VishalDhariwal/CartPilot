@@ -36,11 +36,6 @@ jobs:
   build-and-push:
     name: Build & Push Docker Image to ACR
     runs-on: ubuntu-latest
-    outputs:
-      registry: ${{ steps.config.outputs.registry }}
-      image_name: ${{ steps.config.outputs.image_name }}
-      full_image: ${{ steps.config.outputs.full_image }}
-      tags: ${{ steps.meta.outputs.tags }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -66,23 +61,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # Authentication Option 1: Azure Service Principal (if AZURE_CREDENTIALS secret is set)
-      - name: Azure CLI Login
-        if: ${{ secrets.AZURE_CREDENTIALS != '' }}
-        uses: azure/login@v2
-        with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
-
-      - name: Log in to ACR via Azure CLI
-        if: ${{ secrets.AZURE_CREDENTIALS != '' }}
-        run: |
-          REGISTRY="${{ steps.config.outputs.registry }}"
-          ACR_NAME="${REGISTRY%%.*}"
-          az acr login --name "$ACR_NAME"
-
-      # Authentication Option 2: Direct ACR Credentials (if ACR_USERNAME & ACR_PASSWORD are set)
-      - name: Log in to ACR via Registry Credentials
-        if: ${{ secrets.AZURE_CREDENTIALS == '' && secrets.ACR_USERNAME != '' }}
+      - name: Log in to Azure Container Registry
         uses: docker/login-action@v3
         with:
           registry: ${{ steps.config.outputs.registry }}
@@ -97,6 +76,7 @@ jobs:
           images: ${{ steps.config.outputs.full_image }}
           tags: |
             type=raw,value=latest,enable=${{ inputs.push_latest == true || github.ref == 'refs/heads/main' }}
+            type=raw,value=${{ github.sha }}
             type=sha,format=short,prefix=
             type=sha,format=long,prefix=sha-
             type=semver,pattern={{version}}
@@ -118,52 +98,82 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Publish Build Action Summary
+        env:
+          REGISTRY: ${{ steps.config.outputs.registry }}
+          IMAGE_NAME: ${{ steps.config.outputs.image_name }}
+          DIGEST: ${{ steps.build_push.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           echo "### 🚀 Azure Container Registry Build Succeeded" >> $GITHUB_STEP_SUMMARY
-          echo "- **Registry**: \`${{ steps.config.outputs.registry }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- **Image**: \`${{ steps.config.outputs.image_name }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- **Digest**: \`${{ steps.build_push.outputs.digest }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Registry**: \`$REGISTRY\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Image**: \`$IMAGE_NAME\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Digest**: \`$DIGEST\`" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "#### Published Image Tags:" >> $GITHUB_STEP_SUMMARY
-          for tag in ${{ steps.meta.outputs.tags }}; do
-            echo "- \`$tag\`" >> $GITHUB_STEP_SUMMARY
+          echo "$TAGS" | while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              echo "- \`$tag\`" >> $GITHUB_STEP_SUMMARY
+            fi
           done
 
   deploy:
     name: Deploy to Azure Container Apps
     needs: build-and-push
     runs-on: ubuntu-latest
-    if: ${{ always() && needs.build-and-push.result == 'success' && (inputs.deploy_to_azure == null || inputs.deploy_to_azure == true) && (secrets.AZURE_CREDENTIALS != '' || secrets.CONTAINER_APP_NAME != '' || vars.CONTAINER_APP_NAME != '') }}
+    if: needs.build-and-push.result == 'success' && (inputs.deploy_to_azure == null || inputs.deploy_to_azure == true)
     steps:
       - name: Azure CLI Login
-        if: ${{ secrets.AZURE_CREDENTIALS != '' }}
         uses: azure/login@v2
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
       - name: Deploy / Update Azure Container App
-        if: ${{ secrets.AZURE_CREDENTIALS != '' }}
         uses: azure/CLI@v2
+        env:
+          APP_NAME: ${{ secrets.CONTAINER_APP_NAME || vars.CONTAINER_APP_NAME || 'cartpilot-app' }}
+          RG_NAME: ${{ secrets.RESOURCE_GROUP || vars.RESOURCE_GROUP || 'cartpilot-rg' }}
+          REGISTRY: ${{ secrets.ACR_LOGIN_SERVER || vars.ACR_LOGIN_SERVER }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+          IMG_NAME: ${{ inputs.image_name || env.DEFAULT_IMAGE_NAME }}
+          COMMIT_SHA: ${{ github.sha }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
+          RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
+          BYPASS_RAZORPAY: ${{ secrets.BYPASS_RAZORPAY }}
         with:
           inlineScript: |
             set -e
-            APP_NAME="${{ secrets.CONTAINER_APP_NAME || vars.CONTAINER_APP_NAME || 'cartpilot-app' }}"
-            RG_NAME="${{ secrets.RESOURCE_GROUP || vars.RESOURCE_GROUP || 'cartpilot-rg' }}"
-            REGISTRY="${{ needs.build-and-push.outputs.registry }}"
-            IMG_NAME="${{ needs.build-and-push.outputs.image_name }}"
-            TARGET_IMAGE="${REGISTRY}/${IMG_NAME}:${{ github.sha }}"
+
+            # Resolve registry login server if not directly passed
+            if [ -z "$REGISTRY" ]; then
+              REGISTRY=$(az acr list --resource-group "$RG_NAME" --query "[0].loginServer" -o tsv)
+            fi
+
+            TARGET_IMAGE="${REGISTRY}/${IMG_NAME}:${COMMIT_SHA}"
 
             echo "🚀 Target Container App: $APP_NAME in Resource Group: $RG_NAME"
             echo "📦 Deploying Image: $TARGET_IMAGE"
 
             # Check if Azure Container App exists
             if az containerapp show --name "$APP_NAME" --resource-group "$RG_NAME" &>/dev/null; then
+              # Ensure ACR credentials are set on Container App
+              if [ -n "$ACR_USERNAME" ] && [ -n "$ACR_PASSWORD" ]; then
+                echo "🔑 Ensuring ACR credentials on Container App..."
+                az containerapp registry set \
+                  --name "$APP_NAME" \
+                  --resource-group "$RG_NAME" \
+                  --server "$REGISTRY" \
+                  --username "$ACR_USERNAME" \
+                  --password "$ACR_PASSWORD" || true
+              fi
+
               echo "🔄 Updating Container App image to $TARGET_IMAGE..."
               ENV_ARGS=()
-              [ -n "${{ secrets.GEMINI_API_KEY }}" ] && ENV_ARGS+=(GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}")
-              [ -n "${{ secrets.RAZORPAY_KEY_ID }}" ] && ENV_ARGS+=(RAZORPAY_KEY_ID="${{ secrets.RAZORPAY_KEY_ID }}")
-              [ -n "${{ secrets.RAZORPAY_KEY_SECRET }}" ] && ENV_ARGS+=(RAZORPAY_KEY_SECRET="${{ secrets.RAZORPAY_KEY_SECRET }}")
-              [ -n "${{ secrets.BYPASS_RAZORPAY }}" ] && ENV_ARGS+=(BYPASS_RAZORPAY="${{ secrets.BYPASS_RAZORPAY }}")
+              [ -n "$GEMINI_API_KEY" ] && ENV_ARGS+=("GEMINI_API_KEY=$GEMINI_API_KEY")
+              [ -n "$RAZORPAY_KEY_ID" ] && ENV_ARGS+=("RAZORPAY_KEY_ID=$RAZORPAY_KEY_ID")
+              [ -n "$RAZORPAY_KEY_SECRET" ] && ENV_ARGS+=("RAZORPAY_KEY_SECRET=$RAZORPAY_KEY_SECRET")
+              [ -n "$BYPASS_RAZORPAY" ] && ENV_ARGS+=("BYPASS_RAZORPAY=$BYPASS_RAZORPAY")
 
               if [ ${#ENV_ARGS[@]} -gt 0 ]; then
                 az containerapp update \

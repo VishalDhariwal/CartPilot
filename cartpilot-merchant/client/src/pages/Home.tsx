@@ -410,11 +410,11 @@ function Header({ onOpenIngestModal }: { onOpenIngestModal?: () => void }) {
         </div>
 
         {/* Profile Avatar & Logout */}
-        <div className="profile pl-2 border-l border-[#ebeaf0]">
-          <div className="profile-avatar">
+        <div className="profile pl-2 border-l border-[#ebeaf0] flex items-center gap-2 shrink-0 min-w-0 max-w-[200px]">
+          <div className="profile-avatar shrink-0">
             {((!user?.name?.trim() || user.name.trim() === "Store Manager") ? "SO" : user.name.trim().split(" ").filter(Boolean).map(w => w[0]).join("").slice(0, 2).toUpperCase()) || "SO"}
           </div>
-          <span className="hidden sm:inline text-xs font-semibold text-ink">
+          <span className="hidden sm:inline text-xs font-semibold text-ink truncate max-w-[120px]" title={user?.name || "Store Owner"}>
             {(!user?.name?.trim() || user.name.trim() === "Store Manager") ? "Store Owner" : user.name.trim()}
           </span>
           <button
@@ -423,7 +423,7 @@ function Header({ onOpenIngestModal }: { onOpenIngestModal?: () => void }) {
               setLocation("/auth");
             }}
             title="Sign Out"
-            className="p-1.5 text-muted hover:text-ink hover:bg-[#f4f3f8] rounded-lg transition-all ml-1 cursor-pointer"
+            className="p-1.5 text-muted hover:text-ink hover:bg-[#f4f3f8] rounded-lg transition-all ml-1 cursor-pointer shrink-0"
           >
             <LogOut size={16} />
           </button>
@@ -1997,7 +1997,7 @@ function Overview() {
         </div>
 
         <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-xs min-w-[650px]">
             <thead className="bg-[#f8f8fb] text-muted font-bold uppercase tracking-wider text-[10px] sticky top-0 border-b border-[#ebeaf0] z-10">
               <tr>
                 <th className="p-3.5">Action Event / Type</th>
@@ -2479,7 +2479,7 @@ function CatalogView({ onOpenIngestModal }: { onOpenIngestModal?: () => void }) 
       {/* ── Clean, Human-Friendly Product Table ──────────────────────────────── */}
       <Card className="p-0 overflow-hidden shadow-sm">
         <div className="overflow-x-auto max-h-[580px] overflow-y-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-xs min-w-[700px]">
             <thead className="bg-[#f8f8fb] text-muted font-bold uppercase tracking-wider text-[10px] sticky top-0 border-b border-[#ebeaf0] z-10">
               <tr>
                 <th className="p-3.5">Product</th>
@@ -2738,7 +2738,7 @@ function ExperimentsView() {
 
       <Card className="p-0 overflow-hidden shadow-sm">
         <div className="overflow-x-auto max-h-[550px] overflow-y-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-xs min-w-[650px]">
             <thead className="bg-[#f8f8fb] text-muted font-bold uppercase tracking-wider text-[10px] sticky top-0 border-b border-[#ebeaf0] z-10">
               <tr>
                 <th className="p-3.5">Experiment & SKU</th>

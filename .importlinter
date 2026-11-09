@@ -1,0 +1,47 @@
+[importlinter]
+root_packages =
+    services.identity
+    services.core
+    services.market
+    services.copilot
+    services.workers
+
+[importlinter:contract:1]
+name = Store Core Service Boundary
+type = forbidden
+source_modules =
+    services.core
+forbidden_modules =
+    services.identity
+    services.market
+    services.copilot
+
+[importlinter:contract:2]
+name = Identity Service Boundary
+type = forbidden
+source_modules =
+    services.identity
+forbidden_modules =
+    services.core
+    services.market
+    services.copilot
+
+[importlinter:contract:3]
+name = Marketplace Service Boundary
+type = forbidden
+source_modules =
+    services.market
+forbidden_modules =
+    services.core
+    services.identity
+    services.copilot
+
+[importlinter:contract:4]
+name = Copilot Service Boundary
+type = forbidden
+source_modules =
+    services.copilot
+forbidden_modules =
+    services.core
+    services.identity
+    services.market

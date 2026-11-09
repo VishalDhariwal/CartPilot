@@ -4,6 +4,8 @@ uvicorn[standard]>=0.23.2
 pydantic>=2.4.0
 python-dotenv>=1.0.0
 python-multipart>=0.0.9
+bcrypt>=4.0.0
+PyJWT>=2.8.0
 
 # AI & LLM Engine (Dual Google Gemini & OpenAI Support)
 google-genai>=0.2.0
@@ -36,3 +38,13 @@ mcp>=1.0.0
 # Agent Orchestration (Stateful Multi-Turn Buyer Graph)
 langgraph>=0.2.0
 langchain-core>=0.3.0
+
+# SQL Parsing & AST Validation (Ask CartPilot Text2SQL)
+sqlglot>=25.0.0
+
+# Cache & Distributed Event Streams
+redis>=5.0.0
+
+# Search Engine
+typesense>=0.21.0
+

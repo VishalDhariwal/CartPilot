@@ -399,7 +399,7 @@ export default function AuditTrail() {
       {/* Orders Audit Table */}
       <div className="card p-0 overflow-hidden shadow-sm">
         <div className="overflow-x-auto max-h-[650px]">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-xs min-w-[850px]">
             <thead className="bg-[#f8f8fb] text-muted font-bold uppercase tracking-wider text-[10px] sticky top-0 border-b border-[#ebeaf0] z-10">
               <tr>
                 <th className="p-4">Order ID & Date</th>

@@ -17,10 +17,10 @@ if BASE_DIR not in sys.path:
 
 load_dotenv()
 
-from backend.db import get_db, init_db
-from backend.mcp_server import buyer_mcp, merchant_mcp, verify_merchant_auth
-from backend.agents.buyer_graph import run_buyer_journey
-from backend.engine.mandates import (
+from cartpilot_common.db import get_db, init_db
+from cartpilot_common.mcp_server import buyer_mcp, merchant_mcp, verify_merchant_auth
+from cartpilot_common.agents.buyer_graph import run_buyer_journey
+from cartpilot_common.engine.mandates import (
     create_intent_mandate,
     create_cart_mandate,
     create_payment_mandate,
@@ -28,10 +28,10 @@ from backend.engine.mandates import (
     create_audit_log,
     get_cart_state
 )
-from backend.agents.growth_worker import execute_autonomous_cycle
-from backend.jobs.recsys_indexer import run_recsys_indexer
-from backend.shared.queue.service_bus import publish_event
-from backend.integrations.razorpay_client import create_order, create_payment_link
+from cartpilot_common.agents.growth_worker import execute_autonomous_cycle
+from cartpilot_common.jobs.recsys_indexer import run_recsys_indexer
+from cartpilot_common.service_bus import publish_event
+from cartpilot_common.integrations.razorpay_client import create_order, create_payment_link
 
 
 def run_full_verification():
@@ -95,7 +95,7 @@ def run_full_verification():
     # -------------------------------------------------------------------------
     print("\n[3/14] Testing cancel_order Absent on Buyer MCP...")
     try:
-        from backend.mcp_server import cancel_order
+        from cartpilot_common.mcp_server import cancel_order
         res = cancel_order(cart_id="cart_test", reason="test")
         assert res.get("status") == "unavailable", "cancel_order should return unavailable"
         results.append(("cancel_order", "absent", "PASS", "cancel_order explicitly disabled"))
@@ -206,7 +206,7 @@ def run_full_verification():
     # -------------------------------------------------------------------------
     print("\n[9/14] Testing Webhook HMAC & Idempotency...")
     try:
-        from backend.api.routes_webhook import _processed_event_ids
+        from services.legacy.app.routes_webhook import _processed_event_ids
         test_event_id = f"test_acct_{int(time.time())}_order.paid"
         _processed_event_ids.add(test_event_id)
         assert test_event_id in _processed_event_ids
@@ -221,7 +221,7 @@ def run_full_verification():
     # -------------------------------------------------------------------------
     print("\n[10/14] Testing PostgreSQL Migration Schema & Adapter...")
     try:
-        from backend.db import is_postgres
+        from cartpilot_common.db import is_postgres
         schema_file = os.path.join(BASE_DIR, "ops", "migrations", "001_initial_schema.sql")
         assert os.path.exists(schema_file), "001_initial_schema.sql exists"
         results.append(("PostgreSQL", "migration/parity", "PASS", "PostgreSQL DDL & dual adapter operational"))

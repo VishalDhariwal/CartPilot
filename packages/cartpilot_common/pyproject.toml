@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cartpilot-common"
+version = "0.1.0"
+description = "Shared infrastructure, utilities, and data contracts for CartPilot microservices"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "CartPilot Engineering" }]
+dependencies = [
+    "psycopg2-binary>=2.9.9",
+    "pydantic>=2.4.0",
+    "fastapi>=0.103.0",
+]
+
+[project.optional-dependencies]
+tracing = [
+    "opentelemetry-api>=1.20.0",
+    "opentelemetry-sdk>=1.20.0",
+    "opentelemetry-exporter-otlp>=1.20.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["cartpilot_common*"]
