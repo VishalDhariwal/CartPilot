@@ -3,13 +3,13 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, status
 from pydantic import BaseModel, Field
 
-from backend.core.auth import CustomerContext, current_customer
-from backend.core.db import customer_transaction, system_transaction, transaction
-from backend.core.errors import ConflictError, NotFoundError, PlatformError
-from backend.core.ids import new_id
-from backend.inventory.service import InsufficientStockError
+from cartpilot_common.auth import CustomerContext, current_customer
+from cartpilot_common.db import customer_transaction, system_transaction, transaction
+from cartpilot_common.errors import ConflictError, NotFoundError, PlatformError
+from cartpilot_common.ids import new_id
+from services.inventory.app.service import InsufficientStockError
 from services.core.app.orders.service import create_customer_order, get_order_details, compute_order_display_id
-from backend.orders.state_machine import ACTOR_CUSTOMER, STATUS_CANCELLED, transition_order
+from services.orders.app.state_machine import ACTOR_CUSTOMER, STATUS_CANCELLED, transition_order
 
 router = APIRouter(prefix="/api/orders", tags=["Customer Orders"])
 
@@ -191,8 +191,8 @@ def confirm_test_payment(
     through the same handle_payment_captured path a real Razorpay webhook uses. The amount is the
     order's server-side total; nothing comes from the browser. Returns 404 when not in test mode.
     """
-    from backend.integrations import razorpay_client
-    from backend.orders.service import handle_payment_captured
+    from cartpilot_common.integrations import razorpay_client
+    from services.orders.app.service import handle_payment_captured
 
     if not razorpay_client.is_bypass_mode():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not available")

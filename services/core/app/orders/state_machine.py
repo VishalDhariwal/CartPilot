@@ -1,7 +1,7 @@
 import secrets
 from typing import Any, Dict, Optional, Set
 
-from backend.core.errors import ConflictError, ForbiddenError, PlatformError
+from cartpilot_common.errors import ConflictError, ForbiddenError, PlatformError
 from cartpilot_common.outbox import emit
 from services.core.app.clients.inventory_client import inventory_client
 
@@ -234,7 +234,7 @@ def transition_order(
         and order.get("razorpay_payment_id")
         and not collected_mode
     ):
-        from backend.orders.payments import refund_payment
+        from services.orders.app.payments import refund_payment
         try:
             refund = refund_payment(
                 payment_id=order["razorpay_payment_id"],

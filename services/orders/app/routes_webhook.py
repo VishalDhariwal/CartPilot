@@ -1,8 +1,8 @@
 import logging
 from fastapi import APIRouter, HTTPException, Request
 import razorpay
-from backend.core.db import system_transaction
-from backend.integrations.razorpay_client import verify_webhook_signature
+from cartpilot_common.db import system_transaction
+from cartpilot_common.integrations.razorpay_client import verify_webhook_signature
 from services.orders.app.service import handle_payment_captured, handle_payment_failed
 
 logger = logging.getLogger("cartpilot.orders.webhook")
@@ -22,7 +22,7 @@ async def razorpay_webhook(request: Request):
 
     if not signature:
         # Check if running in bypass mode
-        from backend.integrations import razorpay_client
+        from cartpilot_common.integrations import razorpay_client
         if not razorpay_client.is_bypass_mode():
             raise HTTPException(status_code=400, detail="Missing signature")
     else:

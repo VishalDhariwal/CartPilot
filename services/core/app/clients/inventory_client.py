@@ -152,7 +152,7 @@ class InventoryClient:
             headers = {"X-Request-Id": get_current_request_id() or "req_client"}
             res = httpx.post(f"{self.base_url}/internal/reservations", json=payload, headers=headers, timeout=2.0)
             if res.status_code == 409:
-                from backend.core.errors import InsufficientStockError
+                from cartpilot_common.errors import InsufficientStockError
                 data = res.json()
                 raise InsufficientStockError(message="Insufficient stock", unavailable=data.get("unavailable", []))
             res.raise_for_status()

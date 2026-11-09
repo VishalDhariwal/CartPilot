@@ -5,14 +5,14 @@ from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Path, Query
 
-from backend.core.auth import StoreContext, require_store_access
-from backend.core.db import transaction
-from backend.core.pricing import line_total
-from backend.inventory.availability import compute_availability
+from cartpilot_common.auth import StoreContext, require_store_access
+from cartpilot_common.db import transaction
+from cartpilot_common.pricing import line_total
+from cartpilot_common.availability import compute_availability
 from services.storeops.app.ops.forecasting import compute_sales_velocity, compute_safety_stock
 from services.storeops.app.ops.service import get_or_create_policy
 from services.storeops.app.storeapp.inventory.stockout_risk import RiskStatus, classify_stockout_risk
-from backend.storeapp.brief import build_today_brief
+from services.storeops.app.storeapp.brief import build_today_brief
 
 router = APIRouter(prefix="/api/stores/{store_id}", tags=["Store Today"])
 

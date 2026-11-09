@@ -2,9 +2,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 import psycopg2.extras
 
-from backend.core.audit import verify_store_movement_chain
-from backend.core.ids import new_id
-from backend.core.outbox import emit
+from cartpilot_common.audit import verify_store_movement_chain
+from cartpilot_common.ids import new_id
+from cartpilot_common.outbox import emit
 
 
 def run_store_reconciliation(

@@ -5,10 +5,10 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Path
 from pydantic import BaseModel, Field
 
-from backend.core.auth import StoreContext, require_store_access
-from backend.core.db import transaction
-from backend.core.pricing import line_total
-from backend.ops_agent.forecasting import compute_sales_velocity
+from cartpilot_common.auth import StoreContext, require_store_access
+from cartpilot_common.db import transaction
+from cartpilot_common.pricing import line_total
+from services.storeops.app.ops.forecasting import compute_sales_velocity
 
 router = APIRouter(prefix="/api/stores/{store_id}", tags=["Store Ask Assistant"])
 

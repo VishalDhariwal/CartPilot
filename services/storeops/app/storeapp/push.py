@@ -5,9 +5,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import BaseModel, Field
 
-from backend.core.auth import StoreContext, require_store_access
-from backend.core.db import transaction
-from backend.core.ids import new_id
+from cartpilot_common.auth import StoreContext, require_store_access
+from cartpilot_common.db import transaction
+from cartpilot_common.ids import new_id
 
 logger = logging.getLogger("cartpilot.push")
 router = APIRouter(tags=["Push Notifications"])
@@ -109,7 +109,7 @@ def send_store_push_notification(store_id: str, title: str, body: str, url: str 
         return 0
 
     # Read active subscriptions
-    from backend.core.db import system_transaction
+    from cartpilot_common.db import system_transaction
 
     with system_transaction() as conn:
         with conn.cursor() as cur:

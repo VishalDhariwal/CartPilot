@@ -1,8 +1,8 @@
 import pytest
 import io
 from fastapi.testclient import TestClient
-from backend.main import app
-from backend.db import get_db, is_postgres
+from services.legacy.app.main import app
+from cartpilot_common.db import get_db, is_postgres
 
 client = TestClient(app)
 

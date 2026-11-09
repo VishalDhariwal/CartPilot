@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field
 
-from backend.engine.llm import generate_structured, get_active_provider, get_active_model
+from cartpilot_common.engine.llm import generate_structured, get_active_provider, get_active_model
 from cartpilot_common.db import transaction
 
 from .actions import try_match_action_intent

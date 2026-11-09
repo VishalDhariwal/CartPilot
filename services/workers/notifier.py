@@ -13,7 +13,7 @@ import psycopg2
 from .base import is_running, record_heartbeat
 from .config import get_worker_settings
 from .consumer import StreamConsumer
-from backend.storeapp.push import send_store_push_notification
+from services.storeops.app.storeapp.push import send_store_push_notification
 
 logger = logging.getLogger("cartpilot.workers.notifier")
 

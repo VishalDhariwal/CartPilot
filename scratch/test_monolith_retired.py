@@ -32,7 +32,7 @@ def test_1_monolith_serves_no_store_routes():
 
     code = """
 from starlette.testclient import TestClient
-from backend.main import app
+from services.legacy.app.main import app
 
 client = TestClient(app)
 res1 = client.get('/api/stores/sto_indiranagar/products')

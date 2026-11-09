@@ -16,7 +16,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from psycopg2.extras import execute_values
-from backend.core.db import transaction
+from cartpilot_common.db import transaction
 
 CATEGORIES = [
     ("cat_grains", "Atta, Rice & Dals"),
@@ -66,7 +66,7 @@ def seed_perf_dataset(num_stores: int = 50, items_per_store: int = 3000):
     center_lng = 77.5946
 
     start_time = time.time()
-    from backend.core.db import system_transaction
+    from cartpilot_common.db import system_transaction
     with system_transaction() as conn:
         with conn.cursor() as cur:
             # Clean up existing perf test data

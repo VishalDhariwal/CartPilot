@@ -3,11 +3,11 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
 from pydantic import BaseModel, Field
 
-from backend.core.auth import CustomerContext, current_customer
-from backend.core.db import customer_transaction, system_transaction, transaction
-from backend.core.errors import ConflictError, NotFoundError, PlatformError
-from backend.core.ids import new_id
-from backend.inventory.service import InsufficientStockError
+from cartpilot_common.auth import CustomerContext, current_customer
+from cartpilot_common.db import customer_transaction, system_transaction, transaction
+from cartpilot_common.errors import ConflictError, NotFoundError, PlatformError
+from cartpilot_common.ids import new_id
+from services.inventory.app.service import InsufficientStockError
 from services.orders.app.service import create_customer_order, get_order_details, compute_order_display_id
 from services.orders.app.state_machine import ACTOR_CUSTOMER, STATUS_CANCELLED, transition_order
 

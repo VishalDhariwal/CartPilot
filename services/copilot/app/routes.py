@@ -23,7 +23,7 @@ from .auth import StoreContext, require_store_access
 from .executor import is_copilot_configured, run_copilot_self_test
 from .metadata import get_schema_overview
 from .service import process_ask_question
-from backend.engine.llm import (
+from cartpilot_common.engine.llm import (
     is_ollama_available,
     get_active_provider,
     get_active_model,

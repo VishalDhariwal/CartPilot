@@ -2,9 +2,9 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field
 
-from backend.core.auth import StoreContext, require_store_access
-from backend.core.db import transaction
-from backend.ops_agent.service import (
+from cartpilot_common.auth import StoreContext, require_store_access
+from cartpilot_common.db import transaction
+from services.storeops.app.ops.service import (
     approve_action,
     get_or_create_policy,
     get_store_ops_health,

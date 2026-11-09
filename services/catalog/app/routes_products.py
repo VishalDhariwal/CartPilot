@@ -10,8 +10,8 @@ from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, Field
 from psycopg2.extras import Json
 
-from backend.core.auth import StoreContext, require_store_access
-from backend.core.ids import new_id
+from cartpilot_common.auth import StoreContext, require_store_access
+from cartpilot_common.ids import new_id
 from cartpilot_common.activity import emit as log_activity
 from cartpilot_common.availability import compute_availability
 from cartpilot_common.db import transaction

@@ -3,10 +3,10 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field
 
-from backend.core.activity import log_activity
-from backend.core.auth import StoreContext, require_store_access
-from backend.core.db import transaction
-from backend.procurement.service import (
+from cartpilot_common.activity import log_activity
+from cartpilot_common.auth import StoreContext, require_store_access
+from cartpilot_common.db import transaction
+from services.procurement.app.service import (
     create_purchase_order,
     create_supplier,
     issue_purchase_order,

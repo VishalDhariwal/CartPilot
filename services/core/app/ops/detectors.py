@@ -2,8 +2,8 @@ import math
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
 
-from backend.core.pricing import line_total
-from backend.ops_agent.forecasting import compute_rop_and_order_qty, compute_sales_velocity
+from cartpilot_common.pricing import line_total
+from services.storeops.app.ops.forecasting import compute_rop_and_order_qty, compute_sales_velocity
 
 # Loose goods (dal, rice, atta, oil) are stored in grams/ml, priced per kg/L (price_unit_qty 1000)
 # and costed per kg/L (cost_unit_qty 1000). Every quantity, threshold and rupee figure below goes

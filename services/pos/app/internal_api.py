@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 
 from cartpilot_common.db import system_transaction, transaction
-from backend.core.errors import ConflictError, NotFoundError
+from cartpilot_common.errors import ConflictError, NotFoundError
 from services.pos.app.config import OUTBOX_SCHEMA
 
 logger = logging.getLogger("cartpilot.pos.internal_api")

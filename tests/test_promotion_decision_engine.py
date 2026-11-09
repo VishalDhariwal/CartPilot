@@ -2,8 +2,8 @@ import os
 import json
 import pytest
 from datetime import datetime, timedelta
-from backend.db import get_db, init_db
-from backend.agents.growth_agent import (
+from cartpilot_common.db import get_db, init_db
+from cartpilot_common.agents.growth_agent import (
     get_discoverability_and_demand_signals,
     find_matched_controls,
     scan_and_score_promotion_candidates,

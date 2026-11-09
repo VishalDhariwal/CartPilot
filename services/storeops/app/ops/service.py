@@ -3,14 +3,14 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from backend.core.db import transaction
-from backend.core.errors import ConflictError, NotFoundError, PlatformError
-from backend.core.ids import new_id
-from backend.core.outbox import emit
+from cartpilot_common.db import transaction
+from cartpilot_common.errors import ConflictError, NotFoundError, PlatformError
+from cartpilot_common.ids import new_id
+from cartpilot_common.outbox import emit
 from services.storeops.app.clients.inventory_client import inventory_client
 from services.storeops.app.clients.procurement_client import procurement_client
 from services.storeops.app.clients.catalog_client import catalog_client
-from backend.marketplace.listing_index import refresh_listing
+from cartpilot_common.marketplace.listing_index import refresh_listing
 from services.storeops.app.ops.detectors import detect_store_anomalies
 
 logger = logging.getLogger("cartpilot.ops_agent")

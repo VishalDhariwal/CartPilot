@@ -18,8 +18,8 @@ from cartpilot_common.activity import emit as log_activity
 from cartpilot_common.availability import compute_availability
 from cartpilot_common.db import transaction
 from cartpilot_common.errors import NotFoundError, PlatformError
-from backend.core.auth import StoreContext, require_store_access
-from backend.ops_agent.forecasting import compute_sales_velocity
+from cartpilot_common.auth import StoreContext, require_store_access
+from services.storeops.app.ops.forecasting import compute_sales_velocity
 from services.procurement.app.config import OUTBOX_SCHEMA
 from services.procurement.app.service import record_supplier_return
 

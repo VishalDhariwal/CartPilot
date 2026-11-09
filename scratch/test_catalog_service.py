@@ -33,7 +33,7 @@ os.environ["CP_SERVICE_ROLE"] = "svc_catalog"
 from fastapi.testclient import TestClient
 from cartpilot_common.db import get_pool, system_transaction, transaction
 from cartpilot_common.errors import ConflictError, NotFoundError, PlatformError
-from backend.core.auth import StoreContext
+from cartpilot_common.auth import StoreContext
 from services.catalog.app.main import app
 from services.catalog.app.sku import assign_sku, validate_sku
 from services.catalog.app.routes_products import (

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from cartpilot_common.db import transaction, system_transaction
 from cartpilot_common.outbox import emit
-from backend.core.ids import new_id
+from cartpilot_common.ids import new_id
 
 logger = logging.getLogger("cartpilot.catalog.internal_api")
 

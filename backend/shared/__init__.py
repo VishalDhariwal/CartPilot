@@ -1,3 +1,0 @@
-"""
-CartPilot Shared Enterprise Modules
-"""

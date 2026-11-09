@@ -42,11 +42,11 @@ from services.storeops.app.storeapp.staff import router as storeapp_staff_router
 from services.storeops.app.storeapp.issues_ratings import router as storeapp_issues_ratings_router
 from services.storeops.app.storeapp.push import router as storeapp_push_router
 from services.storeops.app.storeapp.export import router as storeapp_export_router
-from backend.api import routes_webhook
+from services.orders.app import routes_webhook
 
-from backend.core.errors import PlatformError, platform_error_handler
-from backend.core.ratelimit import RateLimitMiddleware
-from backend.core.tenancy_ctx import (
+from cartpilot_common.errors import PlatformError, platform_error_handler
+from cartpilot_common.ratelimit import RateLimitMiddleware
+from cartpilot_common.tenancy_ctx import (
     clear_request_context,
     get_current_request_id,
     get_current_store_id,
@@ -137,7 +137,7 @@ def healthz():
 @app.get("/readyz", tags=["Health"])
 def readyz():
     """Readiness probe: validates DB connection, core catalog, and view contracts."""
-    from backend.core.db import get_pool
+    from cartpilot_common.db import get_pool
     try:
         pool = get_pool()
         conn = pool.getconn()

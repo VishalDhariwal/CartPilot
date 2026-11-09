@@ -5,8 +5,8 @@ import json
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from backend.core.errors import PlatformError
-from backend.core.ids import new_id
+from cartpilot_common.errors import PlatformError
+from cartpilot_common.ids import new_id
 from cartpilot_common.outbox import emit
 from services.core.app.clients.inventory_client import inventory_client
 
@@ -176,7 +176,7 @@ def parse_and_match_csv(
             elif cat_name not in cat_map:
                 error_msg = f"Category '{raw_row.get('category')}' not found. Please map to standard category."
             elif raw_sku:
-                from backend.catalog.sku import validate_sku
+                from services.catalog.app.sku import validate_sku
                 if not validate_sku(raw_sku):
                     error_msg = f"Invalid SKU format '{raw_sku}'. Must match CATEGORY-001-VARIANT"
 
@@ -436,7 +436,7 @@ def commit_import_job(
                 listed = existing_sp["listed"]
 
             # Assign canonical tenant SKU (Spec 15 §B4)
-            from backend.catalog.sku import assign_sku
+            from services.catalog.app.sku import assign_sku
             assigned_sku = assign_sku(conn, tenant_id, product_id, sku_override=store_sku)
             store_sku = assigned_sku
 

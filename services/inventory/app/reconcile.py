@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 import psycopg2.extras
 
 from cartpilot_common.outbox import emit
-from backend.core.ids import new_id
+from cartpilot_common.ids import new_id
 from services.inventory.app.audit import verify_store_movement_chain
 
 

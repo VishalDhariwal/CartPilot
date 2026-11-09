@@ -3,9 +3,9 @@ import uuid
 import pytest
 import time
 from datetime import datetime, timedelta
-from backend.db import get_db, init_db
-from backend.engine.mandates import create_intent_mandate, create_cart_mandate
-from backend.engine.payment_engine import (
+from cartpilot_common.db import get_db, init_db
+from cartpilot_common.engine.mandates import create_intent_mandate, create_cart_mandate
+from cartpilot_common.engine.payment_engine import (
     execute_payment_mandate,
     CartAlreadyConsumedError,
     CartMandateExpiredError,
@@ -24,8 +24,8 @@ def setup_test_db():
         except Exception:
             pass
     os.environ["CARTPILOT_DB"] = TEST_DB_PATH
-    import backend.db
-    backend.db.DB_PATH = TEST_DB_PATH
+    import cartpilot_common.db as backend_db
+    backend_db.DB_PATH = TEST_DB_PATH
     init_db()
 
     conn = get_db()
@@ -55,7 +55,7 @@ def setup_test_db():
         os.environ["CARTPILOT_DB"] = orig_db
     else:
         os.environ.pop("CARTPILOT_DB", None)
-    backend.db.DB_PATH = os.environ.get("CARTPILOT_DB") or os.path.join(backend.db.BASE_DIR, "cartpilot.db")
+    backend_db.DB_PATH = os.environ.get("CARTPILOT_DB") or os.path.join(backend_db.BASE_DIR, "cartpilot.db")
 
 
 def test_cart_mandate_ttl_and_atomic_consumption():

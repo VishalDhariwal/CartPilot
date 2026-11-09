@@ -14,7 +14,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from backend.engine.llm import generate_structured
+from cartpilot_common.engine.llm import generate_structured
 
 from .metadata import get_column_kind
 from .prompt import ANSWER_SYSTEM_PROMPT, AnswerOutput, ChartHint, ColumnSpec

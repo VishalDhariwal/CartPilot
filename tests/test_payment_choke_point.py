@@ -53,5 +53,5 @@ def test_payment_choke_point_ast_enforcement():
         f"VIOLATION OF PAYMENT CHOKE POINT INVARIANT:\n"
         f"The following unauthorized modules are importing razorpay_client directly:\n"
         + "\n".join(f"  - {v}" for v in violations)
-        + "\nAll payment actions MUST route exclusively through 'backend.engine.payment_engine.execute_payment_mandate'."
+        + "\nAll payment actions MUST route exclusively through 'cartpilot_common.engine.payment_engine.execute_payment_mandate'."
     )

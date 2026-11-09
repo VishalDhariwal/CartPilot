@@ -19,8 +19,8 @@ Verifies:
 import os
 import json
 import pytest
-from backend.db import get_db, init_db
-from backend.agents.buyer_graph import (
+from cartpilot_common.db import get_db, init_db
+from cartpilot_common.agents.buyer_graph import (
     BuyerGraphState,
     run_buyer_journey,
     build_buyer_graph,
@@ -34,8 +34,8 @@ from backend.agents.buyer_graph import (
     node_verify_payment,
     node_handle_recovery
 )
-from backend.engine.mandates import get_cart_state, update_payment_mandate_status
-from backend.mcp_server import buyer_mcp, orchestrate_buyer_journey, cancel_order
+from cartpilot_common.engine.mandates import get_cart_state, update_payment_mandate_status
+from cartpilot_common.mcp_server import buyer_mcp, orchestrate_buyer_journey, cancel_order
 
 
 TEST_DB_PATH = "/tmp/test_buyer_graph.db"
@@ -50,8 +50,8 @@ def setup_test_db():
         except Exception:
             pass
     os.environ["CARTPILOT_DB"] = TEST_DB_PATH
-    import backend.db
-    backend.db.DB_PATH = TEST_DB_PATH
+    import cartpilot_common.db as backend_db
+    backend_db.DB_PATH = TEST_DB_PATH
     init_db()
     conn = get_db()
     cursor = conn.cursor()
@@ -100,7 +100,7 @@ def setup_test_db():
         os.environ["CARTPILOT_DB"] = orig_db
     else:
         os.environ.pop("CARTPILOT_DB", None)
-    backend.db.DB_PATH = os.environ.get("CARTPILOT_DB") or os.path.join(backend.db.BASE_DIR, "cartpilot.db")
+    backend_db.DB_PATH = os.environ.get("CARTPILOT_DB") or os.path.join(backend_db.BASE_DIR, "cartpilot.db")
 
 
 # ─── 1. OVER-BUDGET AUTONOMOUS SELF-CORRECTION TEST ─────────────────────────
@@ -111,7 +111,7 @@ def test_over_budget_cart_automatically_revises():
     Initial selection = Laptop (₹1,700) + Gaming Mouse (₹600) = ₹2,300 (exceeds cap).
     Graph should automatically revise by removing/replacing to fit under ₹2,000.
     """
-    from backend.engine.mandates import create_intent_mandate
+    from cartpilot_common.engine.mandates import create_intent_mandate
     intent = create_intent_mandate(
         raw_request="I need a laptop and mouse under 2000 rupees",
         goal="Laptop and mouse",
@@ -227,7 +227,7 @@ def test_revision_limit_is_strictly_enforced():
         "decision_trace": []
     }
 
-    from backend.agents.buyer_graph import route_after_validate, node_notify_buyer_blocked
+    from cartpilot_common.agents.buyer_graph import route_after_validate, node_notify_buyer_blocked
     next_node = route_after_validate(impossible_state)
     assert next_node == "NOTIFY_BUYER_BLOCKED"
 
@@ -302,7 +302,7 @@ def test_auto_authorized_flow_executes_checkout():
     When buyer explicitly pre-authorizes (auto_authorize=True),
     checkout proceeds and generates real/mock Razorpay order & payment link.
     """
-    from backend.engine.mandates import create_intent_mandate, create_cart_mandate
+    from cartpilot_common.engine.mandates import create_intent_mandate, create_cart_mandate
     intent = create_intent_mandate("Buy laptop", "Buy laptop", 500000)
     items = [{"sku": "TEST_LAPTOP_1", "name": "Budget Laptop 14-inch", "price_paise": 170000, "qty": 1, "category": "electronics"}]
     cart = create_cart_mandate(

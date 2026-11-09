@@ -1,8 +1,8 @@
 import pytest
 import json
-from backend.db import get_db, init_db
-from backend.recommendations.lift_engine import find_cross_sell
-from backend.jobs.seed_synthetic_recsys import seed_synthetic_orders, run_recsys_training_and_validation
+from cartpilot_common.db import get_db, init_db
+from cartpilot_common.recommendations.lift_engine import find_cross_sell
+from cartpilot_common.jobs.seed_synthetic_recsys import seed_synthetic_orders, run_recsys_training_and_validation
 
 
 @pytest.fixture(autouse=True)

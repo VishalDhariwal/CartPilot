@@ -58,7 +58,7 @@ def test_3_in_process_clients_initialized():
 
 
 def test_4_inventory_client_movement_and_events():
-    from backend.core.db import system_transaction
+    from cartpilot_common.db import system_transaction
     from services.core.app.clients.inventory_client import inventory_client
 
     test_key = f"c0_test_{os.urandom(6).hex()}"
@@ -105,7 +105,7 @@ def test_4_inventory_client_movement_and_events():
 
 
 def test_5_activity_emit_outbox():
-    from backend.core.db import system_transaction
+    from cartpilot_common.db import system_transaction
     from cartpilot_common.activity import emit as emit_activity
     from types import SimpleNamespace
 

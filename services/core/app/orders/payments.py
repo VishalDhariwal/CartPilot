@@ -1,8 +1,8 @@
 import logging
 from typing import Any, Dict, Optional
 
-from backend.core.errors import PlatformError
-from backend.integrations import razorpay_client
+from cartpilot_common.errors import PlatformError
+from cartpilot_common.integrations import razorpay_client
 
 logger = logging.getLogger("cartpilot.orders.payments")
 

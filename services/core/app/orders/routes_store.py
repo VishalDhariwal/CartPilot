@@ -3,12 +3,12 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field
 
-from backend.core.activity import log_activity
-from backend.core.auth import StoreContext, require_store_access
-from backend.core.db import transaction
-from backend.core.errors import ConflictError, NotFoundError
+from cartpilot_common.activity import log_activity
+from cartpilot_common.auth import StoreContext, require_store_access
+from cartpilot_common.db import transaction
+from cartpilot_common.errors import ConflictError, NotFoundError
 from services.core.app.orders.service import get_order_details, compute_order_display_id
-from backend.orders.state_machine import ACTOR_STAFF, transition_order
+from services.orders.app.state_machine import ACTOR_STAFF, transition_order
 
 router = APIRouter(prefix="/api/stores/{store_id}/orders", tags=["Store Orders"])
 

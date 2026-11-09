@@ -39,7 +39,7 @@ import psycopg2
 
 from cartpilot_common.db import get_pool, system_transaction, transaction
 from cartpilot_common.errors import ConflictError, NotFoundError, PlatformError
-from backend.core.auth import StoreContext
+from cartpilot_common.auth import StoreContext
 from services.procurement.app.main import app
 from services.procurement.app.service import (
     create_supplier,

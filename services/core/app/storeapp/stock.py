@@ -9,10 +9,10 @@ from fastapi import APIRouter, Depends, Path
 from pydantic import BaseModel, Field
 
 from cartpilot_common.activity import emit as log_activity
-from backend.core.auth import StoreContext, require_store_access
-from backend.core.db import transaction
-from backend.core.errors import ConflictError, NotFoundError
-from backend.core.outbox import emit
+from cartpilot_common.auth import StoreContext, require_store_access
+from cartpilot_common.db import transaction
+from cartpilot_common.errors import ConflictError, NotFoundError
+from cartpilot_common.outbox import emit
 
 router = APIRouter(prefix="/api/stores/{store_id}", tags=["Catalog Bulk Price"])
 

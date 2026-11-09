@@ -13,7 +13,7 @@ import os
 from typing import Any, Dict, List, Optional, Tuple
 
 from cartpilot_common.errors import PlatformError
-from backend.core.ids import new_id
+from cartpilot_common.ids import new_id
 from cartpilot_common.money import rupees_to_paise
 from cartpilot_common.outbox import emit
 from services.catalog.app.sku import assign_sku, validate_sku

@@ -1,7 +1,7 @@
 import pytest
-from backend.db import get_db, init_db
-from backend.engine.mandates import create_intent_mandate, create_cart_mandate
-from backend.engine.payment_engine import execute_payment_mandate, JITInventoryError
+from cartpilot_common.db import get_db, init_db
+from cartpilot_common.engine.mandates import create_intent_mandate, create_cart_mandate
+from cartpilot_common.engine.payment_engine import execute_payment_mandate, JITInventoryError
 
 
 @pytest.fixture(autouse=True)

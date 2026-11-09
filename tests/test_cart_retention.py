@@ -12,8 +12,8 @@ Verifies:
 
 import os
 import pytest
-from backend.db import get_db, init_db
-from backend.agents.buyer_graph import run_buyer_journey
+from cartpilot_common.db import get_db, init_db
+from cartpilot_common.agents.buyer_graph import run_buyer_journey
 
 TEST_DB_PATH = "/tmp/test_cart_retention.db"
 
@@ -27,8 +27,8 @@ def setup_test_db():
         except Exception:
             pass
     os.environ["CARTPILOT_DB"] = TEST_DB_PATH
-    import backend.db
-    backend.db.DB_PATH = TEST_DB_PATH
+    import cartpilot_common.db as backend_db
+    backend_db.DB_PATH = TEST_DB_PATH
     init_db()
     conn = get_db()
     cursor = conn.cursor()

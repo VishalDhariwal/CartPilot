@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from cartpilot_common.activity import emit as log_activity
 from cartpilot_common.db import transaction
-from backend.core.auth import StoreContext, require_store_access
+from cartpilot_common.auth import StoreContext, require_store_access
 from services.procurement.app.config import OUTBOX_SCHEMA
 from services.procurement.app.service import (
     create_purchase_order,

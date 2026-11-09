@@ -15,9 +15,9 @@ from typing import Dict
 
 from .base import is_running, record_heartbeat
 from .config import get_worker_settings
-from backend.workers.reservation_expiry import process_expired_reservations
-from backend.workers.reconcile_job import run_scheduled_reconciliation
-from backend.workers.run import process_scheduled_ops_scans, process_markdown_reversions
+from .reservation_expiry import process_expired_reservations
+from .reconcile_job import run_scheduled_reconciliation
+from .ops_scans import process_scheduled_ops_scans, process_markdown_reversions
 
 logger = logging.getLogger("cartpilot.workers.core")
 
@@ -82,9 +82,9 @@ def run_core_worker_loop() -> None:
         if last_embeddings_time == 0.0 or (now - last_embeddings_time >= settings.embeddings_interval_seconds):
             try:
                 logger.info("Running catalog embeddings precomputation...")
-                from backend.recommendations.embedding_engine import precompute_catalog_embeddings
+                from cartpilot_common.recommendations.embedding_engine import precompute_catalog_embeddings
                 precompute_catalog_embeddings()
-                from backend.recommendations.scalable_engine import train_co_purchase_embeddings
+                from cartpilot_common.recommendations.scalable_engine import train_co_purchase_embeddings
                 train_co_purchase_embeddings(min_orders=50)
                 logger.info("Catalog embeddings precomputation complete")
             except Exception as emb_err:
