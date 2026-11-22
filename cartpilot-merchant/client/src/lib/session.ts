@@ -20,13 +20,13 @@ export interface StaffStore {
 }
 
 export interface StaffSession {
-  token: string;
+  token?: string;
   user: { id: string; name: string; email?: string | null; phone?: string | null; is_platform_admin?: boolean };
   stores: StaffStore[];
 }
 
 export interface CustomerSession {
-  token: string;
+  token?: string;
   customer: {
     id: string;
     phone: string;
@@ -77,8 +77,17 @@ function parse<T>(raw: string | null): T | null {
 
 function write(key: string, value: unknown | null) {
   try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(value));
+    if (value === null) {
+      localStorage.removeItem(key);
+    } else {
+      // Security: Strip raw JWT tokens from localStorage; HttpOnly cookies manage auth credentials.
+      if (typeof value === "object" && value !== null && "token" in value) {
+        const { token, ...safeValue } = value as Record<string, unknown>;
+        localStorage.setItem(key, JSON.stringify(safeValue));
+      } else {
+        localStorage.setItem(key, JSON.stringify(value));
+      }
+    }
   } catch {}
   notify();
 }

@@ -29,6 +29,7 @@ from cartpilot_common.context import (
     clear_request_context,
 )
 from cartpilot_common.tracing import init_tracing
+from cartpilot_common.csrf import CSRFOriginValidationMiddleware
 
 from .config import get_settings
 from .auth import get_db_connection
@@ -48,6 +49,7 @@ app = FastAPI(
 )
 
 app.add_exception_handler(PlatformError, platform_error_handler)
+app.add_middleware(CSRFOriginValidationMiddleware)
 
 
 @app.middleware("http")

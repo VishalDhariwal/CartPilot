@@ -4,7 +4,7 @@ import logging
 from typing import Any, Dict, List, Optional, Set
 import bcrypt
 import jwt
-from fastapi import Depends, Header, HTTPException, Path, Security
+from fastapi import Depends, Header, HTTPException, Path, Request, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
@@ -142,15 +142,47 @@ def set_sms_sender(sender: SmsSender) -> None:
 # FastAPI Auth Dependencies
 # ---------------------------------------------------------------------------
 
-def get_token_from_credentials(
+COOKIE_STAFF_TOKEN = "cp_staff_token"
+COOKIE_CUSTOMER_TOKEN = "cp_customer_token"
+
+
+def get_staff_token(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Security(security_bearer),
 ) -> str:
-    if not credentials or not credentials.credentials:
-        raise UnauthorizedError("Missing authorization bearer token", code="MISSING_TOKEN")
-    return credentials.credentials
+    cookie_token = request.cookies.get(COOKIE_STAFF_TOKEN)
+    if cookie_token:
+        return cookie_token
+    if credentials and credentials.credentials:
+        return credentials.credentials
+    raise UnauthorizedError("Missing staff authorization token", code="MISSING_TOKEN")
 
 
-def current_staff(token: str = Depends(get_token_from_credentials)) -> StaffContext:
+def get_customer_token(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(security_bearer),
+) -> str:
+    cookie_token = request.cookies.get(COOKIE_CUSTOMER_TOKEN)
+    if cookie_token:
+        return cookie_token
+    if credentials and credentials.credentials:
+        return credentials.credentials
+    raise UnauthorizedError("Missing customer authorization token", code="MISSING_TOKEN")
+
+
+def get_token_from_credentials(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(security_bearer),
+) -> str:
+    cookie_token = request.cookies.get(COOKIE_STAFF_TOKEN) or request.cookies.get(COOKIE_CUSTOMER_TOKEN)
+    if cookie_token:
+        return cookie_token
+    if credentials and credentials.credentials:
+        return credentials.credentials
+    raise UnauthorizedError("Missing authorization bearer token", code="MISSING_TOKEN")
+
+
+def current_staff(token: str = Depends(get_staff_token)) -> StaffContext:
     """
     FastAPI dependency: authenticates staff/owner users.
     Loads active memberships per request for instant revocation check.
@@ -206,7 +238,7 @@ def current_staff(token: str = Depends(get_token_from_credentials)) -> StaffCont
     )
 
 
-def current_customer(token: str = Depends(get_token_from_credentials)) -> CustomerContext:
+def current_customer(token: str = Depends(get_customer_token)) -> CustomerContext:
     """
     FastAPI dependency: authenticates customer users via phone OTP JWT.
     """

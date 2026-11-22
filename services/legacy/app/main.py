@@ -49,6 +49,7 @@ from services.storeops.app.storeapp.export import router as storeapp_export_rout
 from services.storeops.app.storeapp.ledger import router as storeapp_ledger_router
 from services.identity.app.routes_internal import router as internal_auth_router
 from cartpilot_common.ratelimit import RateLimitMiddleware
+from cartpilot_common.csrf import CSRFOriginValidationMiddleware
 
 # Deployable service identifier (Spec 16 §11 Phase 3): identity | core | market | copilot | legacy | monolith
 CP_SERVICE = os.getenv("CP_SERVICE", "monolith").lower().strip()
@@ -73,13 +74,20 @@ if sentry_dsn:
 
 app = FastAPI(title="CartPilot API")
 
+cors_origins_list = [
+    "http://localhost:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:3000",
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=cors_origins_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(CSRFOriginValidationMiddleware)
 app.add_middleware(RateLimitMiddleware)
 
 import time
