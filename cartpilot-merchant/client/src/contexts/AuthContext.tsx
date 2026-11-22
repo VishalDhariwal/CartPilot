@@ -64,27 +64,32 @@ export function useAuth() {
 
   const loginCustomer = useCallback(async (phone: string, password?: string, name?: string) => {
     const res: any = await platformApi.customerLogin({ phone, password: password || "123456", name });
-    if (!res?.token || !res?.customer) throw new Error("Sign-in failed. Please check your credentials.");
-    setCustomerSession({ token: res.token, customer: res.customer });
+    if (!res?.customer) throw new Error("Sign-in failed. Please check your credentials.");
+    setCustomerSession({ customer: res.customer });
     return res.customer;
   }, []);
 
   const requestOtp = useCallback(async (phone: string) => {
     const res: any = await platformApi.requestOtp(phone);
-    if (res?.token && res?.customer) {
-      setCustomerSession({ token: res.token, customer: res.customer });
+    if (res?.customer) {
+      setCustomerSession({ customer: res.customer });
     }
     return res;
   }, []);
 
   const verifyOtp = useCallback(async (phone: string, code: string) => {
     const res: any = await platformApi.verifyOtp(phone, code);
-    if (!res?.token || !res?.customer) throw new Error("Sign-in failed. Request a new code and try again.");
-    setCustomerSession({ token: res.token, customer: res.customer });
+    if (!res?.customer) throw new Error("Sign-in failed. Request a new code and try again.");
+    setCustomerSession({ customer: res.customer });
     return res.customer;
   }, []);
 
-  const logout = useCallback(() => setCustomerSession(null), []);
+  const logout = useCallback(async () => {
+    try {
+      await platformApi.customerLogout();
+    } catch {}
+    setCustomerSession(null);
+  }, []);
 
   return {
     user,
@@ -107,12 +112,7 @@ export function hasRole(role: StoreRole | undefined, minimum: StoreRole): boolea
   return !!role && ROLE_RANK[role] >= ROLE_RANK[minimum];
 }
 
-async function loadStaffSession(token: string): Promise<StaffSession> {
-  // New sign-in: store the token first so /api/auth/me is sent with it, then fill in the profile.
-  // Refresh of an existing sign-in: keep the current profile visible while reloading.
-  if (getStaffSession()?.token !== token) {
-    setStaffSession({ token, user: { id: "", name: "" }, stores: [] });
-  }
+async function loadStaffSession(): Promise<StaffSession> {
   let me: any;
   try {
     me = await platformApi.getMe();
@@ -125,7 +125,6 @@ async function loadStaffSession(token: string): Promise<StaffSession> {
     throw new Error("This account can't manage stores.");
   }
   const session: StaffSession = {
-    token,
     user: me.user,
     stores: (me.stores || []) as StaffStore[],
   };
@@ -138,26 +137,27 @@ export function useStaffAuth() {
   const session = useMemo(() => parseSession<StaffSession>(raw), [raw]);
 
   const login = useCallback(async (email: string, password: string) => {
-    const res: any = await platformApi.login({ email, password });
-    return loadStaffSession(res.token);
+    await platformApi.login({ email, password });
+    return loadStaffSession();
   }, []);
 
   const signup = useCallback(
     async (data: { name: string; email: string; password: string; phone?: string; business_name: string; gstin?: string }) => {
-      const res: any = await platformApi.signup(data);
-      return loadStaffSession(res.token);
+      await platformApi.signup(data);
+      return loadStaffSession();
     },
     []
   );
 
   /** Re-reads the person's stores and roles (after creating a store, or when access may have changed). */
   const refresh = useCallback(async () => {
-    const current = getStaffSession();
-    if (!current?.token) return null;
-    return loadStaffSession(current.token);
+    return loadStaffSession();
   }, []);
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    try {
+      await platformApi.logout();
+    } catch {}
     setStaffSession(null);
     setActiveStoreId("");
   }, []);
@@ -165,7 +165,7 @@ export function useStaffAuth() {
   return {
     staff: session?.user ?? null,
     stores: session?.stores ?? [],
-    isAuthenticated: !!session?.token,
+    isAuthenticated: !!session?.user?.id,
     login,
     signup,
     refresh,

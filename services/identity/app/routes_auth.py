@@ -3,7 +3,7 @@ import hashlib
 import random
 import secrets
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, EmailStr, Field
 
 from cartpilot_common.errors import ConflictError, ForbiddenError, NotFoundError, PlatformError, UnauthorizedError
@@ -24,6 +24,47 @@ from .auth import (
 from .config import get_settings
 
 router = APIRouter(prefix="/api/auth", tags=["Platform Authentication"])
+
+COOKIE_STAFF_TOKEN = "cp_staff_token"
+COOKIE_CUSTOMER_TOKEN = "cp_customer_token"
+
+
+def set_staff_cookie(response: Response, token: str) -> None:
+    settings = get_settings()
+    is_prod = getattr(settings, "is_production", False)
+    max_age = int(getattr(settings, "access_token_expire_minutes", 60 * 24 * 7)) * 60
+    response.set_cookie(
+        key=COOKIE_STAFF_TOKEN,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=is_prod,
+        path="/",
+        max_age=max_age,
+    )
+
+
+def clear_staff_cookie(response: Response) -> None:
+    response.delete_cookie(key=COOKIE_STAFF_TOKEN, path="/")
+
+
+def set_customer_cookie(response: Response, token: str) -> None:
+    settings = get_settings()
+    is_prod = getattr(settings, "is_production", False)
+    max_age = int(getattr(settings, "access_token_expire_minutes", 60 * 24 * 7)) * 60
+    response.set_cookie(
+        key=COOKIE_CUSTOMER_TOKEN,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=is_prod,
+        path="/",
+        max_age=max_age,
+    )
+
+
+def clear_customer_cookie(response: Response) -> None:
+    response.delete_cookie(key=COOKIE_CUSTOMER_TOKEN, path="/")
 
 
 # ---------------------------------------------------------------------------
@@ -78,7 +119,7 @@ class ChangePasswordRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 @router.post("/signup", response_model=AuthTokenResponse)
-def staff_signup(req: StaffSignupRequest):
+def staff_signup(req: StaffSignupRequest, response: Response):
     """
     Staff and Business Owner signup.
     Creates user, tenant, and an owner membership in a single atomic transaction.
@@ -114,6 +155,7 @@ def staff_signup(req: StaffSignupRequest):
         conn.commit()
 
     token = create_access_token(subject=user_id, kind="staff")
+    set_staff_cookie(response, token)
     return AuthTokenResponse(
         token=token,
         user=dict(user_row),
@@ -122,7 +164,7 @@ def staff_signup(req: StaffSignupRequest):
 
 
 @router.post("/login", response_model=AuthTokenResponse)
-def staff_login(req: StaffLoginRequest):
+def staff_login(req: StaffLoginRequest, response: Response):
     """
     Staff / Owner login with email and password.
     Returns staff JWT token.
@@ -151,6 +193,7 @@ def staff_login(req: StaffLoginRequest):
         raise UnauthorizedError("Invalid email or password", code="INVALID_CREDENTIALS")
 
     token = create_access_token(subject=user["id"], kind="staff", token_version=user["token_version"])
+    set_staff_cookie(response, token)
     user_info = {
         "id": user["id"],
         "email": user["email"],
@@ -163,7 +206,7 @@ def staff_login(req: StaffLoginRequest):
 
 
 @router.post("/change-password")
-def change_password(req: ChangePasswordRequest, staff: StaffContext = Depends(current_staff)):
+def change_password(req: ChangePasswordRequest, response: Response, staff: StaffContext = Depends(current_staff)):
     """
     Updates staff password and increments token_version to invalidate other sessions.
     """
@@ -188,11 +231,42 @@ def change_password(req: ChangePasswordRequest, staff: StaffContext = Depends(cu
         conn.commit()
 
     token = create_access_token(subject=staff.user_id, kind="staff", token_version=new_tv)
+    set_staff_cookie(response, token)
     return {"message": "Password changed successfully", "token": token}
 
 
+@router.post("/logout")
+def logout_staff(response: Response):
+    """
+    Clears the HttpOnly staff session cookie.
+    """
+    clear_staff_cookie(response)
+    return {"message": "Logged out successfully"}
+
+
+@router.post("/customer/logout")
+def logout_customer(response: Response):
+    """
+    Clears the HttpOnly customer session cookie.
+    """
+    clear_customer_cookie(response)
+    return {"message": "Customer logged out successfully"}
+
+
 @router.post("/logout-all")
-def logout_all_sessions(staff: StaffContext = Depends(current_staff)):
+def logout_all_sessions(response: Response, staff: StaffContext = Depends(current_staff)):
+    """
+    Increments user token_version, invalidating all outstanding JWT tokens and clearing cookie.
+    """
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE identity.users SET token_version = token_version + 1, updated_at = now() WHERE id = %s;",
+                (staff.user_id,),
+            )
+        conn.commit()
+    clear_staff_cookie(response)
+    return {"message": "All sessions terminated successfully"}
     """
     Increments user token_version, invalidating all outstanding JWT tokens.
     """
@@ -207,7 +281,7 @@ def logout_all_sessions(staff: StaffContext = Depends(current_staff)):
 
 
 @router.post("/otp/request")
-def request_otp(req: OtpRequest):
+def request_otp(req: OtpRequest, response: Response):
     """
     Generates and records phone OTP code for shopper login.
     When bypass_customer_otp or dev_otp_mode is enabled, also verifies and issues
@@ -255,6 +329,7 @@ def request_otp(req: OtpRequest):
 
     if customer:
         token = create_access_token(subject=customer["id"], kind="customer")
+        set_customer_cookie(response, token)
 
     return {
         "message": "OTP verified automatically (bypass active)" if (settings.bypass_customer_otp or settings.dev_otp_mode) else "OTP sent successfully",
@@ -265,7 +340,7 @@ def request_otp(req: OtpRequest):
 
 
 @router.post("/otp/verify", response_model=AuthTokenResponse)
-def verify_otp(req: OtpVerifyRequest):
+def verify_otp(req: OtpVerifyRequest, response: Response):
     """
     Verifies phone OTP and returns customer JWT token.
     If bypass_customer_otp or dev_otp_mode is active, any code is accepted.
@@ -311,11 +386,12 @@ def verify_otp(req: OtpVerifyRequest):
         conn.commit()
 
     token = create_access_token(subject=customer["id"], kind="customer")
+    set_customer_cookie(response, token)
     return AuthTokenResponse(token=token, customer=dict(customer))
 
 
 @router.post("/customer/login", response_model=AuthTokenResponse)
-def customer_login(req: CustomerLoginRequest):
+def customer_login(req: CustomerLoginRequest, response: Response):
     """
     Direct buyer login with Mobile Number (ID) and Password.
     If buyer exists and has password, validates password.
@@ -381,6 +457,7 @@ def customer_login(req: CustomerLoginRequest):
         "default_address": customer.get("default_address"),
     }
     token = create_access_token(subject=customer["id"], kind="customer")
+    set_customer_cookie(response, token)
     return AuthTokenResponse(token=token, customer=customer_info)
 
 

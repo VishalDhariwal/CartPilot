@@ -5,7 +5,7 @@ import bcrypt
 import jwt
 import psycopg2
 import psycopg2.extras
-from fastapi import Depends, Header, HTTPException, Path
+from fastapi import Depends, Header, HTTPException, Path, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from cartpilot_common.errors import ForbiddenError, NotFoundError, UnauthorizedError
@@ -79,10 +79,44 @@ def decode_access_token(token: str) -> Dict[str, Any]:
         raise UnauthorizedError("Invalid authentication token", code="INVALID_TOKEN")
 
 
-def get_token_from_credentials(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme)) -> str:
-    if not credentials or not credentials.credentials:
-        raise UnauthorizedError("Authorization header missing or invalid", code="MISSING_TOKEN")
-    return credentials.credentials
+COOKIE_STAFF_TOKEN = "cp_staff_token"
+COOKIE_CUSTOMER_TOKEN = "cp_customer_token"
+
+
+def get_staff_token(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
+) -> str:
+    cookie_token = request.cookies.get(COOKIE_STAFF_TOKEN)
+    if cookie_token:
+        return cookie_token
+    if credentials and credentials.credentials:
+        return credentials.credentials
+    raise UnauthorizedError("Missing staff authorization token", code="MISSING_TOKEN")
+
+
+def get_customer_token(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
+) -> str:
+    cookie_token = request.cookies.get(COOKIE_CUSTOMER_TOKEN)
+    if cookie_token:
+        return cookie_token
+    if credentials and credentials.credentials:
+        return credentials.credentials
+    raise UnauthorizedError("Missing customer authorization token", code="MISSING_TOKEN")
+
+
+def get_token_from_credentials(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
+) -> str:
+    cookie_token = request.cookies.get(COOKIE_STAFF_TOKEN) or request.cookies.get(COOKIE_CUSTOMER_TOKEN)
+    if cookie_token:
+        return cookie_token
+    if credentials and credentials.credentials:
+        return credentials.credentials
+    raise UnauthorizedError("Authorization header missing or invalid", code="MISSING_TOKEN")
 
 
 def get_db_connection():
@@ -90,7 +124,7 @@ def get_db_connection():
     return psycopg2.connect(settings.database_url, cursor_factory=psycopg2.extras.RealDictCursor)
 
 
-def current_staff(token: str = Depends(get_token_from_credentials)) -> StaffContext:
+def current_staff(token: str = Depends(get_staff_token)) -> StaffContext:
     payload = decode_access_token(token)
     if payload.get("kind") != "staff":
         raise UnauthorizedError("Invalid token type for staff endpoint", code="INVALID_TOKEN_TYPE")
@@ -142,7 +176,7 @@ def current_staff(token: str = Depends(get_token_from_credentials)) -> StaffCont
     )
 
 
-def current_customer(token: str = Depends(get_token_from_credentials)) -> CustomerContext:
+def current_customer(token: str = Depends(get_customer_token)) -> CustomerContext:
     payload = decode_access_token(token)
     if payload.get("kind") != "customer":
         raise UnauthorizedError("Invalid token type for customer endpoint", code="INVALID_TOKEN_TYPE")

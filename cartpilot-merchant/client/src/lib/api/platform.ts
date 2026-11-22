@@ -64,13 +64,18 @@ export async function apiRequest<T = any>(
     headers.set("Content-Type", "application/json");
   }
 
+  if (!headers.has("X-Requested-With")) {
+    headers.set("X-Requested-With", "XMLHttpRequest");
+  }
+
   const response = await fetch(path, {
     ...fetchOptions,
+    credentials: fetchOptions.credentials ?? "include",
     headers,
   });
 
   // Expired or revoked sign-in: drop only the session that was used, so the user is asked to log in again.
-  if (response.status === 401 && token) {
+  if (response.status === 401) {
     if (scope === "staff") setStaffSession(null);
     if (scope === "customer") setCustomerSession(null);
   }
@@ -136,6 +141,12 @@ export const platformApi = {
   },
   async getCustomerMe() {
     return apiRequest("/api/auth/me", { auth: "customer" });
+  },
+  async logout() {
+    return apiRequest("/api/auth/logout", { method: "POST", auth: "staff" });
+  },
+  async customerLogout() {
+    return apiRequest("/api/auth/customer/logout", { method: "POST", auth: "customer" });
   },
   async customerLogin(data: { phone: string; password?: string; name?: string }) {
     return apiRequest("/api/auth/customer/login", { method: "POST", body: JSON.stringify(data) });
