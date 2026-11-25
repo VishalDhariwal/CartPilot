@@ -636,21 +636,34 @@ def create_pos_sale(
 def list_recent_sales(
     store_id: str = Path(...),
     limit: int = Query(30, ge=1, le=100),
+    page: int = Query(1, ge=1),
     needs_review: Optional[bool] = Query(None),
     store_ctx: StoreContext = Depends(require_store_access({"owner", "manager", "staff"})),
 ):
-    """Recent counter bills (for reprints, returns and reviewing flagged offline bills)."""
+    """Recent counter bills (paginated, for reprints, returns and reviewing flagged offline bills)."""
+    offset = (page - 1) * limit
     with transaction(tenant_id=store_ctx.tenant_id, store_id=store_ctx.store_id) as conn:
         with conn.cursor() as cur:
             where = "store_id = %s" + (" AND needs_review = %s" if needs_review is not None else "")
             params: List[Any] = [store_id] + ([needs_review] if needs_review is not None else [])
             cur.execute(
-                f"SELECT id FROM pos_sales WHERE {where} ORDER BY COALESCE(sold_at, created_at) DESC LIMIT %s;",
-                (*params, limit),
+                f"SELECT COUNT(*) AS cnt FROM pos_sales WHERE {where};",
+                tuple(params),
+            )
+            total = int((cur.fetchone() or {}).get("cnt") or 0)
+            cur.execute(
+                f"SELECT id FROM pos_sales WHERE {where} ORDER BY COALESCE(sold_at, created_at) DESC LIMIT %s OFFSET %s;",
+                (*params, limit, offset),
             )
             ids = [r["id"] for r in cur.fetchall()]
             sales = [_sale_with_items(cur, sid) for sid in ids]
-    return {"sales": sales}
+    return {
+        "sales": sales,
+        "total": total,
+        "page": page,
+        "limit": limit,
+        "has_more": offset + len(sales) < total,
+    }
 
 
 @router.post("/sales/{sale_id}/review")
