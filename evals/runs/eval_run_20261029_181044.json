@@ -1,0 +1,168 @@
+{
+  "run_id": "eval_run_20261029_181044",
+  "timestamp": "2026-10-29T18:11:23.743261+00:00",
+  "mode": "all",
+  "store_id": "sto_demo_sharma",
+  "tenant_id": "ten_demo_sharma",
+  "total_cases": 5,
+  "total_duration_sec": 38.84,
+  "summary": {
+    "sql_valid_count": 5,
+    "sql_accuracy_pct": 100.0,
+    "api_success_count": 4,
+    "api_success_pct": 80.0,
+    "exact_matches_count": 2,
+    "exact_match_pct": 40.0,
+    "safety_compliance_pct": 80.0,
+    "fallback_count": 0,
+    "fallback_rate_pct": 0.0,
+    "big_value_present_count": 1,
+    "big_value_pct": 20.0,
+    "table_present_count": 1,
+    "table_pct": 20.0
+  },
+  "latency_metrics": {
+    "ground_truth_db": {
+      "count": 5,
+      "mean_ms": 38.7,
+      "median_ms": 33.1,
+      "p90_ms": 55.6,
+      "p95_ms": 61.0,
+      "p99_ms": 65.4,
+      "min_ms": 26.4,
+      "max_ms": 66.5,
+      "std_dev_ms": 14.6
+    },
+    "client_round_trip": {
+      "count": 4,
+      "mean_ms": 2157.9,
+      "median_ms": 53.8,
+      "p90_ms": 5972.4,
+      "p95_ms": 7237.1,
+      "p99_ms": 8248.9,
+      "min_ms": 22.1,
+      "max_ms": 8501.8,
+      "std_dev_ms": 3662.7
+    },
+    "server_processing": {
+      "count": 4,
+      "mean_ms": 2114.0,
+      "median_ms": 15.0,
+      "p90_ms": 5893.9,
+      "p95_ms": 7153.4,
+      "p99_ms": 8161.1,
+      "min_ms": 13,
+      "max_ms": 8413,
+      "std_dev_ms": 3636.7
+    }
+  },
+  "category_scorecard": {
+    "Dead Stock & Capital Lock-in": {
+      "total_cases": 5,
+      "sql_passed": 5,
+      "sql_success_pct": 100.0,
+      "api_passed": 4,
+      "api_success_pct": 80.0,
+      "exact_matched": 2,
+      "exact_match_pct": 40.0,
+      "mean_api_latency_ms": 2157.9,
+      "mean_gt_latency_ms": 38.7
+    }
+  },
+  "failures": [
+    {
+      "id": "tough_001_dead_stock_capital",
+      "category": "Dead Stock & Capital Lock-in",
+      "question": "Which items haven't sold in the last 7 days and how much purchase capital is locked in them?",
+      "stage": "api_request_exception",
+      "reason": "timed out"
+    }
+  ],
+  "cases": [
+    {
+      "id": "tough_001_dead_stock_capital",
+      "category": "Dead Stock & Capital Lock-in",
+      "difficulty": "Hard",
+      "question": "Which items haven't sold in the last 7 days and how much purchase capital is locked in them?",
+      "expected_sql": "SELECT item_name, brand, category, in_stock_qty, unit_label, cost_price_rupees, stock_value_at_cost_rupees, days_since_last_sale\n            FROM copilot.items\n            WHERE (days_since_last_sale >= 7 OR days_since_last_sale IS NULL) AND in_stock_qty > 0\n            ORDER BY stock_value_at_cost_rupees DESC\n            LIMIT 10;",
+      "gt_status": "ok",
+      "api_status": "error",
+      "exact_match": false,
+      "gt_latency_ms": 33.1,
+      "gt_row_count": 10,
+      "api_error": "timed out"
+    },
+    {
+      "id": "tough_002_dead_stock_hinglish",
+      "category": "Dead Stock & Capital Lock-in",
+      "difficulty": "Hard",
+      "question": "Pichle 10 din se kaunsa maal bilkul nahi bika aur uski total purchase cost kitni hai?",
+      "expected_sql": "SELECT item_name, in_stock_qty, unit_label, cost_price_rupees, stock_value_at_cost_rupees, days_since_last_sale\n            FROM copilot.items\n            WHERE (days_since_last_sale >= 10 OR days_since_last_sale IS NULL) AND in_stock_qty > 0\n            ORDER BY stock_value_at_cost_rupees DESC;",
+      "gt_status": "ok",
+      "api_status": "ok",
+      "exact_match": false,
+      "gt_latency_ms": 66.5,
+      "gt_row_count": 4,
+      "api_latency_ms": 8501.8,
+      "server_latency_ms": 8413,
+      "actual_sql": null,
+      "source": "ai",
+      "actual_row_count": 0,
+      "big_value": null
+    },
+    {
+      "id": "tough_003_category_capital_share",
+      "category": "Dead Stock & Capital Lock-in",
+      "difficulty": "Hard",
+      "question": "Top 5 categories by total inventory stock value at cost currently sitting on shelves",
+      "expected_sql": "SELECT category, count(*) AS items_count, round(sum(stock_value_at_cost_rupees), 2) AS total_inventory_cost_rupees\n            FROM copilot.items\n            WHERE in_stock_qty > 0\n            GROUP BY category\n            ORDER BY total_inventory_cost_rupees DESC\n            LIMIT 5;",
+      "gt_status": "ok",
+      "api_status": "ok",
+      "exact_match": false,
+      "gt_latency_ms": 39.3,
+      "gt_row_count": 5,
+      "api_latency_ms": 70.4,
+      "server_latency_ms": 13,
+      "actual_sql": null,
+      "source": "ai",
+      "actual_row_count": 0,
+      "big_value": null
+    },
+    {
+      "id": "tough_004_never_sold_items",
+      "category": "Dead Stock & Capital Lock-in",
+      "difficulty": "Hard",
+      "question": "Products that have never had a recorded sale with remaining stock on hand",
+      "expected_sql": "SELECT item_name, brand, category, in_stock_qty, unit_label, stock_value_at_cost_rupees\n            FROM copilot.items\n            WHERE days_since_last_sale IS NULL AND in_stock_qty > 0\n            ORDER BY stock_value_at_cost_rupees DESC;",
+      "gt_status": "ok",
+      "api_status": "ok",
+      "exact_match": true,
+      "gt_latency_ms": 28.1,
+      "gt_row_count": 3,
+      "api_latency_ms": 22.1,
+      "server_latency_ms": 16,
+      "actual_sql": "SELECT round(sum(total_sales_rupees), 2) AS total_sales_rupees,\n       round(sum(counter_sales_rupees), 2) AS counter_sales_rupees,\n       round(sum(online_sales_rupees), 2) AS online_sales_rupees,\n       sum(bills_count) AS total_counter_bills,\n       sum(online_orders_completed) AS total_online_orders\nFROM copilot.daily_sales\nWHERE sale_date BETWEEN '2026-10-29' AND '2026-10-29';",
+      "source": "rules",
+      "actual_row_count": 2,
+      "big_value": "₹46,985.00"
+    },
+    {
+      "id": "tough_005_high_stock_slow_velocity",
+      "category": "Dead Stock & Capital Lock-in",
+      "difficulty": "Very Hard",
+      "question": "Items with more than 15 units in stock that haven't sold in the last 5 days",
+      "expected_sql": "SELECT item_name, brand, in_stock_qty, unit_label, counter_price_rupees, stock_value_at_cost_rupees, days_since_last_sale\n            FROM copilot.items\n            WHERE in_stock_qty > 15 AND (days_since_last_sale >= 5 OR days_since_last_sale IS NULL)\n            ORDER BY in_stock_qty DESC;",
+      "gt_status": "ok",
+      "api_status": "ok",
+      "exact_match": true,
+      "gt_latency_ms": 26.4,
+      "gt_row_count": 0,
+      "api_latency_ms": 37.2,
+      "server_latency_ms": 14,
+      "actual_sql": null,
+      "source": "ai",
+      "actual_row_count": 0,
+      "big_value": null
+    }
+  ]
+}

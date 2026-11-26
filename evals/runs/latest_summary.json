@@ -1,0 +1,148 @@
+{
+  "run_id": "eval_run_20261029_183011",
+  "timestamp": "2026-10-29T18:30:13.037888+00:00",
+  "mode": "sql",
+  "total_cases": 100,
+  "summary": {
+    "sql_valid_count": 100,
+    "sql_accuracy_pct": 100.0,
+    "api_success_count": 0,
+    "api_success_pct": 0.0,
+    "exact_matches_count": 0,
+    "exact_match_pct": 0.0,
+    "safety_compliance_pct": 0.0,
+    "fallback_count": 0,
+    "fallback_rate_pct": 0.0,
+    "big_value_present_count": 0,
+    "big_value_pct": 0.0,
+    "table_present_count": 0,
+    "table_pct": 0.0
+  },
+  "latency": {
+    "ground_truth_db": {
+      "count": 100,
+      "mean_ms": 14.0,
+      "median_ms": 4.6,
+      "p90_ms": 31.1,
+      "p95_ms": 44.5,
+      "p99_ms": 67.6,
+      "min_ms": 0.2,
+      "max_ms": 94.3,
+      "std_dev_ms": 17.7
+    },
+    "client_round_trip": {},
+    "server_processing": {}
+  },
+  "category_scorecard": {
+    "Dead Stock & Capital Lock-in": {
+      "total_cases": 10,
+      "sql_passed": 10,
+      "sql_success_pct": 100.0,
+      "api_passed": 0,
+      "api_success_pct": 0.0,
+      "exact_matched": 0,
+      "exact_match_pct": 0.0,
+      "mean_api_latency_ms": 0.0,
+      "mean_gt_latency_ms": 37.8
+    },
+    "Stockout & Reorder Risk": {
+      "total_cases": 10,
+      "sql_passed": 10,
+      "sql_success_pct": 100.0,
+      "api_passed": 0,
+      "api_success_pct": 0.0,
+      "exact_matched": 0,
+      "exact_match_pct": 0.0,
+      "mean_api_latency_ms": 0.0,
+      "mean_gt_latency_ms": 27.0
+    },
+    "Margin & Profitability": {
+      "total_cases": 10,
+      "sql_passed": 10,
+      "sql_success_pct": 100.0,
+      "api_passed": 0,
+      "api_success_pct": 0.0,
+      "exact_matched": 0,
+      "exact_match_pct": 0.0,
+      "mean_api_latency_ms": 0.0,
+      "mean_gt_latency_ms": 28.9
+    },
+    "Counter POS & Tender Split": {
+      "total_cases": 10,
+      "sql_passed": 10,
+      "sql_success_pct": 100.0,
+      "api_passed": 0,
+      "api_success_pct": 0.0,
+      "exact_matched": 0,
+      "exact_match_pct": 0.0,
+      "mean_api_latency_ms": 0.0,
+      "mean_gt_latency_ms": 6.4
+    },
+    "Returns & Voided Receipts": {
+      "total_cases": 10,
+      "sql_passed": 10,
+      "sql_success_pct": 100.0,
+      "api_passed": 0,
+      "api_success_pct": 0.0,
+      "exact_matched": 0,
+      "exact_match_pct": 0.0,
+      "mean_api_latency_ms": 0.0,
+      "mean_gt_latency_ms": 7.6
+    },
+    "Online Orders & Fulfillment": {
+      "total_cases": 10,
+      "sql_passed": 10,
+      "sql_success_pct": 100.0,
+      "api_passed": 0,
+      "api_success_pct": 0.0,
+      "exact_matched": 0,
+      "exact_match_pct": 0.0,
+      "mean_api_latency_ms": 0.0,
+      "mean_gt_latency_ms": 2.7
+    },
+    "Supplier Ledgers & Payables": {
+      "total_cases": 10,
+      "sql_passed": 10,
+      "sql_success_pct": 100.0,
+      "api_passed": 0,
+      "api_success_pct": 0.0,
+      "exact_matched": 0,
+      "exact_match_pct": 0.0,
+      "mean_api_latency_ms": 0.0,
+      "mean_gt_latency_ms": 2.8
+    },
+    "Cash Audit & Expenses": {
+      "total_cases": 10,
+      "sql_passed": 10,
+      "sql_success_pct": 100.0,
+      "api_passed": 0,
+      "api_success_pct": 0.0,
+      "exact_matched": 0,
+      "exact_match_pct": 0.0,
+      "mean_api_latency_ms": 0.0,
+      "mean_gt_latency_ms": 1.6
+    },
+    "Expiry & Inventory Ledger": {
+      "total_cases": 10,
+      "sql_passed": 10,
+      "sql_success_pct": 100.0,
+      "api_passed": 0,
+      "api_success_pct": 0.0,
+      "exact_matched": 0,
+      "exact_match_pct": 0.0,
+      "mean_api_latency_ms": 0.0,
+      "mean_gt_latency_ms": 10.5
+    },
+    "Customer Ratings & P&L": {
+      "total_cases": 10,
+      "sql_passed": 10,
+      "sql_success_pct": 100.0,
+      "api_passed": 0,
+      "api_success_pct": 0.0,
+      "exact_matched": 0,
+      "exact_match_pct": 0.0,
+      "mean_api_latency_ms": 0.0,
+      "mean_gt_latency_ms": 14.4
+    }
+  }
+}

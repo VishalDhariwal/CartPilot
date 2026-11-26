@@ -1,0 +1,114 @@
+{
+  "run_id": "eval_run_20261029_182732",
+  "timestamp": "2026-10-29T18:28:34.432160+00:00",
+  "mode": "api",
+  "store_id": "sto_demo_sharma",
+  "tenant_id": "ten_demo_sharma",
+  "total_cases": 2,
+  "total_duration_sec": 61.65,
+  "summary": {
+    "sql_valid_count": 2,
+    "sql_accuracy_pct": 100.0,
+    "api_success_count": 1,
+    "api_success_pct": 50.0,
+    "exact_matches_count": 0,
+    "exact_match_pct": 0.0,
+    "safety_compliance_pct": 50.0,
+    "fallback_count": 0,
+    "fallback_rate_pct": 0.0,
+    "big_value_present_count": 0,
+    "big_value_pct": 0.0,
+    "table_present_count": 1,
+    "table_pct": 50.0
+  },
+  "latency_metrics": {
+    "ground_truth_db": {
+      "count": 2,
+      "mean_ms": 42.4,
+      "median_ms": 42.4,
+      "p90_ms": 49.8,
+      "p95_ms": 50.8,
+      "p99_ms": 51.5,
+      "min_ms": 33.0,
+      "max_ms": 51.7,
+      "std_dev_ms": 9.3
+    },
+    "client_round_trip": {
+      "count": 1,
+      "mean_ms": 26472.2,
+      "median_ms": 26472.2,
+      "p90_ms": 26472.2,
+      "p95_ms": 26472.2,
+      "p99_ms": 26472.2,
+      "min_ms": 26472.2,
+      "max_ms": 26472.2,
+      "std_dev_ms": 0.0
+    },
+    "server_processing": {
+      "count": 1,
+      "mean_ms": 26446.0,
+      "median_ms": 26446.0,
+      "p90_ms": 26446.0,
+      "p95_ms": 26446.0,
+      "p99_ms": 26446.0,
+      "min_ms": 26446,
+      "max_ms": 26446,
+      "std_dev_ms": 0.0
+    }
+  },
+  "category_scorecard": {
+    "Dead Stock & Capital Lock-in": {
+      "total_cases": 2,
+      "sql_passed": 2,
+      "sql_success_pct": 100.0,
+      "api_passed": 1,
+      "api_success_pct": 50.0,
+      "exact_matched": 0,
+      "exact_match_pct": 0.0,
+      "mean_api_latency_ms": 26472.2,
+      "mean_gt_latency_ms": 42.4
+    }
+  },
+  "failures": [
+    {
+      "id": "tough_001_dead_stock_capital",
+      "category": "Dead Stock & Capital Lock-in",
+      "question": "Which items haven't sold in the last 7 days and how much purchase capital is locked in them?",
+      "stage": "api_request_exception",
+      "reason": "Remote end closed connection without response"
+    }
+  ],
+  "cases": [
+    {
+      "id": "tough_001_dead_stock_capital",
+      "category": "Dead Stock & Capital Lock-in",
+      "difficulty": "Hard",
+      "question": "Which items haven't sold in the last 7 days and how much purchase capital is locked in them?",
+      "expected_sql": "SELECT item_name, brand, category, in_stock_qty, unit_label, cost_price_rupees, stock_value_at_cost_rupees, days_since_last_sale\n            FROM copilot.items\n            WHERE (days_since_last_sale >= 7 OR days_since_last_sale IS NULL) AND in_stock_qty > 0\n            ORDER BY stock_value_at_cost_rupees DESC\n            LIMIT 10;",
+      "gt_status": "ok",
+      "api_status": "error",
+      "exact_match": false,
+      "gt_latency_ms": 33.0,
+      "gt_row_count": 10,
+      "api_error": "Remote end closed connection without response"
+    },
+    {
+      "id": "tough_002_dead_stock_hinglish",
+      "category": "Dead Stock & Capital Lock-in",
+      "difficulty": "Hard",
+      "question": "Pichle 10 din se kaunsa maal bilkul nahi bika aur uski total purchase cost kitni hai?",
+      "expected_sql": "SELECT item_name, in_stock_qty, unit_label, cost_price_rupees, stock_value_at_cost_rupees, days_since_last_sale\n            FROM copilot.items\n            WHERE (days_since_last_sale >= 10 OR days_since_last_sale IS NULL) AND in_stock_qty > 0\n            ORDER BY stock_value_at_cost_rupees DESC;",
+      "gt_status": "ok",
+      "api_status": "ok",
+      "exact_match": false,
+      "gt_latency_ms": 51.7,
+      "gt_row_count": 4,
+      "api_latency_ms": 26472.2,
+      "server_latency_ms": 26446,
+      "actual_sql": "SELECT item_name, SUM(qty) AS total_qty, SUM(net_rupees) AS total_cost FROM copilot.counter_bill_lines WHERE sale_date >= DATE_TRUNC('DAY', CURRENT_DATE) - INTERVAL '10 DAYS' AND qty > 0 GROUP BY item_name ORDER BY total_qty DESC NULLS LAST LIMIT 10",
+      "source": "ai",
+      "actual_row_count": 10,
+      "big_value": null
+    }
+  ]
+}
