@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { Package, Store, Clock, ArrowRight, ArrowLeft, Repeat, Star } from "lucide-react";
 import { listCustomerOrders } from "../api/orders";
+import { getProductDetails } from "../api/market";
+import { availablePacksFor, isLoose, packLabel, packPricePaise } from "../lib/loose";
 import type { CustomerOrder } from "../api/types";
 import { formatINR, formatDate } from "../lib/format";
 import { formatOrderDisplayId } from "@/lib/order";
@@ -25,22 +27,57 @@ export function OrdersListPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  const handleBuyAgain = (ord: any) => {
+  const handleBuyAgain = async (ord: any) => {
     if (!ord.lines || ord.lines.length === 0) {
       toast.error("No items found in this order");
       return;
     }
 
-    const cartItems: CartItem[] = ord.lines.map((l: any) => ({
-      productId: l.product_id,
-      name: l.product_name,
-      pricePaise: l.unit_price_paise,
-      qty: l.qty || 1,
-      packQty: l.pack_qty,
-      packLabel: l.pack_label,
-      unit: l.unit,
-      availability: "in_stock",
-    }));
+    const cartItems: CartItem[] = [];
+    let skipped = 0;
+
+    for (const l of ord.lines) {
+      try {
+        const details = await getProductDetails(l.product_id);
+        const offer = details.offers?.find(
+          (o) => (ord.store_slug && o.store_slug === ord.store_slug) || o.store_id === ord.store_id
+        );
+        if (!offer || offer.availability === "out_of_stock") {
+          skipped++;
+          continue;
+        }
+        const unit = offer.unit || details.product.unit || l.unit;
+        const loose = isLoose(unit);
+        const validPacks = loose ? availablePacksFor(offer.pack_options, offer.available_qty) : [];
+        let chosenPack: number | undefined;
+        if (loose) {
+          chosenPack = l.pack_qty && validPacks.includes(l.pack_qty) ? l.pack_qty : validPacks[0];
+          if (!chosenPack) {
+            skipped++;
+            continue;
+          }
+        }
+        cartItems.push({
+          productId: l.product_id,
+          name: details.product.name || l.product_name,
+          pricePaise: chosenPack
+            ? packPricePaise(chosenPack, offer.price_paise, offer.price_unit_qty || 1000)
+            : offer.price_paise,
+          qty: l.qty || 1,
+          packQty: chosenPack,
+          packLabel: chosenPack ? packLabel(chosenPack, unit) : undefined,
+          unit,
+          availability: offer.availability,
+        });
+      } catch {
+        skipped++;
+      }
+    }
+
+    if (cartItems.length === 0) {
+      toast.error("None of the items from this order are currently available online.");
+      return;
+    }
 
     clearAndReplaceItems(
       {
@@ -51,7 +88,11 @@ export function OrdersListPage() {
       cartItems
     );
 
-    toast.success(`Re-added ${cartItems.length} items to cart from ${ord.store_name || "store"}`);
+    toast.success(
+      `Re-added ${cartItems.length} item${cartItems.length === 1 ? "" : "s"} to cart${
+        skipped ? ` (${skipped} currently unavailable skipped)` : ""
+      }`
+    );
     setLocation("/cart");
   };
 

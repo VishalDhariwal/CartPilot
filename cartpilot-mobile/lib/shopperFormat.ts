@@ -53,6 +53,13 @@ export function packOptionsOf(raw: unknown): number[] {
   return Array.from(out).sort((a, b) => a - b);
 }
 
+export function availablePacksFor(packOptions: unknown, availableQty?: number | null): number[] {
+  const packs = packOptionsOf(packOptions);
+  if (availableQty === null || availableQty === undefined) return packs;
+  if (availableQty <= 0) return [];
+  return packs.filter((p) => p <= availableQty);
+}
+
 export function packPricePaise(packQty: number, ratePaise: number, priceUnitQty = 1000): number {
   return Math.round((packQty * ratePaise) / Math.max(1, priceUnitQty));
 }

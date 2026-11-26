@@ -20,7 +20,13 @@ import { THEME, cardShadow } from '@/constants/theme';
 import { CartItem, useCart } from '@/contexts/CartContext';
 import { useCustomerLocation } from '@/contexts/LocationContext';
 import { AssistantBlock, shopperApi } from '@/lib/shopperApi';
-import { formatINR } from '@/lib/shopperFormat';
+import {
+  availablePacksFor,
+  formatINR,
+  isLoose,
+  packLabel,
+  packPricePaise,
+} from '@/lib/shopperFormat';
 
 const TAB_BAR_HEIGHT = 62;
 
@@ -127,15 +133,30 @@ export function ShopAssistantView() {
   };
 
   const applyProposedBasket = (block: Extract<AssistantBlock, { type: 'basket' }>) => {
-    const cartItems: CartItem[] = block.lines.map((l) => ({
-      productId: l.product.product_id,
-      name: l.product.name || l.product.product_name || 'Item',
-      brand: l.product.brand,
-      pricePaise: l.product.price_paise,
-      qty: l.qty || 1,
-      unit: l.product.unit,
-      imageUrl: l.product.image_url || l.product.images?.[0],
-    }));
+    const cartItems: CartItem[] = [];
+    for (const l of block.lines) {
+      if (l.product.availability === 'out_of_stock') continue;
+      const loose = isLoose(l.product.unit);
+      const validPacks = loose
+        ? availablePacksFor(l.product.pack_options, l.product.available_qty)
+        : [];
+      const chosenPack = loose ? validPacks[0] : undefined;
+      if (loose && !chosenPack) continue;
+      cartItems.push({
+        productId: l.product.product_id,
+        name: l.product.name || l.product.product_name || 'Item',
+        brand: l.product.brand,
+        pricePaise: chosenPack
+          ? packPricePaise(chosenPack, l.product.price_paise, l.product.price_unit_qty || 1000)
+          : l.product.price_paise,
+        qty: l.qty || 1,
+        packQty: chosenPack,
+        packLabel: chosenPack ? packLabel(chosenPack, l.product.unit) : undefined,
+        unit: l.product.unit,
+        imageUrl: l.product.image_url || l.product.images?.[0],
+      });
+    }
+    if (!cartItems.length) return;
     const ok = replaceItems({ slug: block.store_slug, name: block.store_name }, cartItems);
     if (ok) router.push('/cart' as any);
   };
@@ -232,16 +253,26 @@ export function ShopAssistantView() {
                           </View>
                           <Text style={styles.basketTotal}>{formatINR(b.subtotal_paise)}</Text>
                         </View>
-                        {b.lines.slice(0, 6).map((l, idx) => (
-                          <View key={idx} style={styles.basketLine}>
-                            <Text style={styles.basketItemName} numberOfLines={1}>
-                              {l.product.name || l.product.product_name} × {l.qty}
-                            </Text>
-                            <Text style={styles.basketItemPrice}>
-                              {formatINR(l.product.price_paise * l.qty)}
-                            </Text>
-                          </View>
-                        ))}
+                        {b.lines.slice(0, 6).map((l, idx) => {
+                          const loose = isLoose(l.product.unit);
+                          const pack = loose
+                            ? availablePacksFor(l.product.pack_options, l.product.available_qty)[0]
+                            : undefined;
+                          const unitPrice = pack
+                            ? packPricePaise(pack, l.product.price_paise, l.product.price_unit_qty || 1000)
+                            : l.product.price_paise;
+                          return (
+                            <View key={idx} style={styles.basketLine}>
+                              <Text style={styles.basketItemName} numberOfLines={1}>
+                                {l.product.name || l.product.product_name}
+                                {pack ? ` (${packLabel(pack, l.product.unit)})` : ''} × {l.qty}
+                              </Text>
+                              <Text style={styles.basketItemPrice}>
+                                {formatINR(unitPrice * l.qty)}
+                              </Text>
+                            </View>
+                          );
+                        })}
                         <Pressable
                           onPress={() => applyProposedBasket(b)}
                           style={styles.applyBasketBtn}

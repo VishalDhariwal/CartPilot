@@ -5,6 +5,7 @@ export interface ListingOffer {
   price_paise: number;
   mrp_paise?: number;
   availability: "in_stock" | "few_left" | "out_of_stock";
+  available_qty?: number | null;
   distance_km?: number | null;
   /** loose goods: price is per kg/L; sold online in these pack sizes (grams/ml) */
   unit?: string;
@@ -23,6 +24,7 @@ export interface ListingCard {
   price_paise: number;
   mrp_paise?: number;
   availability: "in_stock" | "few_left" | "out_of_stock";
+  available_qty?: number | null;
   store_id: string;
   store_slug: string;
   store_name: string;

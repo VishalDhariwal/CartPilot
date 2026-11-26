@@ -2,22 +2,22 @@ import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import React from 'react';
-import {
-  ActivityIndicator,
-  FlatList,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScalePressable } from '@/components/Motion';
 import { THEME, cardShadow } from '@/constants/theme';
 import { CartItem, useCart } from '@/contexts/CartContext';
 import { useCustomerAuth } from '@/contexts/CustomerAuthContext';
 import { CustomerOrder, shopperApi } from '@/lib/shopperApi';
-import { formatCustomerOrderId, formatDate, formatINR } from '@/lib/shopperFormat';
+import {
+  availablePacksFor,
+  formatCustomerOrderId,
+  formatDate,
+  formatINR,
+  isLoose,
+  packLabel,
+  packPricePaise,
+} from '@/lib/shopperFormat';
 
 const STATUS_BADGE: Record<string, { label: string; bg: string; fg: string }> = {
   CREATED: { label: 'Created', bg: '#f1f5f9', fg: '#475569' },
@@ -48,18 +48,57 @@ export function ShopOrdersView() {
     refetchInterval: 20_000,
   });
 
-  const handleBuyAgain = (order: CustomerOrder) => {
+  const handleBuyAgain = async (order: CustomerOrder) => {
     const rawLines = order.lines || order.items || [];
     if (!rawLines.length) return;
-    const cartItems: CartItem[] = rawLines.map((l: any) => ({
-      productId: l.product_id,
-      name: l.product_name || l.name || 'Item',
-      pricePaise: l.unit_price_paise || 0,
-      qty: l.qty || 1,
-      packQty: l.pack_qty,
-      packLabel: l.pack_label,
-      unit: l.unit,
-    }));
+
+    const cartItems: CartItem[] = [];
+    let skipped = 0;
+
+    for (const l of rawLines as any[]) {
+      try {
+        const details = await shopperApi.getProductDetails(l.product_id);
+        const offer = details.offers?.find(
+          (o) =>
+            (order.store_slug && o.store_slug === order.store_slug) || o.store_id === order.store_id
+        );
+        if (!offer || offer.availability === 'out_of_stock') {
+          skipped++;
+          continue;
+        }
+        const unit = offer.unit || details.product.unit || l.unit;
+        const loose = isLoose(unit);
+        const validPacks = loose ? availablePacksFor(offer.pack_options, offer.available_qty) : [];
+        let chosenPack: number | undefined;
+        if (loose) {
+          chosenPack = l.pack_qty && validPacks.includes(l.pack_qty) ? l.pack_qty : validPacks[0];
+          if (!chosenPack) {
+            skipped++;
+            continue;
+          }
+        }
+        cartItems.push({
+          productId: l.product_id,
+          name: details.product.name || l.product_name || l.name || 'Item',
+          pricePaise: chosenPack
+            ? packPricePaise(chosenPack, offer.price_paise, offer.price_unit_qty || 1000)
+            : offer.price_paise,
+          qty: l.qty || 1,
+          packQty: chosenPack,
+          packLabel: chosenPack ? packLabel(chosenPack, unit) : undefined,
+          unit,
+          imageUrl: details.product.images?.[0],
+        });
+      } catch {
+        skipped++;
+      }
+    }
+
+    if (!cartItems.length) {
+      Alert.alert('Unavailable', 'Items from this order are currently unavailable online.');
+      return;
+    }
+
     const ok = replaceItems(
       {
         slug: order.store_slug || order.store_id,
@@ -68,7 +107,12 @@ export function ShopOrdersView() {
       },
       cartItems
     );
-    if (ok) router.push('/cart' as any);
+    if (ok) {
+      if (skipped > 0) {
+        Alert.alert('Partially Added', `${skipped} unavailable item(s) were skipped.`);
+      }
+      router.push('/cart' as any);
+    }
   };
 
   if (!isAuthenticated) {
@@ -149,7 +193,7 @@ export function ShopOrdersView() {
                 <View style={styles.footerRow}>
                   <Text style={styles.total}>{formatINR(ord.total_paise)}</Text>
                   <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <Pressable onPress={() => handleBuyAgain(ord)} style={styles.reorderBtn}>
+                    <Pressable onPress={() => void handleBuyAgain(ord)} style={styles.reorderBtn}>
                       <Ionicons name="repeat" size={14} color={THEME.primary} />
                       <Text style={styles.reorderText}>Buy Again</Text>
                     </Pressable>

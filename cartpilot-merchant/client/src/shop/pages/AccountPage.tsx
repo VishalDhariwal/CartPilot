@@ -21,6 +21,8 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { useCart } from "@/contexts/CartContext";
 import { useCustomerLocation } from "../hooks/useCustomerLocation";
+import { getProductDetails } from "../api/market";
+import { availablePacksFor, isLoose, packLabel, packPricePaise } from "../lib/loose";
 import { platformApi } from "@/lib/api/platform";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -155,27 +157,49 @@ export function AccountPage() {
     }
   };
 
-  const handleAddRegularToCart = (item: RegularItem) => {
-    const storeInfo = {
-      slug: "store",
-      name: "Neighborhood Store",
-      id: item.last_store_id || undefined,
-    };
-    const cartProduct = {
-      productId: item.product_id,
-      name: item.name,
-      brand: item.brand,
-      pricePaise: item.unit_price_paise,
-      availability: "in_stock",
-      imageUrl: item.images && item.images.length > 0 ? item.images[0] : undefined,
-      packLabel: item.pack_label,
-      unit: item.unit,
-    };
-    const res = addToCart(storeInfo, cartProduct, 1);
-    if (res.conflict) {
-      toast.error("Cart contains items from another store. Please checkout or clear your current order.");
-    } else {
-      toast.success(`${item.name} added to cart`);
+  const handleAddRegularToCart = async (item: RegularItem) => {
+    try {
+      const details = await getProductDetails(item.product_id);
+      const offer =
+        details.offers?.find((o) => !item.last_store_id || o.store_id === item.last_store_id) ||
+        details.offers?.[0];
+      if (!offer || offer.availability === "out_of_stock") {
+        toast.error(`${item.name} is currently out of stock online.`);
+        return;
+      }
+      const unit = offer.unit || details.product.unit || item.unit;
+      const loose = isLoose(unit);
+      const validPacks = loose ? availablePacksFor(offer.pack_options, offer.available_qty) : [];
+      const chosenPack = loose ? validPacks[0] : undefined;
+      if (loose && !chosenPack) {
+        toast.error(`${item.name} is currently available only at the store counter.`);
+        return;
+      }
+
+      const storeInfo = {
+        slug: offer.store_slug,
+        name: offer.store_name,
+        id: offer.store_id,
+      };
+      const cartProduct = {
+        productId: item.product_id,
+        name: details.product.name || item.name,
+        brand: item.brand,
+        pricePaise: chosenPack
+          ? packPricePaise(chosenPack, offer.price_paise, offer.price_unit_qty || 1000)
+          : offer.price_paise,
+        availability: offer.availability,
+        imageUrl: item.images && item.images.length > 0 ? item.images[0] : undefined,
+        ...(chosenPack ? { packQty: chosenPack, packLabel: packLabel(chosenPack, unit), unit, ratePaise: offer.price_paise } : { unit }),
+      };
+      const res = addToCart(storeInfo, cartProduct, 1);
+      if (res.conflict) {
+        toast.error("Cart contains items from another store. Please checkout or clear your current order.");
+      } else {
+        toast.success(`${item.name} added to cart`);
+      }
+    } catch {
+      toast.error(`${item.name} is currently unavailable.`);
     }
   };
 

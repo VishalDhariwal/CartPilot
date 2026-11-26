@@ -19,12 +19,12 @@ import { cartLineKey, useCart } from '@/contexts/CartContext';
 import { useCustomerLocation } from '@/contexts/LocationContext';
 import { ListingOffer, shopperApi } from '@/lib/shopperApi';
 import {
+  availablePacksFor,
   formatDiscount,
   formatDistance,
   formatINR,
   isLoose,
   packLabel,
-  packOptionsOf,
   packPricePaise,
   perUnitLabel,
 } from '@/lib/shopperFormat';
@@ -55,15 +55,12 @@ export default function ProductDetailScreen() {
   const prod = data?.product;
   const loose = isLoose(bestOffer?.unit || prod?.unit);
   const packOptions = useMemo(() => {
-    const opts = packOptionsOf(bestOffer?.pack_options);
-    if (opts.length > 0) return opts;
-    if (loose) return [250, 500, 1000];
-    return [];
-  }, [bestOffer?.pack_options, loose]);
+    if (!loose) return [];
+    return availablePacksFor(bestOffer?.pack_options, bestOffer?.available_qty);
+  }, [bestOffer?.pack_options, bestOffer?.available_qty, loose]);
 
-  const activePackQty = loose
-    ? packOptions[selectedPackIdx] ?? packOptions[0] ?? (bestOffer?.price_unit_qty || 1000)
-    : undefined;
+  const safePackIdx = selectedPackIdx < packOptions.length ? selectedPackIdx : 0;
+  const activePackQty = loose ? packOptions[safePackIdx] : undefined;
   const activeUnitQty = bestOffer?.price_unit_qty || prod?.price_unit_qty || 1000;
   const displayPricePaise = bestOffer
     ? loose && activePackQty
@@ -103,6 +100,7 @@ export default function ProductDetailScreen() {
 
   const handleAdd = () => {
     if (!bestOffer || bestOffer.availability === 'out_of_stock') return;
+    if (loose && !activePackQty) return;
     addToCart(
       {
         slug: bestOffer.store_slug,
@@ -186,6 +184,12 @@ export default function ProductDetailScreen() {
                 {bestOffer.availability === 'out_of_stock' ? (
                   <View style={styles.oosBtn}>
                     <Text style={styles.oosBtnText}>Out of Stock at {bestOffer.store_name}</Text>
+                  </View>
+                ) : loose && packOptions.length === 0 ? (
+                  <View style={styles.oosBtn}>
+                    <Text style={styles.oosBtnText}>
+                      Available only at {bestOffer.store_name} store counter
+                    </Text>
                   </View>
                 ) : inCart ? (
                   <View style={styles.stepperRow}>

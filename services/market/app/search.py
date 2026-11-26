@@ -7,12 +7,29 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from psycopg2.extras import RealDictCursor
 
+from cartpilot_common.availability import LOOSE_UNITS, normalize_pack_options
 from cartpilot_common.errors import NotFoundError
 from cartpilot_common.typesense_client import search_typesense_listings
 from cartpilot_common.ai_search import generate_embedding
 from cartpilot_common.recipes import find_recipe_intent
 
 logger = logging.getLogger("cartpilot.market.search")
+
+
+def sellable_pack_options(
+    unit: Optional[str],
+    pack_options: Any,
+    available_qty: Optional[int] = None,
+) -> Optional[List[int]]:
+    """Return online pack sizes (grams/ml) allowed by store configuration and current available stock."""
+    if unit not in LOOSE_UNITS:
+        return None
+    packs = normalize_pack_options(pack_options)
+    if available_qty is not None:
+        if available_qty <= 0:
+            return []
+        packs = [p for p in packs if p <= int(available_qty)]
+    return packs
 
 
 class SimpleTtlCache:
@@ -566,12 +583,24 @@ def search_marketplace_typesense(
                 loc = d.get("store_location")
                 if lat is not None and lng is not None and loc and len(loc) == 2:
                     dist_km = haversine_distance_km(lat, lng, loc[0], loc[1])
+                d_unit = d.get("unit", "piece")
+                d_avail_qty = d.get("available_qty")
+                d_packs = sellable_pack_options(d_unit, d.get("pack_options"), d_avail_qty)
+                d_avail = (
+                    "out_of_stock"
+                    if (d_unit in LOOSE_UNITS and not d_packs)
+                    else d["availability"]
+                )
                 all_offers.append({
                     "store_id": d["store_id"],
                     "store_slug": d["store_slug"],
                     "store_name": d["store_name"],
                     "price_paise": d["price_paise"],
-                    "availability": d["availability"],
+                    "availability": d_avail,
+                    "available_qty": d_avail_qty,
+                    "unit": d_unit,
+                    "price_unit_qty": d.get("price_unit_qty", 1),
+                    "pack_options": d_packs,
                     "distance_km": dist_km,
                 })
 
@@ -579,6 +608,17 @@ def search_marketplace_typesense(
             best_loc = primary_doc.get("store_location")
             if lat is not None and lng is not None and best_loc and len(best_loc) == 2:
                 best_dist = haversine_distance_km(lat, lng, best_loc[0], best_loc[1])
+
+            p_unit = primary_doc.get("unit", "piece")
+            p_avail_qty = primary_doc.get("available_qty")
+            p_packs = sellable_pack_options(p_unit, primary_doc.get("pack_options"), p_avail_qty)
+            p_avail = (
+                "out_of_stock"
+                if (p_unit in LOOSE_UNITS and not p_packs)
+                else primary_doc["availability"]
+            )
+            if in_stock_only and p_avail == "out_of_stock":
+                continue
 
             items_out.append({
                 "product_id": primary_doc["product_id"],
@@ -588,12 +628,13 @@ def search_marketplace_typesense(
                 "category_id": primary_doc["category_id"],
                 "category_name": primary_doc["category_name"],
                 "image_url": primary_doc.get("image_url"),
-                "unit": primary_doc.get("unit", "piece"),
+                "unit": p_unit,
                 "price_unit_qty": primary_doc.get("price_unit_qty", 1),
-                "pack_options": primary_doc.get("pack_options"),
+                "pack_options": p_packs,
+                "available_qty": p_avail_qty,
                 "price_paise": primary_doc["price_paise"],
                 "mrp_paise": primary_doc.get("mrp_paise"),
-                "availability": primary_doc["availability"],
+                "availability": p_avail,
                 "store_id": primary_doc["store_id"],
                 "store_slug": primary_doc["store_slug"],
                 "store_name": primary_doc["store_name"],
@@ -810,7 +851,7 @@ def search_marketplace(
                 SELECT
                     ls.store_id, ls.store_slug, ls.store_name, ls.store_lat, ls.store_lng,
                     ls.product_id, ls.product_name, ls.brand, ls.category_id, ls.category_name,
-                    ls.image_url, ls.price_paise, ls.mrp_paise, ls.availability, ls.unit,
+                    ls.image_url, ls.price_paise, ls.mrp_paise, ls.availability, ls.available_qty, ls.unit,
                     ls.price_unit_qty, ls.pack_options, {score_expr} AS score
                 FROM listing_search ls
                 WHERE {where_sql}
@@ -823,6 +864,16 @@ def search_marketplace(
 
         items_out = []
         for r in raw_items:
+            r_unit = r["unit"]
+            r_avail_qty = r.get("available_qty")
+            r_packs = sellable_pack_options(r_unit, r.get("pack_options"), r_avail_qty)
+            r_avail = (
+                "out_of_stock"
+                if (r_unit in LOOSE_UNITS and not r_packs)
+                else r["availability"]
+            )
+            if in_stock_only and r_avail == "out_of_stock":
+                continue
             items_out.append({
                 "product_id": r["product_id"],
                 "product_name": r["product_name"],
@@ -831,12 +882,13 @@ def search_marketplace(
                 "category_id": r["category_id"],
                 "category_name": r["category_name"],
                 "image_url": r["image_url"],
-                "unit": r["unit"],
+                "unit": r_unit,
                 "price_unit_qty": r.get("price_unit_qty", 1),
-                "pack_options": r.get("pack_options"),
+                "pack_options": r_packs,
+                "available_qty": r_avail_qty,
                 "price_paise": r["price_paise"],
                 "mrp_paise": r["mrp_paise"],
-                "availability": r["availability"],
+                "availability": r_avail,
                 "store_id": r["store_id"],
                 "store_slug": r["store_slug"],
                 "store_name": r["store_name"],
@@ -852,7 +904,11 @@ def search_marketplace(
                     "store_slug": r["store_slug"],
                     "store_name": r["store_name"],
                     "price_paise": r["price_paise"],
-                    "availability": r["availability"],
+                    "availability": r_avail,
+                    "available_qty": r_avail_qty,
+                    "unit": r_unit,
+                    "price_unit_qty": r.get("price_unit_qty", 1),
+                    "pack_options": r_packs,
                 }],
                 "stores_count": 1,
             })
@@ -904,7 +960,7 @@ def search_marketplace(
             WITH filtered_offers AS (
                 SELECT
                     ls.product_id, ls.product_name, ls.brand, ls.category_id, ls.category_name,
-                    ls.image_url, ls.unit, ls.price_unit_qty, ls.pack_options, ls.price_paise, ls.mrp_paise, ls.availability,
+                    ls.image_url, ls.unit, ls.price_unit_qty, ls.pack_options, ls.price_paise, ls.mrp_paise, ls.availability, ls.available_qty,
                     ls.store_id, ls.store_slug, ls.store_name, ls.store_lat, ls.store_lng,
                     {score_expr} AS score
                 FROM listing_search ls
@@ -924,7 +980,7 @@ def search_marketplace(
             best_offers AS (
                 SELECT
                     ro.product_id, ro.product_name, ro.brand, ro.category_id, ro.category_name,
-                    ro.image_url, ro.unit, ro.price_unit_qty, ro.pack_options, ro.price_paise, ro.mrp_paise, ro.availability,
+                    ro.image_url, ro.unit, ro.price_unit_qty, ro.pack_options, ro.price_paise, ro.mrp_paise, ro.availability, ro.available_qty,
                     ro.store_id, ro.store_slug, ro.store_name, ro.store_lat, ro.store_lng,
                     COUNT(*) OVER(PARTITION BY ro.product_id) AS stores_count,
                     MIN(ro.price_paise) OVER(PARTITION BY ro.product_id) AS min_price_paise,
@@ -950,7 +1006,8 @@ def search_marketplace(
                 f"""
                 SELECT
                     ls.product_id, ls.store_id, ls.store_slug, ls.store_name,
-                    ls.store_lat, ls.store_lng, ls.price_paise, ls.availability
+                    ls.store_lat, ls.store_lng, ls.price_paise, ls.availability,
+                    ls.available_qty, ls.unit, ls.price_unit_qty, ls.pack_options
                 FROM listing_search ls
                 WHERE ls.product_id = ANY(%s) AND {where_sql}
                 ORDER BY
@@ -971,12 +1028,24 @@ def search_marketplace(
             if lat is not None and lng is not None and o["store_lat"] and o["store_lng"]:
                 dist_km = haversine_distance_km(lat, lng, o["store_lat"], o["store_lng"])
 
+            o_unit = o.get("unit", "piece")
+            o_avail_qty = o.get("available_qty")
+            o_packs = sellable_pack_options(o_unit, o.get("pack_options"), o_avail_qty)
+            o_avail = (
+                "out_of_stock"
+                if (o_unit in LOOSE_UNITS and not o_packs)
+                else o["availability"]
+            )
             offers_by_pid[pid].append({
                 "store_id": o["store_id"],
                 "store_slug": o["store_slug"],
                 "store_name": o["store_name"],
                 "price_paise": o["price_paise"],
-                "availability": o["availability"],
+                "availability": o_avail,
+                "available_qty": o_avail_qty,
+                "unit": o_unit,
+                "price_unit_qty": o.get("price_unit_qty", 1),
+                "pack_options": o_packs,
                 "distance_km": dist_km,
             })
 
@@ -986,6 +1055,17 @@ def search_marketplace(
             if lat is not None and lng is not None and p["store_lat"] and p["store_lng"]:
                 best_dist = haversine_distance_km(lat, lng, p["store_lat"], p["store_lng"])
 
+            p_unit = p["unit"]
+            p_avail_qty = p.get("available_qty")
+            p_packs = sellable_pack_options(p_unit, p.get("pack_options"), p_avail_qty)
+            p_avail = (
+                "out_of_stock"
+                if (p_unit in LOOSE_UNITS and not p_packs)
+                else p["availability"]
+            )
+            if in_stock_only and p_avail == "out_of_stock":
+                continue
+
             items_out.append({
                 "product_id": pid,
                 "product_name": p["product_name"],
@@ -994,12 +1074,13 @@ def search_marketplace(
                 "category_id": p["category_id"],
                 "category_name": p["category_name"],
                 "image_url": p["image_url"],
-                "unit": p["unit"],
+                "unit": p_unit,
                 "price_unit_qty": p.get("price_unit_qty", 1),
-                "pack_options": p.get("pack_options"),
+                "pack_options": p_packs,
+                "available_qty": p_avail_qty,
                 "price_paise": p["price_paise"],
                 "mrp_paise": p["mrp_paise"],
-                "availability": p["availability"],
+                "availability": p_avail,
                 "store_id": p["store_id"],
                 "store_slug": p["store_slug"],
                 "store_name": p["store_name"],
@@ -1245,7 +1326,8 @@ def get_product_details(
                 store_lat,
                 store_lng,
                 price_unit_qty,
-                pack_options
+                pack_options,
+                available_qty
             FROM listing_search
             WHERE product_id = %s AND visible = true AND store_status = 'live';
             """,
@@ -1263,6 +1345,7 @@ def get_product_details(
             "category_id": first["category_id"],
             "category_name": first["category_name"],
             "unit": first["unit"],
+            "price_unit_qty": first.get("price_unit_qty", 1),
             "images": [first["image_url"]] if first.get("image_url") else [],
         }
 
@@ -1272,6 +1355,14 @@ def get_product_details(
             if lat is not None and lng is not None and o.get("store_lat") and o.get("store_lng"):
                 dist_km = haversine_distance_km(lat, lng, o["store_lat"], o["store_lng"])
 
+            o_unit = o["unit"]
+            o_avail_qty = o.get("available_qty")
+            o_packs = sellable_pack_options(o_unit, o.get("pack_options"), o_avail_qty)
+            o_avail = (
+                "out_of_stock"
+                if (o_unit in LOOSE_UNITS and not o_packs)
+                else o["availability"]
+            )
             offers.append({
                 "store_id": o["store_id"],
                 "store_slug": o["store_slug"],
@@ -1280,10 +1371,11 @@ def get_product_details(
                 "store_lng": o["store_lng"],
                 "price_paise": o["price_paise"],
                 "mrp_paise": o["mrp_paise"],
-                "availability": o["availability"],
-                "unit": o["unit"],
+                "availability": o_avail,
+                "available_qty": o_avail_qty,
+                "unit": o_unit,
                 "price_unit_qty": o["price_unit_qty"],
-                "pack_options": o["pack_options"],
+                "pack_options": o_packs,
                 "distance_km": dist_km,
             })
 
@@ -1338,7 +1430,13 @@ def get_store_substitutes(
                 price_paise,
                 mrp_paise,
                 availability,
-                unit
+                available_qty,
+                unit,
+                price_unit_qty,
+                pack_options,
+                store_id,
+                store_slug,
+                store_name
             FROM listing_search
             WHERE store_slug = %s AND category_id = %s AND product_id != %s
               AND visible = true AND availability != 'out_of_stock'
@@ -1347,4 +1445,13 @@ def get_store_substitutes(
             """,
             (store_slug, category_id, product_id, limit),
         )
-        return [dict(r) for r in cur.fetchall()]
+        out = []
+        for row in cur.fetchall():
+            r = dict(row)
+            r_packs = sellable_pack_options(r.get("unit"), r.get("pack_options"), r.get("available_qty"))
+            if r.get("unit") in LOOSE_UNITS and not r_packs:
+                continue
+            r["pack_options"] = r_packs
+            r["name"] = r["product_name"]
+            out.append(r)
+        return out

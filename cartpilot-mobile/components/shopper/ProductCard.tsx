@@ -1,16 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import React from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { THEME, cardShadow } from '@/constants/theme';
 import { cartLineKey, useCart } from '@/contexts/CartContext';
 import { ListingCard } from '@/lib/shopperApi';
 import {
+  availablePacksFor,
   formatDiscount,
   formatINR,
   isLoose,
   packLabel,
-  packOptionsOf,
   packPricePaise,
   perUnitLabel,
 } from '@/lib/shopperFormat';
@@ -25,27 +25,37 @@ export function ProductCard({ item, compact }: ProductCardProps) {
   const { cart, addToCart, updateQty } = useCart();
 
   const loose = isLoose(item.unit);
-  const packs = packOptionsOf(item.pack_options);
-  const defaultPackQty = loose ? packs[0] ?? (item.price_unit_qty || 1000) : undefined;
+  const packs = loose ? availablePacksFor(item.pack_options, item.available_qty) : [];
+  const [selectedPackIdx, setSelectedPackIdx] = useState(0);
+
+  useEffect(() => {
+    if (selectedPackIdx >= packs.length) {
+      setSelectedPackIdx(0);
+    }
+  }, [packs.length, selectedPackIdx]);
+
+  const activePackQty = loose ? packs[selectedPackIdx] ?? packs[0] : undefined;
   const effectivePricePaise =
-    loose && defaultPackQty
-      ? packPricePaise(defaultPackQty, item.price_paise, item.price_unit_qty || 1000)
+    loose && activePackQty
+      ? packPricePaise(activePackQty, item.price_paise, item.price_unit_qty || 1000)
       : item.price_paise;
   const effectivePackLabel =
-    loose && defaultPackQty ? packLabel(defaultPackQty, item.unit) : undefined;
+    loose && activePackQty ? packLabel(activePackQty, item.unit) : undefined;
 
-  const lineKey = cartLineKey({ productId: item.product_id, packQty: defaultPackQty });
+  const lineKey = cartLineKey({ productId: item.product_id, packQty: activePackQty });
   const inCartLine =
     cart && cart.storeSlug === item.store_slug
       ? cart.items.find((it) => cartLineKey(it) === lineKey)
       : undefined;
   const qtyInCart = inCartLine?.qty || 0;
   const outOfStock = item.availability === 'out_of_stock';
+  const counterOnlyLoose = loose && packs.length === 0;
   const discountTag = formatDiscount(item.price_paise, item.mrp_paise);
   const imgUri = item.image_url || item.images?.[0];
 
   const handleAdd = () => {
-    if (outOfStock) return;
+    if (outOfStock || counterOnlyLoose) return;
+    if (loose && !activePackQty) return;
     addToCart(
       {
         slug: item.store_slug,
@@ -57,7 +67,7 @@ export function ProductCard({ item, compact }: ProductCardProps) {
         name: item.name || item.product_name || 'Product',
         brand: item.brand,
         pricePaise: effectivePricePaise,
-        packQty: defaultPackQty,
+        packQty: activePackQty,
         packLabel: effectivePackLabel,
         unit: item.unit,
         imageUrl: imgUri,
@@ -82,7 +92,7 @@ export function ProductCard({ item, compact }: ProductCardProps) {
             <Text style={styles.discountText}>{discountTag}</Text>
           </View>
         ) : null}
-        {item.availability === 'few_left' ? (
+        {item.availability === 'few_left' && !counterOnlyLoose ? (
           <View style={styles.fewBadge}>
             <Text style={styles.fewText}>Few left</Text>
           </View>
@@ -96,23 +106,62 @@ export function ProductCard({ item, compact }: ProductCardProps) {
         <Text style={styles.name} numberOfLines={2}>
           {item.name || item.product_name}
         </Text>
-        <Text style={styles.packMeta} numberOfLines={1}>
-          {loose && effectivePackLabel
-            ? `${effectivePackLabel} pack · ${formatINR(item.price_paise)}${perUnitLabel(item.unit)}`
-            : item.brand || item.category_name || 'Standard pack'}
-        </Text>
+
+        {loose && packs.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.packChipsRow}
+          >
+            {packs.map((p, idx) => {
+              const active = idx === selectedPackIdx;
+              return (
+                <Pressable
+                  key={p}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    setSelectedPackIdx(idx);
+                  }}
+                  style={[styles.packMiniChip, active && styles.packMiniChipActive]}
+                >
+                  <Text style={[styles.packMiniText, active && styles.packMiniTextActive]}>
+                    {packLabel(p, item.unit)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : (
+          <Text style={styles.packMeta} numberOfLines={1}>
+            {loose
+              ? `${formatINR(item.price_paise)}${perUnitLabel(item.unit)} · Store counter`
+              : item.brand || item.category_name || 'Standard pack'}
+          </Text>
+        )}
 
         <View style={styles.bottomRow}>
           <View>
-            <Text style={styles.price}>{formatINR(effectivePricePaise)}</Text>
+            <Text style={styles.price}>
+              {loose && !activePackQty
+                ? `${formatINR(item.price_paise)}${perUnitLabel(item.unit)}`
+                : formatINR(effectivePricePaise)}
+            </Text>
             {!loose && item.mrp_paise && item.mrp_paise > item.price_paise ? (
               <Text style={styles.mrp}>{formatINR(item.mrp_paise)}</Text>
+            ) : loose && activePackQty ? (
+              <Text style={styles.rateSub}>
+                {formatINR(item.price_paise)}{perUnitLabel(item.unit)}
+              </Text>
             ) : null}
           </View>
 
           {outOfStock ? (
             <View style={styles.oosPill}>
               <Text style={styles.oosText}>Out</Text>
+            </View>
+          ) : counterOnlyLoose ? (
+            <View style={styles.oosPill}>
+              <Text style={styles.oosText}>In store</Text>
             </View>
           ) : qtyInCart > 0 ? (
             <View style={styles.stepper}>
@@ -180,14 +229,27 @@ const styles = StyleSheet.create({
   storeLabel: { fontSize: 10.5, fontWeight: '700', color: THEME.primary },
   name: { fontSize: 13, fontWeight: '700', color: THEME.text, lineHeight: 17, minHeight: 34 },
   packMeta: { fontSize: 11, color: THEME.textMuted },
+  packChipsRow: { gap: 4, paddingVertical: 2 },
+  packMiniChip: {
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    backgroundColor: THEME.surfaceMuted,
+  },
+  packMiniChipActive: { backgroundColor: THEME.primaryLight, borderColor: THEME.primary },
+  packMiniText: { fontSize: 10, fontWeight: '700', color: THEME.textSecondary },
+  packMiniTextActive: { color: THEME.primary },
   bottomRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 6,
+    marginTop: 4,
     gap: 6,
   },
-  price: { fontSize: 15, fontWeight: '800', color: THEME.text },
+  price: { fontSize: 14.5, fontWeight: '800', color: THEME.text },
+  rateSub: { fontSize: 10, color: THEME.textMuted },
   mrp: { fontSize: 11, color: THEME.textLight, textDecorationLine: 'line-through' },
   addBtn: {
     flexDirection: 'row',
@@ -218,5 +280,5 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 7,
   },
-  oosText: { fontSize: 11, fontWeight: '700', color: THEME.textLight },
+  oosText: { fontSize: 10.5, fontWeight: '700', color: THEME.textMuted },
 });

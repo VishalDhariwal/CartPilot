@@ -5,7 +5,8 @@ import { useCart } from "@/contexts/CartContext";
 import { formatINR } from "../lib/format";
 import { ImageWithFallback } from "../components/common/ImageWithFallback";
 import { QtyStepper } from "../components/common/QtyStepper";
-import { isLoose, perUnitLabel } from "../lib/loose";
+import { availablePacksFor, isLoose, packLabel, packPricePaise, perUnitLabel } from "../lib/loose";
+import { PackAddControl } from "../components/product/PackAddControl";
 
 interface ProductCarouselMessageProps {
   title?: string;
@@ -32,18 +33,24 @@ export function ProductCarouselMessage({
       id: resolvedId,
     };
 
-    const isLoose = item.unit && ["g", "kg", "ml", "l"].includes(String(item.unit).toLowerCase());
+    const looseItem = isLoose(item.unit);
+    const validPacks = looseItem ? availablePacksFor(item.pack_options, item.available_qty) : [];
+    const chosenPack = looseItem ? validPacks[0] : undefined;
+    if (looseItem && !chosenPack) return;
+
     const itemMeta = {
       productId: item.product_id,
       name: item.product_name || item.name,
       brand: item.brand,
-      pricePaise: item.price_paise,
+      pricePaise: chosenPack
+        ? packPricePaise(chosenPack, item.price_paise, item.price_unit_qty || 1000)
+        : item.price_paise,
       availability: item.availability || "in_stock",
       imageUrl: item.image_url,
-      packQty: isLoose ? (item.price_unit_qty || 1000) : undefined,
-      packLabel: isLoose ? (["g", "kg"].includes(String(item.unit).toLowerCase()) ? "1 kg" : "1 L") : undefined,
+      packQty: chosenPack,
+      packLabel: chosenPack ? packLabel(chosenPack, item.unit) : undefined,
       unit: item.unit,
-      ratePaise: isLoose ? item.price_paise : undefined,
+      ratePaise: looseItem ? item.price_paise : undefined,
     };
 
     const res = addToCart(storeMeta, itemMeta, 1);
@@ -71,7 +78,11 @@ export function ProductCarouselMessage({
     setTimeout(() => setAddedAll(false), 2500);
   };
 
-  const availableCount = items.filter((it) => it.availability !== "out_of_stock").length;
+  const availableCount = items.filter((it) => {
+    if (it.availability === "out_of_stock") return false;
+    if (isLoose(it.unit) && availablePacksFor(it.pack_options, it.available_qty).length === 0) return false;
+    return true;
+  }).length;
 
   return (
     <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-3 space-y-2.5 max-w-full overflow-hidden shadow-xs">
@@ -173,7 +184,28 @@ export function ProductCarouselMessage({
                 </div>
 
                 <div>
-                  {isOutOfStock ? (
+                  {isLoose(item.unit) ? (
+                    <PackAddControl
+                      product={{
+                        id: item.product_id,
+                        name: item.product_name || item.name,
+                        brand: item.brand,
+                        imageUrl: item.image_url,
+                      }}
+                      store={{
+                        slug: item.store_slug || (item as any).best_store?.slug || (item as any).store?.slug,
+                        name: resolvedName,
+                        id: item.store_id || (item as any).best_store?.id,
+                      }}
+                      availability={item.availability}
+                      availableQty={item.available_qty}
+                      ratePaise={item.price_paise}
+                      unit={item.unit}
+                      priceUnitQty={item.price_unit_qty || 1000}
+                      packOptions={item.pack_options}
+                      size="sm"
+                    />
+                  ) : isOutOfStock ? (
                     <span className="text-[10px] font-semibold text-slate-400 bg-slate-100 px-2 py-1 rounded">
                       Unavailable
                     </span>

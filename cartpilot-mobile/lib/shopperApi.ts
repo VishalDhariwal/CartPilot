@@ -25,6 +25,7 @@ export interface ListingOffer {
   price_paise: number;
   mrp_paise?: number;
   availability: 'in_stock' | 'few_left' | 'out_of_stock';
+  available_qty?: number | null;
   distance_km?: number | null;
   unit?: string;
   price_unit_qty?: number;
@@ -43,6 +44,7 @@ export interface ListingCard {
   price_paise: number;
   mrp_paise?: number;
   availability: 'in_stock' | 'few_left' | 'out_of_stock';
+  available_qty?: number | null;
   store_id: string;
   store_slug: string;
   store_name: string;

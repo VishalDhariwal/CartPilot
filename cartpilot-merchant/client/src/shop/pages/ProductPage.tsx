@@ -102,14 +102,13 @@ export function ProductPage() {
   const isOutOfStock = !bestOffer || bestOffer.availability === "out_of_stock";
 
   const handleAddBestOffer = () => {
-    if (!bestOffer) return;
+    if (!bestOffer || isLoose(bestOffer.unit || prod.unit) || isOutOfStock) return;
 
     const storeMeta = {
       slug: bestOffer.store_slug,
       name: bestOffer.store_name,
       id: bestOffer.store_id,
     };
-    const loose = isLoose(prod.unit);
     const itemMeta = {
       productId: prod.id,
       name: prod.name,
@@ -117,10 +116,7 @@ export function ProductPage() {
       pricePaise: bestOffer.price_paise,
       availability: bestOffer.availability,
       imageUrl: mainImage,
-      packQty: loose ? ((prod as any).price_unit_qty || 1000) : undefined,
-      packLabel: loose ? (["g", "kg"].includes(String(prod.unit).toLowerCase()) ? "1 kg" : "1 L") : undefined,
       unit: prod.unit,
-      ratePaise: loose ? bestOffer.price_paise : undefined,
     };
 
     const res = addToCart(storeMeta, itemMeta, 1);
@@ -250,6 +246,7 @@ export function ProductPage() {
                       product={{ id: prod.id, name: prod.name, brand: prod.brand, imageUrl: mainImage }}
                       store={{ slug: bestOffer.store_slug, name: bestOffer.store_name, id: bestOffer.store_id }}
                       availability={bestOffer.availability}
+                      availableQty={bestOffer.available_qty}
                       ratePaise={bestOffer.price_paise}
                       unit={bestOffer.unit || prod.unit}
                       priceUnitQty={bestOffer.price_unit_qty || 1000}

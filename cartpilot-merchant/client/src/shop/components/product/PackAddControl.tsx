@@ -1,14 +1,15 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { cartLineKey, useCart } from "@/contexts/CartContext";
 import { QtyStepper } from "../common/QtyStepper";
 import { formatINR } from "../../lib/format";
-import { packLabel, packOptionsOf, packPricePaise } from "../../lib/loose";
+import { availablePacksFor, packLabel, packPricePaise } from "../../lib/loose";
 
 interface PackAddControlProps {
   product: { id: string; name: string; brand?: string; imageUrl?: string };
   store: { slug: string; name: string; id?: string };
   availability: string;
+  availableQty?: number | null;
   ratePaise: number;
   unit?: string;
   priceUnitQty?: number;
@@ -21,6 +22,7 @@ export function PackAddControl({
   product,
   store,
   availability,
+  availableQty,
   ratePaise,
   unit,
   priceUnitQty = 1000,
@@ -28,20 +30,28 @@ export function PackAddControl({
   size = "sm",
 }: PackAddControlProps) {
   const { cart, addToCart, updateQty } = useCart();
-  const packs = packOptionsOf(packOptions);
+  const packs = availablePacksFor(packOptions, availableQty);
   const [pack, setPack] = useState<number>(packs[0] || 0);
 
-  if (!packs.length) {
-    return (
-      <span className="h-8 px-2.5 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-500 inline-flex items-center whitespace-nowrap" title="Available at store counter">
-        Store counter
-      </span>
-    );
-  }
+  useEffect(() => {
+    if (packs.length > 0 && !packs.includes(pack)) {
+      setPack(packs[0]);
+    } else if (packs.length === 0 && pack !== 0) {
+      setPack(0);
+    }
+  }, [packs.join(","), pack]);
+
   if (availability === "out_of_stock") {
     return (
       <span className="h-8 px-2.5 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-400 inline-flex items-center whitespace-nowrap">
         Out of stock
+      </span>
+    );
+  }
+  if (!packs.length) {
+    return (
+      <span className="h-8 px-2.5 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-500 inline-flex items-center whitespace-nowrap" title="Available at store counter">
+        Store counter
       </span>
     );
   }
