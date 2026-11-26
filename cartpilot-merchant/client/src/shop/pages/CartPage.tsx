@@ -21,7 +21,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useCustomerLocation } from "../hooks/useCustomerLocation";
 import { createCheckoutOrder, confirmTestPayment, type CreateOrderPayload } from "../api/orders";
 import { formatOrderDisplayId } from "@/lib/order";
-import { isLoose, packLabel, packOptionsOf, packPricePaise } from "../lib/loose";
+import { availablePacksFor, isLoose, packLabel, packOptionsOf, packPricePaise } from "../lib/loose";
 import { formatINR } from "../lib/format";
 import { QtyStepper } from "../components/common/QtyStepper";
 import { ImageWithFallback } from "../components/common/ImageWithFallback";
@@ -145,6 +145,17 @@ export function CartPage() {
         );
         if (!matchingOffer || matchingOffer.availability === "out_of_stock") {
           setItemUnavailable(item.productId, "Item is currently out of stock");
+        } else if (isLoose(matchingOffer.unit || item.unit)) {
+          const validPacks = availablePacksFor(matchingOffer.pack_options, matchingOffer.available_qty);
+          if (!item.packQty || !validPacks.includes(item.packQty)) {
+            setItemUnavailable(item.productId, "Selected pack size is no longer available online");
+          } else if (
+            matchingOffer.available_qty !== null &&
+            matchingOffer.available_qty !== undefined &&
+            item.packQty * item.qty > matchingOffer.available_qty
+          ) {
+            setItemUnavailable(item.productId, "Requested quantity exceeds store stock");
+          }
         }
       } catch {
         // ignore network hiccups
@@ -205,7 +216,7 @@ export function CartPage() {
   const totalPaise = subtotalPaise + deliveryFee;
 
   const hasUnavailableItems = cart.items.some(
-    (it) => it.availability === "out_of_stock"
+    (it) => it.availability === "out_of_stock" || Boolean(it.unavailableReason)
   );
 
   // In-cart Direct Checkout Handler
@@ -253,14 +264,11 @@ export function CartPage() {
         store_id: cart.storeId,
         fulfillment: fulfillmentMode,
         payment_method: isCash ? (fulfillmentMode === "pickup" ? "pay_at_store" : "cod") : "online",
-        items: cart.items.map((it) => {
-          const isLoose = it.unit && ["g", "kg", "ml", "l"].includes(String(it.unit).toLowerCase());
-          return {
-            product_id: it.productId,
-            qty: it.qty,
-            pack_qty: it.packQty || (isLoose ? 1000 : undefined),
-          };
-        }),
+        items: cart.items.map((it) => ({
+          product_id: it.productId,
+          qty: it.qty,
+          pack_qty: it.packQty,
+        })),
         idempotency_key: idempotencyKey,
         phone: finalPhone,
         notes: notes.trim() || undefined,
@@ -394,7 +402,7 @@ export function CartPage() {
           {/* Items Card */}
           <div className="bg-white rounded-2xl border border-slate-200/90 divide-y divide-slate-100 shadow-xs overflow-hidden">
             {cart.items.map((it) => {
-              const isUnavailable = it.availability === "out_of_stock";
+              const isUnavailable = it.availability === "out_of_stock" || Boolean(it.unavailableReason);
               const key = cartLineKey(it);
               return (
                 <div
@@ -444,7 +452,7 @@ export function CartPage() {
                       </div>
                       {isUnavailable && (
                         <span className="inline-block text-xs font-bold text-rose-600">
-                          Currently out of stock
+                          {it.unavailableReason || "Currently out of stock"}
                         </span>
                       )}
                     </div>

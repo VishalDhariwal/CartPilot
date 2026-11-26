@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     inventory_service_url: str = os.getenv("INVENTORY_SERVICE_URL", "http://inventory:8006").rstrip("/")
     catalog_service_url: str = os.getenv("CATALOG_SERVICE_URL", "http://catalog:8005").rstrip("/")
     identity_service_url: str = os.getenv("CP_IDENTITY_URL", "http://identity:8001").rstrip("/")
+    vision_service_url: str = os.getenv("VISION_SERVICE_URL", "http://host.docker.internal:8010").rstrip("/")
+    vision_service_token: str = os.getenv(
+        "VISION_SERVICE_TOKEN",
+        os.getenv("SERVICE_TOKEN", "cartpilot-internal-vision-token"),
+    )
 
     # Redis
     redis_url: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")

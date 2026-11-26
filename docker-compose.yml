@@ -527,7 +527,10 @@ services:
       - INVENTORY_SERVICE_URL=http://inventory:8006
       - CATALOG_SERVICE_URL=http://catalog:8005
       - CP_IDENTITY_URL=http://identity:8001
+      - VISION_SERVICE_URL=http://host.docker.internal:8010
       - CONTEXT_HMAC_KEY=c47p1l0t_s3cur3_hm4c_k3y_s1gn1ng_t0k3n_2026_01
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./packages:/app/packages
       - ./services/pos:/app/services/pos

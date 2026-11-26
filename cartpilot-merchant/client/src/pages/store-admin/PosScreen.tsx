@@ -25,6 +25,7 @@ import {
   Volume2,
   Radio,
   ListPlus,
+  Camera,
 } from "lucide-react";
 import QRCode from "qrcode";
 import { Link } from "wouter";
@@ -42,6 +43,7 @@ import { amountLineTotal, formatQty, lineTotal, roundToRupee, rupees } from "@/l
 import { NewOrderAlert } from "@/components/store-admin/NewOrderAlert";
 import { useWeighingScale } from "@/hooks/useWeighingScale";
 import { ScaleIndicator } from "@/components/store-admin/pos/ScaleIndicator";
+import { VisionCounterModal, type WebStagedVisionItem } from "@/components/store-admin/VisionCounterModal";
 
 interface HeldBill {
   id: string;
@@ -68,6 +70,9 @@ interface CartLine {
   enteredAs?: "qty" | "weight" | "amount" | "scale";
   requestedAmountPaise?: number;
   onHand: number;
+  needsReview?: boolean;
+  confidence?: number;
+  doubtReason?: string | null;
 }
 
 interface ServerBill {
@@ -165,6 +170,7 @@ export default function PosScreen() {
 
   // Digital Weighing Scale (Web Serial API & Simulator)
   const scale = useWeighingScale();
+  const [visionModalOpen, setVisionModalOpen] = useState(false);
 
   // Loose goods dialog
   const [weighingProduct, setWeighingProduct] = useState<any | null>(null);
@@ -832,6 +838,50 @@ export default function PosScreen() {
     barcodeInputRef.current?.focus();
   };
 
+  const confirmLineReview = (lineId: string) => {
+    setCart((prev) => prev.map((l) => (l.lineId === lineId ? { ...l, needsReview: false, doubtReason: null } : l)));
+  };
+
+  const applyVisionItems = (staged: WebStagedVisionItem[]) => {
+    setCart((prev) => {
+      const next = [...prev];
+      for (const s of staged) {
+        const p = s.product;
+        const unit = String(p.unit || "piece");
+        const pricePaise = Number(p.price_paise || 0);
+        const unitQty = Number(p.price_unit_qty || (unit === "piece" ? 1 : 1000));
+        if (unit === "piece" && !s.needsReview) {
+          const exIdx = next.findIndex((l) => l.productId === p.product_id && l.unit === "piece" && !l.priceOverridden && !l.needsReview);
+          if (exIdx >= 0) {
+            const ex = next[exIdx];
+            const nq = ex.qty + s.qty;
+            next[exIdx] = { ...ex, qty: nq, lineTotalPaise: lineTotal(nq, ex.pricePaise, ex.priceUnitQty) };
+            continue;
+          }
+        }
+        next.push({
+          lineId: newLineId(),
+          productId: p.product_id,
+          name: p.name,
+          brand: p.brand,
+          ean: p.ean,
+          sku: p.store_sku || p.sku,
+          unit,
+          priceUnitQty: unitQty,
+          pricePaise,
+          qty: s.qty,
+          lineTotalPaise: lineTotal(s.qty, pricePaise, unitQty),
+          enteredAs: s.enteredAs,
+          onHand: Number(p.on_hand ?? 0),
+          needsReview: s.needsReview,
+          confidence: s.confidence,
+          doubtReason: s.doubtReason,
+        });
+      }
+      return next;
+    });
+  };
+
   // Loose goods: every weighing is its own line ("1 kg atta… aur 500 g" = two lines, both counted).
   const handleAddLooseItem = () => {
     if (!weighingProduct) return;
@@ -1237,6 +1287,16 @@ export default function PosScreen() {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {/* Counter Vision Scan Button */}
+            <Button
+              type="button"
+              onClick={() => setVisionModalOpen(true)}
+              className="h-9 px-3.5 rounded-xl font-bold text-xs gap-2 bg-teal-700 hover:bg-teal-800 text-white shadow-xs"
+            >
+              <Camera className="w-4 h-4" />
+              <span>{t("Scan Counter", "कैमरा स्कैन")}</span>
+            </Button>
+
             {/* Voice Billing Button */}
             <div className="flex items-center gap-1.5">
               <Button
@@ -1544,7 +1604,9 @@ export default function PosScreen() {
                     return (
                       <tr
                         key={line.lineId}
-                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors text-slate-800 dark:text-slate-200"
+                        className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors text-slate-800 dark:text-slate-200 ${
+                          line.needsReview ? "bg-amber-50/90 border-l-4 border-l-amber-500" : ""
+                        }`}
                       >
                         {/* Row Number */}
                         <td className="py-4 px-4 text-center font-bold text-slate-400 text-sm">
@@ -1555,6 +1617,20 @@ export default function PosScreen() {
                         <td className="py-4 px-4">
                           <div className="font-bold text-base text-slate-900 dark:text-slate-100 flex items-center gap-2 flex-wrap">
                             <span>{line.name}</span>
+                            {line.needsReview && (
+                              <div className="inline-flex items-center gap-1.5">
+                                <Badge className="bg-amber-500 text-white text-[11px] py-0.5 px-2 border-0 font-bold">
+                                  ⚠ {line.doubtReason || "Needs Check"}
+                                </Badge>
+                                <button
+                                  type="button"
+                                  onClick={() => confirmLineReview(line.lineId)}
+                                  className="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                                >
+                                  Looks Right
+                                </button>
+                              </div>
+                            )}
                             {line.enteredAs === "scale" && (
                               <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs py-0.5 px-2 border-0 font-bold gap-1 inline-flex items-center">
                                 <Scale className="h-3 w-3 text-emerald-600" /> Scale Weighed
@@ -1696,9 +1772,95 @@ export default function PosScreen() {
           )}
         </div>
 
-        {/* 5. Bottom Total & Create Bill Action */}
+        {/* 5. Bottom Total & Payment / Create Bill Action */}
         {cart.length > 0 && (
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-4">
+            {cart.some((l) => l.needsReview) && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  {cart.filter((l) => l.needsReview).length} item(s) highlighted in yellow have low vision confidence — click &quot;Looks Right&quot; above to confirm before billing.
+                </span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                {(["cash", "upi", "card"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setPaymentMode(m)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 border transition-all ${
+                      paymentMode === m
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {m === "cash" && <Banknote className="w-4 h-4" />}
+                    {m === "upi" && <QrCode className="w-4 h-4" />}
+                    {m === "card" && <CreditCard className="w-4 h-4" />}
+                    <span>{m === "cash" ? "Cash (Mark Paid)" : m === "upi" ? "UPI QR Code" : "Card"}</span>
+                  </button>
+                ))}
+              </div>
+
+              {paymentMode === "cash" && (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-slate-500 font-semibold">Cash Received (₹):</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    placeholder="0"
+                    value={tenderedAmount}
+                    onChange={(e) => setTenderedAmount(e.target.value)}
+                    className="h-8 w-24 text-right font-mono text-xs"
+                  />
+                  {changeDuePaise > 0 && (
+                    <span className="font-extrabold text-emerald-700">
+                      Change: {rupees(changeDuePaise)}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {paymentMode === "upi" && (
+              <div className="p-3.5 rounded-xl bg-teal-50/70 border border-teal-200 flex flex-col sm:flex-row items-center gap-4">
+                {qrCodeDataUrl ? (
+                  <img
+                    src={qrCodeDataUrl}
+                    alt="UPI Payment QR"
+                    className="w-28 h-28 rounded-xl border border-slate-200 bg-white p-1 shrink-0"
+                  />
+                ) : (
+                  <div className="text-xs text-amber-800 font-semibold">
+                    Add your UPI ID in Settings to show a scannable QR code.
+                  </div>
+                )}
+                <div className="flex-1 space-y-2 w-full">
+                  <div className="text-xs font-bold text-slate-800">
+                    {storeConfig.upi_vpa ? `Scan QR to pay ${rupees(billTotal)} to ${storeConfig.upi_vpa}` : "UPI Payment"}
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-bold text-emerald-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={upiConfirmed}
+                      onChange={(e) => setUpiConfirmed(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-600 rounded"
+                    />
+                    <span>Customer paid via UPI (confirm received)</span>
+                  </label>
+                  <Input
+                    placeholder="Optional UPI / UTR reference"
+                    value={upiRef}
+                    onChange={(e) => setUpiRef(e.target.value)}
+                    className="h-8 text-xs max-w-xs bg-white"
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
               <div className="flex items-center gap-6">
                 <div>
@@ -1744,7 +1906,11 @@ export default function PosScreen() {
                   "Creating Bill..."
                 ) : (
                   <span className="flex items-center justify-center gap-2">
-                    {t("Create Bill", "बिल बनाएं")}
+                    {paymentMode === "cash"
+                      ? t("Mark Paid (Cash)", "नकद भुगतान पूरा करें")
+                      : paymentMode === "upi"
+                      ? t("Complete UPI Bill", "UPI बिल पूरा करें")
+                      : t("Create Bill", "बिल बनाएं")}
                     <ArrowRight className="h-5 w-5" />
                   </span>
                 )}
@@ -2359,6 +2525,14 @@ export default function PosScreen() {
             </div>
           </div>
         </div>
+      )}
+      {storeId && (
+        <VisionCounterModal
+          open={visionModalOpen}
+          onOpenChange={setVisionModalOpen}
+          storeId={storeId}
+          onApplyScanned={applyVisionItems}
+        />
       )}
     </StoreAdminLayout>
   );

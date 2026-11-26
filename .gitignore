@@ -8,18 +8,18 @@ __pycache__/
 .coverage
 coverage/
 htmlcov/
-tests/*
-/evals*
+
+
 # Node / Frontend
 node_modules/
-dist/
+
 build/
 .manus-logs/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
-/tests
+
 # Databases & Local State
 *.db
 *.sqlite3

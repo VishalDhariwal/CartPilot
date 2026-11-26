@@ -12,7 +12,12 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from cartpilot_common.db import sign_context
-from .auth import decode_access_token, get_db_connection
+from .auth import (
+    COOKIE_CUSTOMER_TOKEN,
+    COOKIE_STAFF_TOKEN,
+    decode_access_token,
+    get_db_connection,
+)
 from .config import get_settings
 
 router = APIRouter(prefix="/internal", tags=["Internal"])
@@ -23,6 +28,47 @@ CACHE_TTL_SECONDS = 15.0
 
 # Path regex to extract store_id if path is /api/stores/{store_id}/...
 _STORE_PATH_RE = re.compile(r"^/api/stores/([^/]+)")
+
+_PUBLIC_AUTHZ_PATHS = {
+    "/api/auth/login",
+    "/api/auth/customer/login",
+    "/api/auth/signup",
+    "/api/auth/otp/request",
+    "/api/auth/otp/verify",
+    "/api/auth/logout",
+    "/api/auth/customer/logout",
+    "/api/push/vapid-public-key",
+    "/healthz",
+    "/readyz",
+    "/metrics",
+}
+
+
+def _extract_forward_auth_token(
+    request: Request,
+    authorization: Optional[str],
+    clean_path: str,
+) -> str:
+    """Resolve JWT from Bearer header (mobile/API) or scoped HttpOnly session cookie (web)."""
+    if authorization:
+        if not authorization.startswith("Bearer "):
+            raise HTTPException(status_code=401, detail="Missing or malformed Authorization header")
+        raw_token = authorization.split(" ", 1)[1].strip()
+        if not raw_token:
+            raise HTTPException(status_code=401, detail="Missing or malformed Authorization header")
+        return raw_token
+
+    if clean_path.startswith("/api/customers") or clean_path.startswith("/api/orders"):
+        cookie_token = request.cookies.get(COOKIE_CUSTOMER_TOKEN)
+    elif clean_path.startswith("/api/stores") or clean_path.startswith("/api/platform"):
+        cookie_token = request.cookies.get(COOKIE_STAFF_TOKEN)
+    else:
+        cookie_token = request.cookies.get(COOKIE_STAFF_TOKEN) or request.cookies.get(COOKIE_CUSTOMER_TOKEN)
+
+    if cookie_token and cookie_token.strip():
+        return cookie_token.strip()
+
+    raise HTTPException(status_code=401, detail="Missing or malformed Authorization header")
 
 
 class SystemCtxRequest(BaseModel):
@@ -50,34 +96,25 @@ def gateway_forward_auth(
     """
     settings = get_settings()
     path = x_forwarded_uri or request.url.path
+    clean_path = path.split("?", 1)[0]
     method = (x_forwarded_method or request.method).upper()
 
-    # Public paths bypass forwardAuth
+    # Preflight & public paths bypass forwardAuth
     if (
-        path.startswith("/api/market")
-        or path.startswith("/mcp")
-        or path in (
-            "/api/auth/login",
-            "/api/auth/signup",
-            "/api/auth/otp/request",
-            "/api/auth/otp/verify",
-            "/healthz",
-            "/readyz",
-            "/metrics",
-        )
+        method == "OPTIONS"
+        or clean_path.startswith("/api/market")
+        or clean_path.startswith("/mcp")
+        or clean_path in _PUBLIC_AUTHZ_PATHS
     ):
         return Response(status_code=200)
 
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing or malformed Authorization header")
-
-    raw_token = authorization.split(" ", 1)[1].strip()
+    raw_token = _extract_forward_auth_token(request, authorization, clean_path)
     token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
     # Extract store_id from path prefix if present
-    store_match = _STORE_PATH_RE.match(path)
+    store_match = _STORE_PATH_RE.match(clean_path)
     store_id_in_path = store_match.group(1) if store_match else None
-    cache_path_key = f"/api/stores/{store_id_in_path}" if store_id_in_path else path.split("?")[0]
+    cache_path_key = f"/api/stores/{store_id_in_path}" if store_id_in_path else clean_path
 
     cache_key = (token_hash, method, cache_path_key)
     now = time.time()
@@ -103,11 +140,11 @@ def gateway_forward_auth(
     tv = payload.get("tv")
 
     # Determine target audience service
-    if path.startswith("/api/auth") or path.startswith("/api/customers") or path.startswith("/api/platform") or path == "/api/stores":
+    if clean_path.startswith("/api/auth") or clean_path.startswith("/api/customers") or clean_path.startswith("/api/platform") or clean_path == "/api/stores":
         target_aud = "identity"
-    elif path.startswith("/api/stores/") and "/ask" in path:
+    elif clean_path.startswith("/api/stores/") and "/ask" in clean_path:
         target_aud = "copilot"
-    elif path.startswith("/api/market"):
+    elif clean_path.startswith("/api/market"):
         target_aud = "market"
     else:
         target_aud = "core"

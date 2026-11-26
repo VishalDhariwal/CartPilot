@@ -5,8 +5,9 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from fastapi import HTTPException
+from cartpilot_common.availability import LOOSE_UNITS
 from cartpilot_common.db import public_transaction
-from .search import haversine_distance_km, search_marketplace
+from .search import haversine_distance_km, search_marketplace, sellable_pack_options
 from .config import get_settings
 
 
@@ -67,16 +68,28 @@ class LLMAssistantOutput(BaseModel):
 
 # --- Helper to format listing_search row into product card ---
 
-def _build_listing_card(row: Dict[str, Any]) -> Dict[str, Any]:
+def _build_listing_card(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    unit = row.get("unit") or "piece"
+    avail_qty = row.get("available_qty")
+    packs = sellable_pack_options(unit, row.get("pack_options"), avail_qty)
+    if row.get("availability") == "out_of_stock" or (unit in LOOSE_UNITS and not packs):
+        return None
     return {
         "product_id": row["product_id"],
         "product_name": row["product_name"],
+        "name": row["product_name"],
         "brand": row["brand"],
         "price_paise": row["price_paise"],
         "mrp_paise": row["mrp_paise"],
         "availability": row["availability"],
-        "unit": row["unit"],
+        "available_qty": avail_qty,
+        "unit": unit,
+        "price_unit_qty": row.get("price_unit_qty") or 1,
+        "pack_options": packs,
         "image_url": row["image_url"],
+        "store_id": row.get("store_id"),
+        "store_slug": row["store_slug"],
+        "store_name": row["store_name"],
         "store": {
             "slug": row["store_slug"],
             "name": row["store_name"],
@@ -151,10 +164,14 @@ def process_assistant_chat(req: AssistantChatRequest, client_ip: str) -> Dict[st
                     """
                     SELECT
                         ls.product_id, ls.product_name, ls.brand, ls.price_paise,
-                        ls.mrp_paise, ls.availability, ls.unit, ls.image_url,
-                        ls.store_slug, ls.store_name
+                        ls.mrp_paise, ls.availability, ls.available_qty, ls.unit,
+                        ls.price_unit_qty, ls.pack_options, ls.image_url,
+                        ls.store_id, ls.store_slug, ls.store_name
                     FROM listing_search ls
-                    WHERE ls.product_id = ANY(%s) AND ls.visible = true AND ls.store_status = 'live';
+                    WHERE ls.product_id = ANY(%s)
+                      AND ls.visible = true
+                      AND ls.store_status = 'live'
+                      AND ls.availability != 'out_of_stock';
                     """,
                     (pids,)
                 )
@@ -175,7 +192,9 @@ def process_assistant_chat(req: AssistantChatRequest, client_ip: str) -> Dict[st
     for c in candidates[:8]:
         pid = c["product_id"]
         if pid in verified_db_rows:
-            cards.append(_build_listing_card(verified_db_rows[pid]))
+            built = _build_listing_card(verified_db_rows[pid])
+            if built:
+                cards.append(built)
 
     if cards:
         blocks.append({
@@ -196,11 +215,18 @@ def process_assistant_chat(req: AssistantChatRequest, client_ip: str) -> Dict[st
         store_name = cards[0]["store"]["name"]
         for card in cards[:4]:
             if card["store"]["slug"] == target_store and card["availability"] != "out_of_stock":
+                unit = card.get("unit") or "piece"
+                packs = card.get("pack_options") or []
+                if unit in LOOSE_UNITS and packs:
+                    unit_qty = card.get("price_unit_qty") or 1000
+                    line_price = round((packs[0] * card["price_paise"]) / max(1, unit_qty))
+                else:
+                    line_price = card["price_paise"]
                 basket_lines.append({
                     "product": card,
                     "qty": 1,
                 })
-                subtotal_paise += card["price_paise"]
+                subtotal_paise += line_price
 
         if basket_lines:
             blocks.append({

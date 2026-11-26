@@ -6,7 +6,7 @@ import { useCart } from "@/contexts/CartContext";
 import { formatINR } from "../lib/format";
 import { ImageWithFallback } from "../components/common/ImageWithFallback";
 import { QtyStepper } from "../components/common/QtyStepper";
-import { isLoose, packLabel, packOptionsOf, packPricePaise } from "../lib/loose";
+import { availablePacksFor, isLoose, packLabel, packPricePaise } from "../lib/loose";
 
 interface BasketLine {
   product: ListingCard;
@@ -30,9 +30,11 @@ export function ProposedBasketCard({
   const [lines, setLines] = useState<BasketLine[]>(initialLines);
   const [added, setAdded] = useState(false);
 
-  // Loose goods: the basket uses the store's smallest online pack (e.g. 500 g of dal)
+  // Loose goods: the basket uses the store's smallest available online pack (e.g. 500 g of dal)
   const lineUnit = (l: any) => {
-    const pack = isLoose(l.product.unit) ? packOptionsOf(l.product.pack_options)[0] : undefined;
+    const pack = isLoose(l.product.unit)
+      ? availablePacksFor(l.product.pack_options, l.product.available_qty)[0]
+      : undefined;
     return {
       pack,
       price: pack ? packPricePaise(pack, l.product.price_paise, l.product.price_unit_qty || 1000) : l.product.price_paise,

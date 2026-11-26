@@ -54,12 +54,12 @@ export function OfferList({ offers, product, className = "" }: OfferListProps) {
           const isOutOfStock = offer.availability === "out_of_stock";
 
           const handleAdd = () => {
+            if (isLoose(offer.unit) || isOutOfStock) return;
             const storeMeta = {
               slug: offer.store_slug,
               name: offer.store_name,
               id: offer.store_id,
             };
-            const isLooseItem = (product as any).unit && ["g", "kg", "ml", "l"].includes(String((product as any).unit).toLowerCase());
             const itemMeta = {
               productId: product.id,
               name: product.name,
@@ -67,10 +67,7 @@ export function OfferList({ offers, product, className = "" }: OfferListProps) {
               pricePaise: offer.price_paise,
               availability: offer.availability,
               imageUrl: product.imageUrl,
-              packQty: isLooseItem ? ((product as any).priceUnitQty || 1000) : undefined,
-              packLabel: isLooseItem ? (["g", "kg"].includes(String((product as any).unit).toLowerCase()) ? "1 kg" : "1 L") : undefined,
-              unit: (product as any).unit,
-              ratePaise: isLooseItem ? offer.price_paise : undefined,
+              unit: offer.unit || (product as any).unit,
             };
 
             const res = addToCart(storeMeta, itemMeta, 1);
@@ -129,6 +126,7 @@ export function OfferList({ offers, product, className = "" }: OfferListProps) {
                       product={product}
                       store={{ slug: offer.store_slug, name: offer.store_name, id: offer.store_id }}
                       availability={offer.availability}
+                      availableQty={offer.available_qty}
                       ratePaise={offer.price_paise}
                       unit={offer.unit}
                       priceUnitQty={offer.price_unit_qty || 1000}

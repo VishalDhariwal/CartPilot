@@ -28,6 +28,7 @@ VALID_SERVICES = {
     "pos": {"default_port": 8007, "kind": "web"},
     "procurement": {"default_port": 8009, "kind": "web"},
     "orders": {"default_port": 8008, "kind": "web"},
+    "vision": {"default_port": 8010, "kind": "web"},
     "frontend": {"default_port": 3000, "kind": "web"},
     "legacy": {"default_port": 8000, "kind": "web"},
     "monolith": {"default_port": 8000, "kind": "web"},
@@ -145,6 +146,13 @@ def main():
             if str(pos_path) not in sys.path:
                 sys.path.insert(0, str(pos_path))
             uvicorn.run("services.pos.app.main:app", host="0.0.0.0", port=port, log_level="info")
+
+    elif service == "vision":
+        vision_path = PROJECT_ROOT / "services" / "vision"
+        if str(vision_path) not in sys.path:
+            sys.path.insert(0, str(vision_path))
+        uvicorn.run("services.vision.app.main:app", host="0.0.0.0", port=port, log_level="info")
+
     elif service == "frontend":
         from fastapi import FastAPI
         from fastapi.staticfiles import StaticFiles

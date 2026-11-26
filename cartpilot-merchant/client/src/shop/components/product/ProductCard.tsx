@@ -38,6 +38,7 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
   const handleAdd = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (loose) return;
 
     const storeMeta = {
       slug: resolvedSlug,
@@ -52,10 +53,7 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
       pricePaise: item.price_paise,
       availability: item.availability,
       imageUrl: item.image_url,
-      packQty: loose ? (item.price_unit_qty || 1000) : undefined,
-      packLabel: loose ? (["g", "kg"].includes(String(item.unit).toLowerCase()) ? "1 kg" : "1 L") : undefined,
       unit: item.unit,
-      ratePaise: loose ? item.price_paise : undefined,
     };
 
     const res = addToCart(storeMeta, itemMeta, 1);
@@ -158,6 +156,7 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
                 product={{ id: item.product_id, name: item.product_name || item.name, brand: item.brand, imageUrl: item.image_url }}
                 store={{ slug: resolvedSlug, name: resolvedName, id: resolvedId }}
                 availability={item.availability}
+                availableQty={item.available_qty}
                 ratePaise={item.price_paise}
                 unit={item.unit}
                 priceUnitQty={item.price_unit_qty || 1000}
