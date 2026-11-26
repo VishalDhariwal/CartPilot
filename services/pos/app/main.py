@@ -51,6 +51,7 @@ from cartpilot_common.idempotency import UniversalIdempotencyMiddleware
 from services.pos.app.config import get_settings
 from services.pos.app.routes_pos import router as pos_router
 from services.pos.app.routes_approvals import router as approvals_router
+from services.pos.app.routes_vision import router as vision_router
 from services.pos.app.internal_api import router as internal_router
 
 settings = get_settings()
@@ -142,4 +143,5 @@ def readyz():
 # Include domain routers
 app.include_router(pos_router)
 app.include_router(approvals_router)
+app.include_router(vision_router)
 app.include_router(internal_router)

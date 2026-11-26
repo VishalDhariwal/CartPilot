@@ -33,6 +33,7 @@ import {
   ShoppingCart,
   ExternalLink,
   MessageSquare,
+  Camera,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,6 +43,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { AddItemSheet } from "@/components/store-admin/stock/AddItemSheet";
 import { CsvImportSheet } from "@/components/store-admin/stock/CsvImportSheet";
+import { VisionEnrollPanel } from "@/components/store-admin/VisionEnrollPanel";
 
 import {
   Dialog,
@@ -103,7 +105,8 @@ export default function StockPage() {
   // Item Panel Drawer
   const [selectedItem, setSelectedItem] = useState<any | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [panelTab, setPanelTab] = useState<"prices" | "purchase">("prices");
+  const [panelTab, setPanelTab] = useState<"prices" | "purchase" | "photos">("prices");
+  const [visionRefCounts, setVisionRefCounts] = useState<Record<string, number>>({});
   const [movements, setMovements] = useState<any[]>([]);
   const [batches, setBatches] = useState<any[]>([]);
   const [loadingMovements, setLoadingMovements] = useState(false);
@@ -1305,20 +1308,35 @@ export default function StockPage() {
           </DialogHeader>
 
           <Tabs value={panelTab} onValueChange={(v) => setPanelTab(v as any)} className="flex-1 flex flex-col overflow-hidden">
-            <TabsList className="grid grid-cols-2 mx-4 mt-3 bg-slate-100 rounded-xl p-1">
+            <TabsList className="grid grid-cols-3 mx-4 mt-3 bg-slate-100 rounded-xl p-1">
               <TabsTrigger
                 value="prices"
                 className="text-xs font-bold gap-1.5 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs"
               >
                 <Tag className="w-3.5 h-3.5 text-slate-500" />
-                <span>Change Prices</span>
+                <span>Prices</span>
               </TabsTrigger>
               <TabsTrigger
                 value="purchase"
                 className="text-xs font-bold gap-1.5 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs"
               >
                 <ShoppingCart className="w-3.5 h-3.5 text-slate-500" />
-                <span>Create Purchase Order</span>
+                <span>Restock</span>
+              </TabsTrigger>
+              <TabsTrigger
+                value="photos"
+                onClick={() => {
+                  if (storeId) {
+                    platformApi
+                      .posVisionStatus(storeId)
+                      .then((r) => setVisionRefCounts(r?.by_product || {}))
+                      .catch(() => {});
+                  }
+                }}
+                className="text-xs font-bold gap-1.5 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs"
+              >
+                <Camera className="w-3.5 h-3.5 text-slate-500" />
+                <span>Photos ({selectedItem ? visionRefCounts[selectedItem.product_id] ?? 0 : 0})</span>
               </TabsTrigger>
             </TabsList>
 
@@ -1770,6 +1788,24 @@ export default function StockPage() {
                   </div>
                 </div>
               )}
+            </TabsContent>
+
+            {/* TAB: Vision Training Photos (5-6 per product) */}
+            <TabsContent value="photos" className="flex-1 overflow-y-auto p-4">
+              {selectedItem && storeId ? (
+                <VisionEnrollPanel
+                  storeId={storeId}
+                  productId={selectedItem.product_id}
+                  productName={selectedItem.name}
+                  existingCount={visionRefCounts[selectedItem.product_id] ?? 0}
+                  onEnrolled={() => {
+                    platformApi
+                      .posVisionStatus(storeId)
+                      .then((r) => setVisionRefCounts(r?.by_product || {}))
+                      .catch(() => {});
+                  }}
+                />
+              ) : null}
             </TabsContent>
           </Tabs>
         </DialogContent>
