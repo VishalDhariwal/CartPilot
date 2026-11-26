@@ -355,6 +355,40 @@ export const platformApi = {
   async posMarkReviewed(storeId: string, saleId: string) {
     return apiRequest(`/api/stores/${storeId}/pos/sales/${saleId}/review`, { method: "POST" });
   },
+  async posVisionStatus(storeId: string) {
+    return apiRequest(`/api/stores/${storeId}/pos/vision/status`);
+  },
+  async posVisionEnroll(storeId: string, productId: string, body: { images_b64: string[]; angle_tags?: string[] }) {
+    return apiRequest(`/api/stores/${storeId}/pos/vision/enroll/${productId}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  async posVisionScan(storeId: string, body: { image_b64: string }) {
+    return apiRequest(`/api/stores/${storeId}/pos/vision-scan`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  async posVisionFeedback(
+    storeId: string,
+    body: {
+      scan_id?: string;
+      corrections: Array<{
+        box_id?: string;
+        detected_product_id?: string;
+        confirmed_product_id?: string;
+        action: "confirm" | "swap" | "assign" | "remove";
+        crop_b64?: string;
+        save_crop_as_ref?: boolean;
+      }>;
+    }
+  ) {
+    return apiRequest(`/api/stores/${storeId}/pos/vision/feedback`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
 
   // Marketplace Public
   async getNearbyStores(params: { lat?: number; lng?: number; radius_km?: number } = {}) {
