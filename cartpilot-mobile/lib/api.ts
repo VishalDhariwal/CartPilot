@@ -348,6 +348,67 @@ export const merchantApi = {
     }>(`/api/stores/${storeId}/pos/config`);
   },
 
+  visionGetStatus(storeId: string) {
+    return apiRequest<{
+      service_online: boolean;
+      detector?: string;
+      device?: string;
+      enrolled_products_count: number;
+      total_refs_count: number;
+      by_product: Record<string, number>;
+    }>(`/api/stores/${storeId}/pos/vision/status`);
+  },
+
+  visionEnrollProduct(
+    storeId: string,
+    productId: string,
+    body: { images_b64: string[]; angle_tags?: string[] }
+  ) {
+    return apiRequest<{ ok: boolean; product_id: string; enrolled_count: number }>(
+      `/api/stores/${storeId}/pos/vision/enroll/${productId}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    );
+  },
+
+  visionScanCounter(storeId: string, body: { image_b64: string }) {
+    return apiRequest<{
+      scan_id: string;
+      detector_backend?: string;
+      latency_ms: number;
+      detections: any[];
+      matched_items: any[];
+      doubtful_items: any[];
+      unmatched_boxes: any[];
+      summary: { total_boxes: number; high_count: number; doubt_count: number; unmatched_count: number };
+    }>(`/api/stores/${storeId}/pos/vision-scan`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  visionSubmitFeedback(
+    storeId: string,
+    body: {
+      scan_id?: string;
+      corrections: Array<{
+        box_id?: string;
+        detected_product_id?: string;
+        confirmed_product_id?: string;
+        action: 'confirm' | 'swap' | 'assign' | 'remove';
+        crop_b64?: string;
+        save_crop_as_ref?: boolean;
+      }>;
+    }
+  ) {
+    return apiRequest(`/api/stores/${storeId}/pos/vision/feedback`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
   posGetTopItems(storeId: string, limit = 20) {
     return apiRequest<{ items?: any[] } | any[]>(`/api/stores/${storeId}/pos/top-items?limit=${limit}`);
   },

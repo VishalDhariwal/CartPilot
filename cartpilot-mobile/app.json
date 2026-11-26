@@ -37,7 +37,13 @@
           "backgroundColor": "#ffffff"
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow CartPilot to scan counter items, barcodes, and product training photos."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

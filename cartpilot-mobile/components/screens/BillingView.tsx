@@ -16,6 +16,8 @@ import {
   View,
 } from 'react-native';
 import { MotionCard, ScalePressable } from '@/components/Motion';
+import { CounterVisionModal, StagedVisionBillItem } from '@/components/vision/CounterVisionModal';
+import { UpiQrSvg } from '@/components/vision/UpiQrSvg';
 import { THEME, cardShadow } from '@/constants/theme';
 import { useStaffAuth } from '@/contexts/StaffAuthContext';
 import { merchantApi } from '@/lib/api';
@@ -35,6 +37,9 @@ type CartLine = {
   qty: number; // pieces, grams, or ml
   enteredAs: 'qty' | 'weight';
   lineTotalPaise: number;
+  needsReview?: boolean;
+  confidence?: number;
+  doubtReason?: string | null;
 };
 
 type HeldBill = {
@@ -63,8 +68,9 @@ function roundToRupee(paise: number): number {
 }
 
 export function BillingView() {
-  const { activeStoreId } = useStaffAuth();
+  const { activeStoreId, stores } = useStaffAuth();
   const queryClient = useQueryClient();
+  const activeStoreName = stores.find((s) => s.id === activeStoreId)?.name || 'CartPilot Store';
 
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -83,6 +89,7 @@ export function BillingView() {
   // Loose-item modal state
   const [weighProduct, setWeighProduct] = useState<any | null>(null);
   const [weighValue, setWeighValue] = useState('500');
+  const [visionModalOpen, setVisionModalOpen] = useState(false);
 
   // Quote & Completed bill receipt modal
   const [serverQuote, setServerQuote] = useState<any | null>(null);
@@ -283,6 +290,54 @@ export function BillingView() {
     setCart((prev) => prev.filter((l) => l.lineId !== lineId));
   };
 
+  const confirmLineReview = (lineId: string) => {
+    setCart((prev) =>
+      prev.map((l) => (l.lineId === lineId ? { ...l, needsReview: false, doubtReason: null } : l))
+    );
+  };
+
+  const applyVisionItems = (staged: StagedVisionBillItem[]) => {
+    setCart((prev) => {
+      const next = [...prev];
+      for (const s of staged) {
+        const p = s.product;
+        const unit = String(p.unit || 'piece');
+        const pricePaise = Number(p.price_paise || 0);
+        const unitQty = Number(p.price_unit_qty || (unit === 'piece' ? 1 : 1000));
+        if (unit === 'piece' && !s.needsReview) {
+          const existingIdx = next.findIndex((l) => l.productId === p.product_id && l.unit === 'piece' && !l.needsReview);
+          if (existingIdx >= 0) {
+            const ex = next[existingIdx];
+            const newQty = ex.qty + s.qty;
+            next[existingIdx] = {
+              ...ex,
+              qty: newQty,
+              lineTotalPaise: calcLineTotal(newQty, ex.pricePaise, ex.priceUnitQty),
+            };
+            continue;
+          }
+        }
+        next.push({
+          lineId: newId('vis'),
+          productId: p.product_id,
+          name: p.name,
+          brand: p.brand,
+          sku: p.sku,
+          unit,
+          pricePaise,
+          priceUnitQty: unitQty,
+          qty: s.qty,
+          enteredAs: s.enteredAs,
+          lineTotalPaise: calcLineTotal(s.qty, pricePaise, unitQty),
+          needsReview: s.needsReview,
+          confidence: s.confidence,
+          doubtReason: s.doubtReason,
+        });
+      }
+      return next;
+    });
+  };
+
   const resetBill = () => {
     setCart([]);
     setDiscountRupees('');
@@ -332,13 +387,8 @@ export function BillingView() {
     setHeldModalOpen(false);
   };
 
-  const handleCompleteSale = async () => {
+  const executeSaleSubmission = async () => {
     if (!activeStoreId || cart.length === 0 || submitting) return;
-    if (paymentMode === 'upi' && !upiConfirmed) {
-      Alert.alert('Confirm UPI Payment', 'Please toggle "UPI payment received" before completing.');
-      return;
-    }
-
     setSubmitting(true);
     try {
       const clientTxnId = newId('pos');
@@ -382,6 +432,27 @@ export function BillingView() {
     }
   };
 
+  const handleCompleteSale = async () => {
+    if (!activeStoreId || cart.length === 0 || submitting) return;
+    if (paymentMode === 'upi' && !upiConfirmed) {
+      Alert.alert('Confirm UPI Payment', 'Please toggle "UPI payment received" before completing.');
+      return;
+    }
+    const unconfirmed = cart.filter((l) => l.needsReview).length;
+    if (unconfirmed > 0) {
+      Alert.alert(
+        'Review Highlighted Items',
+        `${unconfirmed} scanned item${unconfirmed === 1 ? ' has' : 's have'} low confidence and ${unconfirmed === 1 ? 'is' : 'are'} highlighted in yellow. Complete anyway?`,
+        [
+          { text: 'Review First', style: 'cancel' },
+          { text: 'Complete Bill', onPress: () => void executeSaleSubmission() },
+        ]
+      );
+      return;
+    }
+    await executeSaleSubmission();
+  };
+
   const weighUnitLabel = weighProduct?.unit === 'ml' || weighProduct?.unit === 'l' ? 'ml' : 'g';
   const weighPresets: number[] =
     weighProduct && Array.isArray(weighProduct.quick_weights) && weighProduct.quick_weights.length
@@ -416,6 +487,14 @@ export function BillingView() {
               </Pressable>
             ) : null}
           </View>
+
+          <Pressable
+            onPress={() => setVisionModalOpen(true)}
+            style={styles.scanCamBtn}
+          >
+            <Ionicons name="camera-outline" size={18} color="#ffffff" />
+            <Text style={styles.scanCamText}>Scan</Text>
+          </Pressable>
 
           {heldBills.length > 0 ? (
             <Pressable style={styles.heldBadgeBtn} onPress={() => setHeldModalOpen(true)}>
@@ -518,8 +597,15 @@ export function BillingView() {
             </View>
             <Text style={styles.emptyTitle}>Bill is empty</Text>
             <Text style={styles.emptySubtitle}>
-              Search by item name, SKU, or enter/scan a barcode above to start billing.
+              Search by item name, scan a barcode, or snap a photo of items placed on the counter.
             </Text>
+            <Pressable
+              onPress={() => setVisionModalOpen(true)}
+              style={styles.emptyScanBtn}
+            >
+              <Ionicons name="camera" size={17} color="#ffffff" />
+              <Text style={styles.emptyScanBtnText}>Scan Counter Items</Text>
+            </Pressable>
           </View>
         ) : (
           <MotionCard style={styles.tableCard}>
@@ -535,7 +621,11 @@ export function BillingView() {
             {cart.map((line, idx) => (
               <View
                 key={line.lineId}
-                style={[styles.tableRow, idx % 2 === 1 && { backgroundColor: '#f8fafc' }]}
+                style={[
+                  styles.tableRow,
+                  idx % 2 === 1 && { backgroundColor: '#f8fafc' },
+                  line.needsReview && styles.tableRowDoubt,
+                ]}
               >
                 <View style={{ flex: 1.9, paddingRight: 6 }}>
                   <Text style={styles.tdName} numberOfLines={2}>
@@ -547,6 +637,19 @@ export function BillingView() {
                       ? ` / ${formatQty(line.priceUnitQty, line.unit)}`
                       : ' each'}
                   </Text>
+                  {line.needsReview ? (
+                    <View style={styles.doubtRowBadgeWrap}>
+                      <Text style={styles.doubtRowReason} numberOfLines={1}>
+                        ⚠ {line.doubtReason || 'Low confidence — verify'}
+                      </Text>
+                      <Pressable
+                        onPress={() => confirmLineReview(line.lineId)}
+                        style={styles.doubtRowConfirmBtn}
+                      >
+                        <Text style={styles.doubtRowConfirmText}>Looks Right</Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
                 </View>
 
                 <View style={styles.stepperCell}>
@@ -629,15 +732,25 @@ export function BillingView() {
             ))}
           </View>
 
-          {/* UPI Confirmation Strip */}
+          {/* UPI QR + Confirmation Strip */}
           {paymentMode === 'upi' ? (
             <View style={styles.upiBox}>
+              {posConfig?.upi_vpa && billTotal > 0 ? (
+                <UpiQrSvg
+                  value={`upi://pay?pa=${encodeURIComponent(posConfig.upi_vpa)}&pn=${encodeURIComponent(activeStoreName)}&am=${(billTotal / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent('Counter Bill')}`}
+                  size={148}
+                />
+              ) : (
+                <Text style={styles.upiMissingNote}>
+                  Configure store UPI ID in Settings to generate a scannable QR code.
+                </Text>
+              )}
               <View style={styles.upiTopRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.upiTitle}>
                     {posConfig?.upi_vpa ? `UPI: ${posConfig.upi_vpa}` : 'Store UPI Payment'}
                   </Text>
-                  <Text style={styles.upiHint}>Confirm money arrived before completing</Text>
+                  <Text style={styles.upiHint}>Ask customer to scan QR, then confirm received</Text>
                 </View>
                 <Switch
                   value={upiConfirmed}
@@ -667,7 +780,11 @@ export function BillingView() {
               <>
                 <Ionicons name="checkmark-circle-outline" size={20} color="#ffffff" />
                 <Text style={styles.completeBtnText}>
-                  Complete Bill · {formatRupees(billTotal)}
+                  {paymentMode === 'cash'
+                    ? `Mark Paid (Cash) · ${formatRupees(billTotal)}`
+                    : paymentMode === 'upi'
+                    ? `Complete UPI Bill · ${formatRupees(billTotal)}`
+                    : `Complete Bill · ${formatRupees(billTotal)}`}
                 </Text>
               </>
             )}
@@ -809,6 +926,16 @@ export function BillingView() {
           </Pressable>
         </Pressable>
       </Modal>
+      {/* Vision Counter Scanner Modal */}
+      {activeStoreId ? (
+        <CounterVisionModal
+          visible={visionModalOpen}
+          storeId={activeStoreId}
+          onClose={() => setVisionModalOpen(false)}
+          onBarcodeHit={(prod) => selectProduct(prod)}
+          onApplyScanned={(items) => applyVisionItems(items)}
+        />
+      ) : null}
     </KeyboardAvoidingView>
   );
 }
@@ -1122,4 +1249,31 @@ const styles = StyleSheet.create({
   },
   receiptTotalLabel: { fontSize: 14, fontWeight: '700', color: THEME.textSecondary },
   receiptTotalValue: { fontSize: 22, fontWeight: '800', color: THEME.primary },
+  scanCamBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: THEME.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 11,
+  },
+  scanCamText: { color: '#ffffff', fontSize: 12.5, fontWeight: '800' },
+  emptyScanBtn: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: THEME.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  emptyScanBtnText: { color: '#ffffff', fontWeight: '800', fontSize: 13.5 },
+  tableRowDoubt: { backgroundColor: '#fffbeb', borderLeftWidth: 4, borderLeftColor: '#f59e0b' },
+  doubtRowBadgeWrap: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4, flexWrap: 'wrap' },
+  doubtRowReason: { fontSize: 11, color: '#b45309', fontWeight: '700', flexShrink: 1 },
+  doubtRowConfirmBtn: { backgroundColor: '#15803d', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 },
+  doubtRowConfirmText: { color: '#ffffff', fontSize: 10.5, fontWeight: '800' },
+  upiMissingNote: { fontSize: 11.5, color: '#b45309', fontWeight: '600', textAlign: 'center', paddingVertical: 6 },
 });

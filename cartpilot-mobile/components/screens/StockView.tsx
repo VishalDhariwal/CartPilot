@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import { THEME, cardShadow } from '@/constants/theme';
+import { ProductPhotoEnrollModal } from '@/components/vision/ProductPhotoEnrollModal';
 import { useStaffAuth } from '@/contexts/StaffAuthContext';
 import { merchantApi, StockItem } from '@/lib/api';
 import { formatQty, formatRupees } from '@/lib/format';
@@ -30,6 +31,14 @@ export function StockView() {
   const [editingItem, setEditingItem] = useState<StockItem | null>(null);
   const [countedQty, setCountedQty] = useState('');
   const [fixReason, setFixReason] = useState('Physical stock count');
+  const [enrollProduct, setEnrollProduct] = useState<StockItem | null>(null);
+
+  const { data: visionStatus, refetch: refetchVisionStatus } = useQuery({
+    queryKey: ['vision-status', activeStoreId],
+    queryFn: () => merchantApi.visionGetStatus(activeStoreId!),
+    enabled: !!activeStoreId,
+    retry: false,
+  });
 
   const { data, isLoading, isRefetching, refetch, error } = useQuery({
     queryKey: ['stock', activeStoreId, filter, search],
@@ -188,9 +197,16 @@ export function StockView() {
                       {formatQty(item.on_hand ?? 0, item.unit)}
                     </Text>
                   </View>
-                  <Pressable style={styles.fixBtn} onPress={() => openFixModal(item)}>
-                    <Text style={styles.fixBtnText}>Fix Count</Text>
-                  </Pressable>
+                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                    <Pressable style={styles.fixBtn} onPress={() => setEnrollProduct(item)}>
+                      <Text style={styles.fixBtnText}>
+                        Photos ({visionStatus?.by_product?.[item.product_id] ?? 0})
+                      </Text>
+                    </Pressable>
+                    <Pressable style={styles.fixBtn} onPress={() => openFixModal(item)}>
+                      <Text style={styles.fixBtnText}>Fix Count</Text>
+                    </Pressable>
+                  </View>
                 </View>
               </View>
             );
@@ -247,6 +263,19 @@ export function StockView() {
           </View>
         </View>
       </Modal>
+
+      {activeStoreId ? (
+        <ProductPhotoEnrollModal
+          visible={!!enrollProduct}
+          storeId={activeStoreId}
+          product={enrollProduct}
+          existingCount={enrollProduct ? visionStatus?.by_product?.[enrollProduct.product_id] ?? 0 : 0}
+          onClose={() => setEnrollProduct(null)}
+          onEnrolled={() => {
+            void refetchVisionStatus();
+          }}
+        />
+      ) : null}
     </View>
   );
 }
