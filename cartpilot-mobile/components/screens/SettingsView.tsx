@@ -1,10 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -14,13 +16,24 @@ import { THEME, cardShadow } from '@/constants/theme';
 import { useAppMode } from '@/contexts/AppModeContext';
 import { hasRole, useStaffAuth } from '@/contexts/StaffAuthContext';
 import { useTabConfig } from '@/contexts/TabConfigContext';
-import { getDefaultApiUrl, getEffectiveApiUrl } from '@/lib/api';
+import { getDefaultApiUrl, getEffectiveApiUrl, merchantApi } from '@/lib/api';
+import {
+  DAY_KEYS,
+  DAY_SHORT_LABELS,
+  DayKey,
+  WeekOpeningHours,
+  createDefaultWeekHours,
+  parseOpeningHours,
+  serializeOpeningHours,
+  validateWeekHours,
+} from '@/lib/openingHours';
 import { secureStorage } from '@/lib/storage';
 
 export function SettingsView() {
   const { setAppMode } = useAppMode();
   const { staff, stores, activeStore, activeStoreId, setActiveStoreId, logout } = useStaffAuth();
   const { mainTabs, setMainTabs, resetMainTabs } = useTabConfig();
+  const queryClient = useQueryClient();
 
   const [apiUrl, setApiUrl] = useState('');
   const [pingResult, setPingResult] = useState<string | null>(null);
@@ -28,6 +41,23 @@ export function SettingsView() {
   const [savingTabs, setSavingTabs] = useState(false);
 
   const isOwner = hasRole(activeStore?.role, 'owner');
+  const [openingHours, setOpeningHours] = useState<WeekOpeningHours>(() => createDefaultWeekHours());
+  const [bulkOpenTime, setBulkOpenTime] = useState('08:00');
+  const [bulkCloseTime, setBulkCloseTime] = useState('22:00');
+  const [savingHours, setSavingHours] = useState(false);
+
+  const { data: storeRes } = useQuery({
+    queryKey: ['store-details', activeStoreId],
+    queryFn: () => merchantApi.getStore(activeStoreId!),
+    enabled: !!activeStoreId && isOwner,
+  });
+
+  useEffect(() => {
+    const storeObj = storeRes?.store || storeRes;
+    if (storeObj) {
+      setOpeningHours(parseOpeningHours(storeObj.opening_hours));
+    }
+  }, [storeRes]);
 
   useEffect(() => {
     void getEffectiveApiUrl().then(setApiUrl);
@@ -81,6 +111,28 @@ export function SettingsView() {
     await resetMainTabs();
     setDraftTabs([...DEFAULT_MAIN_TABS]);
     Alert.alert('Reset', 'Bottom tabs restored to Today, Billing, Orders, Copilot.');
+  };
+
+  const handleSaveOpeningHours = async () => {
+    if (!activeStoreId || !isOwner || savingHours) return;
+    const err = validateWeekHours(openingHours);
+    if (err) {
+      Alert.alert('Invalid Timing', err);
+      return;
+    }
+    setSavingHours(true);
+    try {
+      await merchantApi.updateStore(activeStoreId, {
+        opening_hours: serializeOpeningHours(openingHours),
+      });
+      await queryClient.invalidateQueries({ queryKey: ['store-details', activeStoreId] });
+      await queryClient.invalidateQueries({ queryKey: ['today', activeStoreId] });
+      Alert.alert('Saved', 'Store opening and closing timings updated.');
+    } catch (e: any) {
+      Alert.alert('Save Failed', e?.message || 'Could not update store timings.');
+    } finally {
+      setSavingHours(false);
+    }
   };
 
   const handleSaveApiUrl = async () => {
@@ -142,6 +194,114 @@ export function SettingsView() {
           <Text style={styles.primaryBtnText}>Switch to Shopper App</Text>
         </Pressable>
       </View>
+
+      {/* Owner-only Store Opening & Closing Timing */}
+      {isOwner ? (
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>Store Opening &amp; Closing Timing</Text>
+          <Text style={styles.helper}>
+            Set daily opening and closing times (24h HH:MM, e.g. 08:00 to 22:00).
+          </Text>
+
+          <View style={styles.bulkHoursRow}>
+            <TextInput
+              style={styles.timeInput}
+              value={bulkOpenTime}
+              onChangeText={setBulkOpenTime}
+              placeholder="08:00"
+              maxLength={5}
+              keyboardType="numbers-and-punctuation"
+            />
+            <Text style={styles.timeSep}>to</Text>
+            <TextInput
+              style={styles.timeInput}
+              value={bulkCloseTime}
+              onChangeText={setBulkCloseTime}
+              placeholder="22:00"
+              maxLength={5}
+              keyboardType="numbers-and-punctuation"
+            />
+            <Pressable
+              style={[styles.secondaryBtn, { paddingVertical: 8, flex: 1.2 }]}
+              onPress={() =>
+                setOpeningHours(
+                  DAY_KEYS.reduce((acc, day) => {
+                    acc[day] = { closed: false, open: bulkOpenTime, close: bulkCloseTime };
+                    return acc;
+                  }, {} as WeekOpeningHours)
+                )
+              }
+            >
+              <Text style={styles.secondaryBtnText}>Apply All</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.hoursList}>
+            {DAY_KEYS.map((day: DayKey) => {
+              const row = openingHours[day];
+              return (
+                <View key={day} style={styles.dayRow}>
+                  <View style={styles.dayLeft}>
+                    <Switch
+                      value={!row.closed}
+                      onValueChange={(openChecked) =>
+                        setOpeningHours((prev) => ({
+                          ...prev,
+                          [day]: { ...prev[day], closed: !openChecked },
+                        }))
+                      }
+                      trackColor={{ false: '#cbd5e1', true: THEME.primary }}
+                    />
+                    <Text style={styles.dayLabel}>{DAY_SHORT_LABELS[day]}</Text>
+                  </View>
+
+                  {row.closed ? (
+                    <Text style={styles.closedBadge}>Closed</Text>
+                  ) : (
+                    <View style={styles.dayInputs}>
+                      <TextInput
+                        style={styles.timeInput}
+                        value={row.open}
+                        onChangeText={(val) =>
+                          setOpeningHours((prev) => ({
+                            ...prev,
+                            [day]: { ...prev[day], open: val },
+                          }))
+                        }
+                        maxLength={5}
+                        keyboardType="numbers-and-punctuation"
+                      />
+                      <Text style={styles.timeSep}>–</Text>
+                      <TextInput
+                        style={styles.timeInput}
+                        value={row.close}
+                        onChangeText={(val) =>
+                          setOpeningHours((prev) => ({
+                            ...prev,
+                            [day]: { ...prev[day], close: val },
+                          }))
+                        }
+                        maxLength={5}
+                        keyboardType="numbers-and-punctuation"
+                      />
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+
+          <Pressable
+            style={[styles.primaryBtn, savingHours && { opacity: 0.6 }]}
+            disabled={savingHours}
+            onPress={() => void handleSaveOpeningHours()}
+          >
+            <Text style={styles.primaryBtnText}>
+              {savingHours ? 'Saving...' : 'Save Store Timings'}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {/* Owner-only Main 4 Tabs Customizer */}
       {isOwner ? (
@@ -404,6 +564,42 @@ const styles = StyleSheet.create({
   },
   secondaryBtnText: { fontSize: 13, fontWeight: '600', color: '#334155' },
   pingText: { fontSize: 12, color: THEME.primary, fontWeight: '600' },
+  bulkHoursRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  hoursList: { gap: 8, marginTop: 2 },
+  dayRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  dayLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dayLabel: { fontSize: 13, fontWeight: '700', color: THEME.text, width: 34 },
+  dayInputs: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  timeInput: {
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    fontSize: 13,
+    fontWeight: '600',
+    color: THEME.text,
+    width: 64,
+    textAlign: 'center',
+    backgroundColor: '#ffffff',
+  },
+  timeSep: { fontSize: 12, color: '#64748b', fontWeight: '600' },
+  closedBadge: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#e11d48',
+    backgroundColor: '#fff1f2',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
   logoutBtn: {
     flexDirection: 'row',
     alignItems: 'center',

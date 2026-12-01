@@ -315,6 +315,7 @@ export default function StoreOrdersBoard() {
   // ---- actions
   const afterChange = async () => {
     await Promise.all([loadActive(false), refreshInbox(), loadCompletedOrders(false)]);
+    window.dispatchEvent(new Event("cartpilot-orders-updated"));
   };
 
   const handleTransition = async (orderId: string, nextStatus: string, payload: any = {}) => {

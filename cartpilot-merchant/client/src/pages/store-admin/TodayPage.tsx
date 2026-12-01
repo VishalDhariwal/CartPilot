@@ -142,6 +142,7 @@ export default function TodayPage() {
   const { staff, stores } = useStaffAuth();
   const activeStore = stores.find((s) => s.id === storeId);
   const role = activeStore?.role;
+  const isOwnerOrManager = hasRole(role, "manager");
   const [, setLocation] = useLocation();
 
   const { isOnline, pendingCount, failedCount } = useOfflineSync(storeId);
@@ -194,14 +195,17 @@ export default function TodayPage() {
   }, [storeId]);
 
   useEffect(() => {
-    if (!storeId) return;
+    if (!storeId || !isOwnerOrManager) {
+      setSuppliers([]);
+      return;
+    }
     platformApi
       .getSuppliers(storeId)
       .then((res: any) => {
         setSuppliers(res?.suppliers || (Array.isArray(res) ? res : []));
       })
       .catch(() => setSuppliers([]));
-  }, [storeId]);
+  }, [storeId, isOwnerOrManager]);
 
   const handleOpenPoModal = (item: any) => {
     setSelectedPoItem(item);
@@ -331,7 +335,6 @@ export default function TodayPage() {
   }, [loadTodayData, waitingCount]);
 
   const canSeeMoney = data?.viewer?.can_see_money ?? hasRole(role, "manager");
-  const isOwnerOrManager = hasRole(role, "manager");
 
   const getGreeting = () => {
     const hr = new Date().getHours();
@@ -524,7 +527,7 @@ export default function TodayPage() {
 
       {/* 5.1 (2) TodayTiles (Max 4 tiles) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {/* Tile 1: Sales today */}
+        {/* Tile 1: Sales today (or Bills today for operational staff) */}
         {canSeeMoney ? (
           <Link
             href="/store-admin/sales"
@@ -534,48 +537,73 @@ export default function TodayPage() {
               Sales today
             </span>
             <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
-              {data?.today?.sales_paise != null ? rupees(data.today.sales_paise) : "—"}
+              {rupees(data?.today?.sales_paise ?? 0)}
             </div>
           </Link>
         ) : (
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm">
-            <span className="text-xs font-semibold text-slate-400 block">Bills today</span>
+          <Link
+            href="/store-admin/pos"
+            className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
+          >
+            <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
+              Bills today
+            </span>
             <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
               {data?.today?.bills ?? 0}
             </div>
-          </div>
+          </Link>
         )}
 
-        {/* Tile 2: Bills today */}
-        <Link
-          href="/store-admin/sales"
-          className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
-        >
-          <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
-            Bills today
-          </span>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
-            {data?.today?.bills ?? 0}
-          </div>
-        </Link>
+        {/* Tile 2: Bills today (managers/money-enabled) OR Completed today (operational staff) */}
+        {canSeeMoney ? (
+          <Link
+            href="/store-admin/sales"
+            className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
+          >
+            <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
+              Bills today
+            </span>
+            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
+              {data?.today?.bills ?? 0}
+            </div>
+          </Link>
+        ) : (
+          <Link
+            href="/store-admin/orders"
+            className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
+          >
+            <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
+              Completed today
+            </span>
+            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
+              {data?.orders?.done_today ?? 0}
+            </div>
+          </Link>
+        )}
 
         {/* Tile 3: Online orders */}
-        <Link
-          href="/store-admin/orders"
-          className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
-              Online orders
-            </span>
-            {(data?.orders?.waiting || 0) > 0 && (
-              <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
-            )}
-          </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
-            {data?.orders?.waiting ?? 0}
-          </div>
-        </Link>
+        {(() => {
+          const onlineNotReadyCount =
+            data?.orders?.not_ready ?? ((data?.orders?.waiting || 0) + (data?.orders?.packing || 0));
+          return (
+            <Link
+              href="/store-admin/orders"
+              className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
+                  Online orders
+                </span>
+                {onlineNotReadyCount > 0 && (
+                  <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
+                )}
+              </div>
+              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
+                {onlineNotReadyCount}
+              </div>
+            </Link>
+          );
+        })()}
 
         {/* Tile 4: Stock alerts */}
         <Link
@@ -760,12 +788,21 @@ export default function TodayPage() {
             <h3 className="font-extrabold text-sm sm:text-base text-slate-900">
               Running out soon
             </h3>
-            <Link
-              href="/store-admin/buying"
-              className="text-xs font-bold text-teal-700 hover:underline"
-            >
-              Make shopping list →
-            </Link>
+            {isOwnerOrManager ? (
+              <Link
+                href="/store-admin/buying"
+                className="text-xs font-bold text-teal-700 hover:underline"
+              >
+                Make shopping list →
+              </Link>
+            ) : (
+              <Link
+                href="/store-admin/stock?filter=low"
+                className="text-xs font-bold text-teal-700 hover:underline"
+              >
+                View stock →
+              </Link>
+            )}
           </div>
 
           {(() => {
@@ -775,9 +812,13 @@ export default function TodayPage() {
                 {list.slice(0, 5).map((it: any) => (
                   <div
                     key={it.product_id}
-                    onClick={() => handleOpenPoModal(it)}
+                    onClick={() =>
+                      isOwnerOrManager
+                        ? handleOpenPoModal(it)
+                        : setLocation("/store-admin/stock?filter=low")
+                    }
                     className="py-2.5 px-2 -mx-2 rounded-xl flex items-center justify-between text-xs hover:bg-slate-50 transition-colors cursor-pointer group"
-                    title="Click to create and place purchase order"
+                    title={isOwnerOrManager ? "Click to create and place purchase order" : "View low stock items"}
                   >
                     <div className="min-w-0 mr-2 flex-1">
                       <span className="font-bold text-slate-900 block truncate group-hover:text-teal-700 transition-colors">
@@ -791,17 +832,19 @@ export default function TodayPage() {
                       <span className="font-extrabold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full">
                         {it.days_left != null ? `~${Number(it.days_left).toFixed(1)} days` : "Low"}
                       </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleOpenPoModal(it);
-                        }}
-                        className="px-2 py-1 rounded-lg bg-teal-50 group-hover:bg-teal-700 text-teal-800 group-hover:text-white font-bold text-[11px] border border-teal-200 group-hover:border-teal-700 transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
-                      >
-                        <PackagePlus className="w-3.5 h-3.5" />
-                        <span>Order</span>
-                      </button>
+                      {isOwnerOrManager && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenPoModal(it);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-teal-50 group-hover:bg-teal-700 text-teal-800 group-hover:text-white font-bold text-[11px] border border-teal-200 group-hover:border-teal-700 transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
+                        >
+                          <PackagePlus className="w-3.5 h-3.5" />
+                          <span>Order</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -827,17 +870,21 @@ export default function TodayPage() {
                 </h3>
                 <p className="text-[11px] text-slate-500">
                   {data?.top_selling_today && data.top_selling_today.length > 0
-                    ? `Top ${data.top_selling_today.length} gross sales today`
+                    ? canSeeMoney
+                      ? `Top ${data.top_selling_today.length} gross sales today`
+                      : `Top ${data.top_selling_today.length} fast-moving items (by qty)`
                     : "No sales recorded yet today"}
                 </p>
               </div>
             </div>
-            <Link
-              href="/store-admin/sales"
-              className="text-xs font-bold text-teal-700 hover:underline"
-            >
-              Sales details →
-            </Link>
+            {canSeeMoney && (
+              <Link
+                href="/store-admin/sales"
+                className="text-xs font-bold text-teal-700 hover:underline"
+              >
+                Sales details →
+              </Link>
+            )}
           </div>
 
           {data?.top_selling_today && data.top_selling_today.length > 0 ? (
@@ -874,7 +921,7 @@ export default function TodayPage() {
                               ? "bg-slate-900 border-slate-900 text-white shadow-sm scale-105"
                               : "bg-slate-50 border-slate-200/80 text-slate-600 hover:bg-slate-100 hover:border-slate-300"
                           }`}
-                          title={`${it.name} - ${rupees(it.gross_sales_paise)} (${it.qty} sold)`}
+                          title={`${it.name} - ${canSeeMoney && it.gross_sales_paise != null ? `${rupees(it.gross_sales_paise)} (${it.qty} sold)` : `${it.qty} sold`}`}
                         >
                           <span
                             className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -933,7 +980,7 @@ export default function TodayPage() {
                   <span className="text-slate-800 font-medium truncate">{act.summary}</span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  {act.amount_paise != null && (
+                  {canSeeMoney && act.amount_paise != null && (
                     <span className="font-bold text-slate-900">{rupees(act.amount_paise)}</span>
                   )}
                   <span className="text-[11px] text-slate-400">

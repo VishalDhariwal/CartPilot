@@ -77,6 +77,11 @@ export interface TodayDashboardData {
     online_paused?: boolean;
     online_paused_note?: string;
   };
+  viewer?: {
+    role?: string;
+    can_see_money?: boolean;
+    name?: string;
+  };
   today?: {
     sales_paise?: number;
     online_paise?: number;
@@ -85,7 +90,9 @@ export interface TodayDashboardData {
   orders?: {
     waiting?: number;
     packing?: number;
+    not_ready?: number;
     ready?: number;
+    done_today?: number;
   };
   stock?: {
     low?: number;
@@ -479,5 +486,12 @@ export const merchantApi = {
 
   getStore(storeId: string) {
     return apiRequest<any>(`/api/stores/${storeId}`);
+  },
+
+  updateStore(storeId: string, data: Record<string, any>) {
+    return apiRequest<any>(`/api/stores/${storeId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
   },
 };

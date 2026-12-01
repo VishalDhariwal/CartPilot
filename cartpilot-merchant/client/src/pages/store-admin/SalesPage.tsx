@@ -73,6 +73,7 @@ export default function SalesPage() {
   const [salesRange, setSalesRange] = useState<"today" | "week" | "month" | "90d" | "year">("week");
   const [salesData, setSalesData] = useState<any>(null);
   const [loadingSales, setLoadingSales] = useState(false);
+  const [moneyRestricted, setMoneyRestricted] = useState(false);
 
   // Top 10 Items range filter: '7d' (7 days), '1m' (1 month), '3m' (3 months), '1y' (1 year)
   const [topItemsRange, setTopItemsRange] = useState<"7d" | "1m" | "3m" | "1y">("7d");
@@ -111,9 +112,15 @@ export default function SalesPage() {
       const toStr = now.toISOString().slice(0, 10);
 
       const res = await platformApi.getMoneySales(storeId, fromStr, toStr);
+      setMoneyRestricted(false);
       setSalesData(res);
     } catch (err: any) {
-      toast.error(err.message || "Failed to load sales summary");
+      const msg = String(err?.message || "").toLowerCase();
+      if (msg.includes("permission") || msg.includes("forbidden") || msg.includes("403")) {
+        setMoneyRestricted(true);
+      } else {
+        toast.error(err.message || "Failed to load sales summary");
+      }
     } finally {
       setLoadingSales(false);
     }
@@ -121,7 +128,7 @@ export default function SalesPage() {
 
   // Load dedicated Top 10 Items by chosen range ('7d', '1m', '3m', '1y')
   const loadTopItems = useCallback(async () => {
-    if (!storeId) return;
+    if (!storeId || moneyRestricted) return;
     setLoadingTopItems(true);
     try {
       const now = new Date();
@@ -141,11 +148,16 @@ export default function SalesPage() {
       const res = await platformApi.getMoneySales(storeId, fromStr, toStr);
       setTopItemsData(res?.top_items || []);
     } catch (err: any) {
-      console.error("Failed to load top items:", err);
+      const msg = String(err?.message || "").toLowerCase();
+      if (msg.includes("permission") || msg.includes("forbidden") || msg.includes("403")) {
+        setMoneyRestricted(true);
+      } else {
+        console.error("Failed to load top items:", err);
+      }
     } finally {
       setLoadingTopItems(false);
     }
-  }, [storeId, topItemsRange]);
+  }, [storeId, topItemsRange, moneyRestricted]);
 
   // Load Recent Sales / Bills from /api/stores/:id/pos/sales
   const loadRecentBills = useCallback(async () => {
@@ -440,6 +452,34 @@ export default function SalesPage() {
       </div>
     );
   };
+
+  if (moneyRestricted) {
+    return (
+      <div className="max-w-md mx-auto mt-16 text-center bg-white border border-slate-200 rounded-2xl p-8 shadow-sm">
+        <TrendingUp className="w-8 h-8 text-slate-400 mx-auto" />
+        <h1 className="mt-3 font-display text-xl font-extrabold text-slate-900">
+          Sales insights are restricted
+        </h1>
+        <p className="mt-1.5 text-sm text-slate-500">
+          Store revenue totals and profit analytics are visible to managers and owners only. You can view your counter bills inside Billing.
+        </p>
+        <div className="mt-5 flex items-center justify-center gap-2.5">
+          <Link
+            href="/store-admin/pos"
+            className="inline-flex h-9 px-4 items-center rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold"
+          >
+            Open Billing
+          </Link>
+          <Link
+            href="/store-admin"
+            className="inline-flex h-9 px-4 items-center rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold"
+          >
+            Back to Today
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 pb-12 max-w-7xl mx-auto">

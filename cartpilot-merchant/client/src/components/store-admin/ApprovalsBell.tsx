@@ -61,6 +61,21 @@ interface NotificationItem {
   isApprovalAction?: boolean;
 }
 
+const FINISHED_ORDER_STATUSES = new Set([
+  "CANCELLED",
+  "REJECTED",
+  "DELIVERED",
+  "COMPLETED",
+  "PICKED_UP",
+  "EXPIRED",
+  "FAILED_STOCK",
+  "VOIDED",
+]);
+
+function isFinishedOrderStatus(status?: string | null): boolean {
+  return Boolean(status && FINISHED_ORDER_STATUSES.has(status.toUpperCase()));
+}
+
 function getStorageKey(storeId: string | null): string {
   return `cartpilot_dismissed_notifications_${storeId || "default"}`;
 }
@@ -120,7 +135,7 @@ export function ApprovalsBell({
   );
 
   const canDecide = hasRole(role, "manager");
-  const { summary } = useOrderInbox();
+  const { summary, refresh: refreshInbox } = useOrderInbox();
 
   // Hover delay handling
   const hoverTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -164,16 +179,62 @@ export function ApprovalsBell({
     return () => clearInterval(timer);
   }, [storeId, loadApprovals]);
 
-  // Construct active unified notification list
+  // Construct active unified notification list (excluding finished/handed-over orders)
   const activeOrders = useMemo(() => {
-    return (summary?.latest || []).filter(
-      (o) =>
-        o.status !== "CANCELLED" &&
-        o.status !== "REJECTED" &&
-        o.status !== "DELIVERED" &&
-        o.status !== "COMPLETED"
-    );
+    return (summary?.latest || []).filter((o) => !isFinishedOrderStatus(o.status));
   }, [summary?.latest]);
+
+  // Auto-mark order-arrived notifications as read when the order is finished / handed over
+  const seenActiveOrderMetaRef = useRef<Map<string, number>>(new Map());
+  useEffect(() => {
+    seenActiveOrderMetaRef.current.clear();
+  }, [storeId]);
+
+  useEffect(() => {
+    if (!summary) return;
+    const latest = summary.latest || [];
+    const activeMap = new Map<string, number>();
+    const toDismiss: string[] = [];
+
+    for (const o of latest) {
+      if (isFinishedOrderStatus(o.status)) {
+        toDismiss.push(`ord_${o.id}`);
+      } else {
+        const ts = o.created_at ? new Date(o.created_at).getTime() : Date.now();
+        activeMap.set(o.id, Number.isFinite(ts) ? ts : Date.now());
+      }
+    }
+
+    const oldestLatestTs = latest.reduce((min, o) => {
+      const ts = o.created_at ? new Date(o.created_at).getTime() : Infinity;
+      return ts < min ? ts : min;
+    }, Infinity);
+
+    seenActiveOrderMetaRef.current.forEach((createdTs, ordId) => {
+      if (!activeMap.has(ordId) && (latest.length < 15 || createdTs >= oldestLatestTs)) {
+        toDismiss.push(`ord_${ordId}`);
+      }
+    });
+
+    seenActiveOrderMetaRef.current = activeMap;
+
+    if (toDismiss.length > 0) {
+      toDismiss.forEach((id) => viewedOrderIdsRef.current.delete(id));
+      setDismissedIds((prev) => {
+        let changed = false;
+        const next = new Set(prev);
+        for (const id of toDismiss) {
+          if (!next.has(id)) {
+            next.add(id);
+            changed = true;
+          }
+        }
+        if (!changed) return prev;
+        saveDismissedIds(storeId, next);
+        return next;
+      });
+    }
+  }, [summary, storeId]);
 
   // Track order IDs currently visible when the notification center is opened
   const prevOpenRef = useRef(false);
@@ -196,6 +257,8 @@ export function ApprovalsBell({
 
     // If transitioning from CLOSED -> OPEN
     if (!prevOpenRef.current && open) {
+      void refreshInbox();
+      void loadApprovals();
       // Record all order notification IDs currently displayed
       const orderNotificationIds = activeOrders
         .map((o) => `ord_${o.id}`)
@@ -204,7 +267,7 @@ export function ApprovalsBell({
     }
 
     prevOpenRef.current = open;
-  }, [open, activeOrders, dismissedIds, storeId]);
+  }, [open, activeOrders, dismissedIds, storeId, refreshInbox, loadApprovals]);
 
   // Convert raw items into unified notification items
   const allNotifications: NotificationItem[] = useMemo(() => {
@@ -593,13 +656,15 @@ export function ApprovalsBell({
               <ArrowRight className="w-3 h-3" />
             </Link>
 
-            <Link
-              href="/store-admin/sales"
-              onClick={() => setOpen(false)}
-              className="font-semibold text-slate-500 hover:text-slate-800 transition-colors"
-            >
-              Sales & History
-            </Link>
+            {canDecide && (
+              <Link
+                href="/store-admin/sales"
+                onClick={() => setOpen(false)}
+                className="font-semibold text-slate-500 hover:text-slate-800 transition-colors"
+              >
+                Sales & History
+              </Link>
+            )}
           </div>
         </PopoverContent>
       </Popover>

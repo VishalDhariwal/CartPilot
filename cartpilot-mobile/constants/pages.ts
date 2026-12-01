@@ -40,7 +40,7 @@ export const ALL_PAGES: PageMeta[] = [
   { id: 'orders', label: 'Orders', icon: 'clipboard-outline', minRole: 'staff', stackRoute: '/orders' },
   { id: 'copilot', label: 'Copilot', icon: 'sparkles-outline', minRole: 'staff', stackRoute: '/copilot' },
   { id: 'stock', label: 'Stock', icon: 'cube-outline', minRole: 'staff', stackRoute: '/stock' },
-  { id: 'sales', label: 'Sales', icon: 'trending-up-outline', minRole: 'staff', stackRoute: '/sales' },
+  { id: 'sales', label: 'Sales', icon: 'trending-up-outline', minRole: 'manager', stackRoute: '/sales' },
   {
     id: 'stock-ledger',
     label: 'Stock ledger',

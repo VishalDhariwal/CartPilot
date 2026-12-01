@@ -49,7 +49,10 @@ export default function TabLayout() {
     refetchInterval: 30_000,
   });
 
-  const waitingOrders = inbox?.waiting ?? todayData?.orders?.waiting ?? 0;
+  const waitingOrders =
+    inbox != null
+      ? (inbox.waiting ?? 0) + (inbox.packing ?? 0)
+      : (todayData?.orders?.not_ready ?? ((todayData?.orders?.waiting ?? 0) + (todayData?.orders?.packing ?? 0)));
   const stockAlerts = (todayData?.stock?.low ?? 0) + (todayData?.stock?.out ?? 0);
   const onlinePaused = Boolean(todayData?.store?.online_paused);
   const ordersPinned = effectiveTabs.includes('orders');
