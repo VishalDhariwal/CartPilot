@@ -92,6 +92,12 @@ class CustomerLoginRequest(BaseModel):
     name: Optional[str] = None
 
 
+class CustomerSignupRequest(BaseModel):
+    phone: str = Field(..., pattern=r"^\+?[0-9]{10,14}$")
+    password: str = Field(..., min_length=6)
+    name: str = Field(..., min_length=1)
+
+
 class OtpRequest(BaseModel):
     phone: str = Field(..., pattern=r"^\+?[0-9]{10,14}$")
 
@@ -390,21 +396,87 @@ def verify_otp(req: OtpVerifyRequest, response: Response):
     return AuthTokenResponse(token=token, customer=dict(customer))
 
 
+def _normalize_customer_phone(raw_phone: str) -> str:
+    phone = raw_phone.strip()
+    if phone.startswith("+"):
+        return phone
+    digits = "".join(filter(str.isdigit, phone))
+    return f"+91{digits}" if len(digits) == 10 else f"+{digits}"
+
+
+def _build_customer_auth_response(customer: Dict[str, Any], response: Response) -> AuthTokenResponse:
+    customer_info = {
+        "id": customer["id"],
+        "phone": customer["phone"],
+        "name": customer.get("name") or "",
+        "email": customer.get("email") or "",
+        "default_address": customer.get("default_address"),
+    }
+    token = create_access_token(subject=customer["id"], kind="customer")
+    set_customer_cookie(response, token)
+    return AuthTokenResponse(token=token, customer=customer_info)
+
+
+@router.post("/customer/signup", response_model=AuthTokenResponse)
+def customer_signup(req: CustomerSignupRequest, response: Response):
+    """Dedicated buyer account registration with name, mobile number, and password."""
+    phone = _normalize_customer_phone(req.phone)
+    cust_name = req.name.strip()
+    if not cust_name:
+        raise PlatformError("Please enter your name.", code="INVALID_NAME")
+
+    pw_hash = hash_password(req.password)
+    cust_id = new_id("cst")
+
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, phone, name, email, default_address, password_hash
+                FROM identity.customers
+                WHERE phone = %s;
+                """,
+                (phone,),
+            )
+            existing = cur.fetchone()
+
+            if existing and existing.get("password_hash"):
+                raise ConflictError(
+                    "An account with this mobile number already exists. Please log in instead.",
+                    code="PHONE_ALREADY_EXISTS",
+                )
+
+            if existing:
+                cur.execute(
+                    """
+                    UPDATE identity.customers
+                    SET password_hash = %s,
+                        name = COALESCE(NULLIF(%s, ''), name),
+                        updated_at = now()
+                    WHERE id = %s
+                    RETURNING id, phone, name, email, default_address;
+                    """,
+                    (pw_hash, cust_name, existing["id"]),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO identity.customers (id, phone, name, password_hash, created_at, updated_at)
+                    VALUES (%s, %s, %s, %s, now(), now())
+                    RETURNING id, phone, name, email, default_address;
+                    """,
+                    (cust_id, phone, cust_name, pw_hash),
+                )
+            customer = cur.fetchone()
+        conn.commit()
+
+    return _build_customer_auth_response(customer, response)
+
+
 @router.post("/customer/login", response_model=AuthTokenResponse)
 def customer_login(req: CustomerLoginRequest, response: Response):
-    """
-    Direct buyer login with Mobile Number (ID) and Password.
-    If buyer exists and has password, validates password.
-    If buyer exists without password, sets the password.
-    If buyer does not exist, registers new buyer with phone and password.
-    """
-    phone = req.phone.strip()
-    if not phone.startswith("+"):
-        digits = "".join(filter(str.isdigit, phone))
-        phone = f"+91{digits}" if len(digits) == 10 else f"+{digits}"
-
-    cust_id = new_id("cst")
-    pw_hash = hash_password(req.password)
+    """Strict buyer login with Mobile Number and Password (no auto-signup)."""
+    phone = _normalize_customer_phone(req.phone)
 
     with get_db_connection() as conn:
         with conn.cursor() as cur:
@@ -418,47 +490,25 @@ def customer_login(req: CustomerLoginRequest, response: Response):
             )
             customer = cur.fetchone()
 
-            if customer:
-                existing_hash = customer.get("password_hash")
-                if existing_hash:
-                    if not verify_password(req.password, existing_hash):
-                        raise UnauthorizedError("Incorrect password. Please try again.", code="INVALID_CREDENTIALS")
-                else:
-                    cur.execute(
-                        "UPDATE identity.customers SET password_hash = %s, updated_at = now() WHERE id = %s;",
-                        (pw_hash, customer["id"]),
-                    )
-
-                if req.name and not customer.get("name"):
-                    cur.execute(
-                        "UPDATE identity.customers SET name = %s, updated_at = now() WHERE id = %s RETURNING id, phone, name, email, default_address;",
-                        (req.name.strip(), customer["id"]),
-                    )
-                    customer = cur.fetchone() or customer
-            else:
-                cust_name = req.name.strip() if req.name else ""
-                cur.execute(
-                    """
-                    INSERT INTO identity.customers (id, phone, name, password_hash, created_at, updated_at)
-                    VALUES (%s, %s, %s, %s, now(), now())
-                    RETURNING id, phone, name, email, default_address;
-                    """,
-                    (cust_id, phone, cust_name, pw_hash),
+            if not customer:
+                raise UnauthorizedError(
+                    "No shopper account found with this mobile number. Please sign up first.",
+                    code="INVALID_CREDENTIALS",
                 )
-                customer = cur.fetchone()
 
-        conn.commit()
+            existing_hash = customer.get("password_hash")
+            if existing_hash:
+                if not verify_password(req.password, existing_hash):
+                    raise UnauthorizedError("Incorrect password. Please try again.", code="INVALID_CREDENTIALS")
+            else:
+                # Upgrade passwordless OTP-created accounts on first password login
+                cur.execute(
+                    "UPDATE identity.customers SET password_hash = %s, updated_at = now() WHERE id = %s;",
+                    (hash_password(req.password), customer["id"]),
+                )
+                conn.commit()
 
-    customer_info = {
-        "id": customer["id"],
-        "phone": customer["phone"],
-        "name": customer.get("name") or "",
-        "email": customer.get("email") or "",
-        "default_address": customer.get("default_address"),
-    }
-    token = create_access_token(subject=customer["id"], kind="customer")
-    set_customer_cookie(response, token)
-    return AuthTokenResponse(token=token, customer=customer_info)
+    return _build_customer_auth_response(customer, response)
 
 
 @router.get("/me")

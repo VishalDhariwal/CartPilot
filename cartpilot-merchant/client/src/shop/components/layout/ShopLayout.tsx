@@ -8,6 +8,7 @@ import { MobileBottomNav } from "./MobileBottomNav";
 import { MiniCartDrawer } from "./MiniCartDrawer";
 import { StoreConflictDialog } from "../store/StoreConflictDialog";
 import { AssistantChatWidget } from "../assistant/AssistantChatWidget";
+import { useAuth } from "@/contexts/AuthContext";
 
 interface ShopLayoutProps {
   children: React.ReactNode;
@@ -16,11 +17,12 @@ interface ShopLayoutProps {
 }
 
 // Pages where shoppers are finishing a task, not browsing: no category bar, no assistant button.
-const TASK_PAGES = ["/cart", "/checkout", "/login", "/account", "/orders", "/assistant"];
+const TASK_PAGES = ["/cart", "/checkout", "/login", "/signup", "/account", "/orders", "/assistant"];
 
 export function ShopLayout({ children, showCategoryStrip }: ShopLayoutProps) {
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [location] = useLocation();
+  const { isAuthenticated } = useAuth();
 
   const isTaskPage = TASK_PAGES.some((p) => location === p || location.startsWith(`${p}/`));
   const stripVisible = showCategoryStrip ?? !isTaskPage;
@@ -46,8 +48,8 @@ export function ShopLayout({ children, showCategoryStrip }: ShopLayoutProps) {
         {children}
       </main>
 
-      {/* Floating Pop-up Chatbot Assistant */}
-      <AssistantChatWidget />
+      {/* Floating Pop-up Chatbot Assistant (logged-in shoppers only) */}
+      {isAuthenticated && <AssistantChatWidget />}
 
       <MiniCartDrawer open={cartDrawerOpen} onOpenChange={setCartDrawerOpen} />
       <StoreConflictDialog />

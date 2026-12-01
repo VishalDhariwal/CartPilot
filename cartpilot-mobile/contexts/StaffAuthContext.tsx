@@ -23,6 +23,14 @@ interface StaffAuthContextValue {
   activeStore: StaffStore | null;
   setActiveStoreId: (storeId: string) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
+  signup: (data: {
+    name: string;
+    email: string;
+    password: string;
+    phone?: string;
+    business_name: string;
+    gstin?: string;
+  }) => Promise<void>;
   refreshProfile: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -111,6 +119,30 @@ export function StaffAuthProvider({ children }: { children: React.ReactNode }) {
     [hydrateFromToken, clearSession]
   );
 
+  const signup = useCallback(
+    async (data: {
+      name: string;
+      email: string;
+      password: string;
+      phone?: string;
+      business_name: string;
+      gstin?: string;
+    }) => {
+      const res = await merchantApi.signup(data);
+      if (!res?.token) {
+        throw new Error('Server did not return an authentication token.');
+      }
+      await secureStorage.setToken(res.token);
+      try {
+        await hydrateFromToken();
+      } catch (err) {
+        await clearSession();
+        throw err;
+      }
+    },
+    [hydrateFromToken, clearSession]
+  );
+
   const refreshProfile = useCallback(async () => {
     await hydrateFromToken();
   }, [hydrateFromToken]);
@@ -142,6 +174,7 @@ export function StaffAuthProvider({ children }: { children: React.ReactNode }) {
         activeStore,
         setActiveStoreId,
         login,
+        signup,
         refreshProfile,
         logout,
       }}

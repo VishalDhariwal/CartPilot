@@ -3,6 +3,7 @@ import type { ListingCard } from "../../api/types";
 import { ProductCard } from "./ProductCard";
 import { ProductGridSkeleton } from "../common/Skeletons";
 import { EmptyState } from "../common/EmptyState";
+import { useAuth } from "@/contexts/AuthContext";
 
 interface ProductGridProps {
   items: ListingCard[];
@@ -18,11 +19,17 @@ export function ProductGrid({
   items,
   loading = false,
   emptyTitle = "No products found",
-  emptyDescription = "Try adjusting your filters, searching for something else, or ask our AI assistant.",
+  emptyDescription,
   emptyAction,
   emptySecondaryAction,
   className = "",
 }: ProductGridProps) {
+  const { isAuthenticated } = useAuth();
+  const resolvedEmptyDescription =
+    emptyDescription ??
+    (isAuthenticated
+      ? "Try adjusting your filters, searching for something else, or ask our AI assistant."
+      : "Try adjusting your filters or searching for something else.");
   if (loading) {
     return <ProductGridSkeleton count={10} />;
   }
@@ -31,13 +38,16 @@ export function ProductGrid({
     return (
       <EmptyState
         title={emptyTitle}
-        description={emptyDescription}
+        description={resolvedEmptyDescription}
         action={emptyAction}
         secondaryAction={
-          emptySecondaryAction || {
-            label: "Ask the Assistant",
-            href: "/assistant",
-          }
+          emptySecondaryAction ??
+          (isAuthenticated
+            ? {
+                label: "Ask the Assistant",
+                href: "/assistant",
+              }
+            : undefined)
         }
       />
     );

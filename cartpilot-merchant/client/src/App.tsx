@@ -10,7 +10,7 @@ import { AuthProvider, useAuth, useStaffAuth } from "./contexts/AuthContext";
 import { CartProvider } from "./contexts/CartContext";
 
 // Merchant & Store Admin Pages
-import Auth from "./pages/Auth";
+import Auth, { MerchantSignup } from "./pages/Auth";
 import PosScreen from "./pages/store-admin/PosScreen";
 import OnboardingWizard from "./pages/store-admin/OnboardingWizard";
 import TodayPage from "./pages/store-admin/TodayPage";
@@ -40,16 +40,22 @@ import { OrdersListPage } from "./shop/pages/OrdersListPage";
 import { OrderTrackingPage } from "./shop/pages/OrderTrackingPage";
 import { AssistantPage } from "./shop/pages/AssistantPage";
 import { LoginPage } from "./shop/pages/LoginPage";
+import { SignupPage } from "./shop/pages/SignupPage";
 import { AccountPage } from "./shop/pages/AccountPage";
 import { HelpPage } from "./shop/pages/HelpPage";
 import { NotFoundPage } from "./shop/pages/NotFoundPage";
 
 function AssistantPopupRedirect() {
   const [, setLocation] = useLocation();
+  const { isAuthenticated } = useAuth();
   useEffect(() => {
+    if (!isAuthenticated) {
+      setLocation(`/login?redirect=${encodeURIComponent("/?assistant=open")}`);
+      return;
+    }
     window.dispatchEvent(new CustomEvent("cartpilot-open-assistant"));
     setLocation("/");
-  }, [setLocation]);
+  }, [isAuthenticated, setLocation]);
   return null;
 }
 
@@ -179,6 +185,7 @@ function ShopRoutes() {
         </Route>
         <Route path="/assistant" component={AssistantPopupRedirect} />
         <Route path="/login" component={LoginPage} />
+        <Route path="/signup" component={SignupPage} />
         <Route path="/account">
           <RequireCustomer>
             <AccountPage />
@@ -194,7 +201,10 @@ function ShopRoutes() {
 function AppRoutes() {
   return (
     <Switch>
+      <Route path="/auth/signup" component={MerchantSignup} />
       <Route path="/auth" component={Auth} />
+      <Route path="/merchant/login" component={Auth} />
+      <Route path="/merchant/signup" component={MerchantSignup} />
       <Route path="/pay" component={FakeRazorpayCheckout} />
       <Route path="/checkout/pay" component={FakeRazorpayCheckout} />
       <Route path="/merchant"><Redirect to="/store-admin" /></Route>

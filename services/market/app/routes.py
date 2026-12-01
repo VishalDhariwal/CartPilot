@@ -1,8 +1,9 @@
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Query, Path, Request
+from fastapi import APIRouter, Depends, Query, Path, Request
 
 from cartpilot_common.db import public_transaction
 from cartpilot_common.errors import NotFoundError
+from .auth import CustomerContext, require_customer_access
 from .search import (
     list_nearby_stores,
     get_store_profile_by_slug,
@@ -148,9 +149,10 @@ def get_substitutes(
 def assistant_chat(
     req: AssistantChatRequest,
     request: Request,
+    customer: CustomerContext = Depends(require_customer_access),
 ):
     """
-    Store-aware AI shopping assistant endpoint.
+    Store-aware AI shopping assistant endpoint (authenticated shoppers only).
     Strictly verifies all recommended items from listing_search where visible = true.
     Generates single-store baskets and clarifying questions.
     Never holds stock, reserves inventory, or places orders.

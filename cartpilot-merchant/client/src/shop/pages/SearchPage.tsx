@@ -12,6 +12,7 @@ import { StoreCard } from "../components/store/StoreCard";
 import { Store, Sparkles } from "lucide-react";
 import { ProductCard } from "../components/product/ProductCard";
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from "@/components/ui/pagination";
+import { useAuth } from "@/contexts/AuthContext";
 
 interface SearchPageProps {
   categoryId?: string;
@@ -23,6 +24,7 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
   const { location: custLoc } = useCustomerLocation();
   const { selectedStore, clearStore } = useStoreSelection();
   const { searchParams, setParam, setParams } = useSearchParamsState();
+  const { isAuthenticated } = useAuth();
 
   const activeCategoryId =
     propCategoryId ||
@@ -279,7 +281,9 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
               selectedStore && items.length === 0
                 ? `${selectedStore.name} currently has no products matching this view. Check out available items from other nearby stores below.`
                 : q
-                ? "Try checking your spelling, removing filters, or asking the assistant to find similar items."
+                ? isAuthenticated
+                  ? "Try checking your spelling, removing filters, or asking the assistant to find similar items."
+                  : "Try checking your spelling or removing filters."
                 : "Try adjusting your price range or brand filters."
             }
             emptyAction={
@@ -289,10 +293,14 @@ export function SearchPage({ categoryId: propCategoryId }: SearchPageProps) {
                 ? { label: "Clear Filters", onClick: handleClearAll }
                 : undefined
             }
-            emptySecondaryAction={{
-              label: "Ask the Assistant",
-              href: `/assistant?q=${encodeURIComponent(q || "groceries")}`,
-            }}
+            emptySecondaryAction={
+              isAuthenticated
+                ? {
+                    label: "Ask the Assistant",
+                    href: `/assistant?q=${encodeURIComponent(q || "groceries")}`,
+                  }
+                : undefined
+            }
           />
 
           {!loading && items.length === 0 && selectedStore && otherStoreRecs.length > 0 && (

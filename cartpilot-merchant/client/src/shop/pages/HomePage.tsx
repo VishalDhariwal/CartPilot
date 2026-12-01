@@ -4,6 +4,7 @@ import { MapPin, Bike, ShoppingBag, Sparkles, ChevronRight, X } from "lucide-rea
 import { getCategories, getNearbyStores, searchCatalog } from "../api/market";
 import { useCustomerLocation } from "../hooks/useCustomerLocation";
 import { useStoreSelection } from "../hooks/useStoreSelection";
+import { useAuth } from "@/contexts/AuthContext";
 import { LocationPicker } from "../components/store/LocationPicker";
 import { ProductCard } from "../components/product/ProductCard";
 import { ProductCardSkeleton } from "../components/common/Skeletons";
@@ -12,6 +13,7 @@ import type { CategoryItem, StoreProfile, ListingCard } from "../api/types";
 
 
 export function HomePage() {
+  const { isAuthenticated } = useAuth();
   const { location, isDefaultLocation } = useCustomerLocation();
   const { selectedStore, selectStore, clearStore } = useStoreSelection();
   const storeSlug = selectedStore?.slug;
@@ -196,12 +198,14 @@ export function HomePage() {
                   Browse everything in stock
                 </Link>
               )}
-              <Link
-                href="/assistant"
-                className="h-11 px-4 rounded-lg border border-white/40 text-white text-sm font-semibold inline-flex items-center gap-2 hover:bg-white/10 transition-colors"
-              >
-                <Sparkles className="w-4 h-4 text-amber-300" /> Plan a basket with the assistant
-              </Link>
+              {isAuthenticated && (
+                <Link
+                  href="/assistant"
+                  className="h-11 px-4 rounded-lg border border-white/40 text-white text-sm font-semibold inline-flex items-center gap-2 hover:bg-white/10 transition-colors"
+                >
+                  <Sparkles className="w-4 h-4 text-amber-300" /> Plan a basket with the assistant
+                </Link>
+              )}
             </div>
           </div>
 

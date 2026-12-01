@@ -1,8 +1,10 @@
 import React from "react";
 import { Link } from "wouter";
 import { ShieldCheck, Zap } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
 
 export function Footer() {
+  const { isAuthenticated } = useAuth();
   return (
     <footer className="mt-auto bg-slate-900 text-slate-400 text-xs border-t border-slate-800 py-6 pb-20 md:pb-6">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -40,10 +42,14 @@ export function Footer() {
           <Link href="/help" className="hover:text-white transition-colors">
             Help & FAQs
           </Link>
-          <span className="text-slate-700">|</span>
-          <Link href="/auth" className="text-teal-400 font-semibold hover:text-teal-300 transition-colors">
-            Store Owner / Merchant Login
-          </Link>
+          {!isAuthenticated && (
+            <>
+              <span className="text-slate-700">|</span>
+              <Link href="/auth" className="text-teal-400 font-semibold hover:text-teal-300 transition-colors">
+                Store Owner / Merchant Login
+              </Link>
+            </>
+          )}
         </div>
 
         {/* Copyright */}

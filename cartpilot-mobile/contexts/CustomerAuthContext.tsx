@@ -8,6 +8,7 @@ interface CustomerAuthContextValue {
   isAuthenticated: boolean;
   customer: CustomerUser | null;
   login: (phone: string, password: string, name?: string) => Promise<void>;
+  signup: (name: string, phone: string, password: string) => Promise<void>;
   refreshProfile: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -69,6 +70,19 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
     setCustomer(res.customer);
   }, []);
 
+  const signup = useCallback(async (name: string, phone: string, password: string) => {
+    const res = await shopperApi.customerSignup({
+      name: name.trim(),
+      phone: phone.trim(),
+      password: password.trim(),
+    });
+    if (!res?.token || !res?.customer) {
+      throw new Error('Account creation failed. Please check your details.');
+    }
+    await secureStorage.setCustomerToken(res.token);
+    setCustomer(res.customer);
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await shopperApi.customerLogout();
@@ -86,6 +100,7 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
         isAuthenticated: !!customer,
         customer,
         login,
+        signup,
         refreshProfile,
         logout,
       }}

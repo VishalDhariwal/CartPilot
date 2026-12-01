@@ -183,13 +183,15 @@ export function CartPage() {
           >
             Continue Shopping
           </Link>
-          <Link
-            href="/assistant"
-            className="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 transition-colors flex items-center gap-1.5"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-            <span>Ask the Assistant</span>
-          </Link>
+          {isAuthenticated && (
+            <Link
+              href="/assistant"
+              className="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 transition-colors flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+              <span>Ask the Assistant</span>
+            </Link>
+          )}
         </div>
       </div>
     );

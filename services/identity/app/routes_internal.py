@@ -32,6 +32,7 @@ _STORE_PATH_RE = re.compile(r"^/api/stores/([^/]+)")
 _PUBLIC_AUTHZ_PATHS = {
     "/api/auth/login",
     "/api/auth/customer/login",
+    "/api/auth/customer/signup",
     "/api/auth/signup",
     "/api/auth/otp/request",
     "/api/auth/otp/verify",
@@ -58,7 +59,7 @@ def _extract_forward_auth_token(
             raise HTTPException(status_code=401, detail="Missing or malformed Authorization header")
         return raw_token
 
-    if clean_path.startswith("/api/customers") or clean_path.startswith("/api/orders"):
+    if clean_path.startswith("/api/customers") or clean_path.startswith("/api/orders") or clean_path.startswith("/api/market/assistant"):
         cookie_token = request.cookies.get(COOKIE_CUSTOMER_TOKEN)
     elif clean_path.startswith("/api/stores") or clean_path.startswith("/api/platform"):
         cookie_token = request.cookies.get(COOKIE_STAFF_TOKEN)
@@ -102,7 +103,7 @@ def gateway_forward_auth(
     # Preflight & public paths bypass forwardAuth
     if (
         method == "OPTIONS"
-        or clean_path.startswith("/api/market")
+        or (clean_path.startswith("/api/market") and not clean_path.startswith("/api/market/assistant"))
         or clean_path.startswith("/mcp")
         or clean_path in _PUBLIC_AUTHZ_PATHS
     ):
@@ -151,6 +152,10 @@ def gateway_forward_auth(
 
     with get_db_connection() as conn:
         with conn.cursor() as cur:
+            if clean_path.startswith("/api/market/assistant") and kind != "customer":
+                _AUTHZ_CACHE[cache_key] = (403, {}, now + CACHE_TTL_SECONDS)
+                raise HTTPException(status_code=403, detail="Shopper login required for Shopping Assistant")
+
             if kind == "customer":
                 # Customer context
                 cur.execute("SELECT id FROM identity.customers WHERE id = %s;", (sub,))

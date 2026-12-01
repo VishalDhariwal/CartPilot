@@ -8,6 +8,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { cartLineKey, useCart } from "@/contexts/CartContext";
+import { useAuth } from "@/contexts/AuthContext";
 import { formatINR } from "../../lib/format";
 import { QtyStepper } from "../common/QtyStepper";
 import { ImageWithFallback } from "../common/ImageWithFallback";
@@ -19,6 +20,7 @@ interface MiniCartDrawerProps {
 
 export function MiniCartDrawer({ open, onOpenChange }: MiniCartDrawerProps) {
   const { cart, updateQty, subtotalPaise, itemCount } = useCart();
+  const { isAuthenticated } = useAuth();
 
   // null/undefined = store doesn't deliver; 0 = free delivery
   const deliveryFee = cart?.deliveryFeePaise;
@@ -66,14 +68,16 @@ export function MiniCartDrawer({ open, onOpenChange }: MiniCartDrawerProps) {
               >
                 Browse Catalog
               </Link>
-              <Link
-                href="/assistant"
-                onClick={() => onOpenChange(false)}
-                className="w-full py-2.5 rounded-lg border border-slate-200 text-slate-700 font-semibold text-xs hover:bg-slate-50 transition-colors flex items-center justify-center gap-1.5"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                <span>Ask AI Assistant</span>
-              </Link>
+              {isAuthenticated && (
+                <Link
+                  href="/assistant"
+                  onClick={() => onOpenChange(false)}
+                  className="w-full py-2.5 rounded-lg border border-slate-200 text-slate-700 font-semibold text-xs hover:bg-slate-50 transition-colors flex items-center justify-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Ask AI Assistant</span>
+                </Link>
+              )}
             </div>
           </div>
         ) : (
