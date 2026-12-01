@@ -11,7 +11,6 @@ import {
   Globe,
   Users,
   Settings,
-  ExternalLink,
   LogOut,
   Sparkles,
   TrendingUp,
@@ -330,10 +329,12 @@ function AdminShell({ children }: { children: React.ReactNode }) {
     stockAlerts: number;
     yesterdayUnclosed: boolean;
     onlinePaused: boolean;
+    canSeeMoney: boolean;
   }>({
     stockAlerts: 0,
     yesterdayUnclosed: false,
     onlinePaused: false,
+    canSeeMoney: false,
   });
 
   useEffect(() => {
@@ -364,6 +365,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
         stockAlerts: (todayData?.stock?.out || 0) + (todayData?.stock?.low || 0),
         yesterdayUnclosed: todayData?.yesterday_closed === false,
         onlinePaused: Boolean(todayData?.store?.online_paused),
+        canSeeMoney: Boolean(todayData?.viewer?.can_see_money),
       });
     } catch {
       // ignore
@@ -380,6 +382,9 @@ function AdminShell({ children }: { children: React.ReactNode }) {
 
   const activeStore = stores.find((s) => s.id === activeStoreId);
   const role = activeStore?.role;
+  const canSeeMoney = hasRole(role, "manager") || extraCounts.canSeeMoney;
+  const canShowNavItem = (item: NavItem) =>
+    item.path === "/store-admin/sales" ? canSeeMoney : hasRole(role, item.minRole);
 
   // Onboarding gate: For all new / future stores, require setup to be completed before using the app.
   // Stores that are not live yet (or users with no store yet) must complete onboarding first.
@@ -460,7 +465,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
       <nav className={`flex-1 overflow-y-auto pt-3 pb-3 space-y-4 ${collapsed ? "px-2" : "px-3"}`} aria-label="Store management">
         {/* Main group */}
         <ul className="space-y-1">
-          {MAIN_NAV_ITEMS.filter((item) => hasRole(role, item.minRole)).map((item) => {
+          {MAIN_NAV_ITEMS.filter(canShowNavItem).map((item) => {
             const Icon = item.icon;
             const active = item.exact ? location === item.path : location === item.path || location.startsWith(`${item.path}/`);
             return (
@@ -495,7 +500,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
         </ul>
 
         <ul className="space-y-1 pt-3 border-t border-slate-100">
-          {SECONDARY_NAV_ITEMS.filter((item) => hasRole(role, item.minRole)).map((item) => {
+          {SECONDARY_NAV_ITEMS.filter(canShowNavItem).map((item) => {
             const Icon = item.icon;
             const active = item.exact ? location === item.path : location === item.path || location.startsWith(`${item.path}/`);
             return (
@@ -651,16 +656,6 @@ function AdminShell({ children }: { children: React.ReactNode }) {
                 </span>
               </span>
               )}
-              <a
-                href="/"
-                target="_blank"
-                rel="noreferrer"
-                title="View storefront"
-                className="h-8 px-2.5 rounded-lg hidden sm:flex items-center gap-1.5 text-xs text-slate-600 hover:bg-slate-100"
-              >
-                <ExternalLink className="w-4 h-4 text-slate-400" />
-                <span className="hidden lg:inline">View storefront</span>
-              </a>
               <ApprovalsBell storeId={activeStoreId} role={role} />
 
               {/* Store Switcher */}
@@ -744,7 +739,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
 
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
               <div className="grid grid-cols-2 gap-2.5">
-                {MORE_NAV_ITEMS.filter((item) => hasRole(role, item.minRole)).map((item) => {
+                {MORE_NAV_ITEMS.filter(canShowNavItem).map((item) => {
                   const Icon = item.icon;
                   const active = item.exact
                     ? location === item.path

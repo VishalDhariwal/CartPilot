@@ -13,6 +13,7 @@ import {
   Tag,
   RefreshCw,
   Plus,
+  Clock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,6 +24,16 @@ import { platformApi, getAuthToken } from "@/lib/api/platform";
 import { useActiveStoreId } from "@/lib/activeStore";
 import { useStaffAuth, hasRole } from "@/contexts/AuthContext";
 import { playOrderChime } from "@/hooks/useOrderInbox";
+import {
+  DAY_KEYS,
+  DAY_LABELS,
+  DayKey,
+  WeekOpeningHours,
+  createDefaultWeekHours,
+  parseOpeningHours,
+  serializeOpeningHours,
+  validateWeekHours,
+} from "@/lib/openingHours";
 import { toast } from "sonner";
 
 export default function StoreSettingsPage() {
@@ -40,6 +51,11 @@ export default function StoreSettingsPage() {
   const [storePhone, setStorePhone] = useState("");
   const [storeAddress, setStoreAddress] = useState("");
   const [gstin, setGstin] = useState("");
+
+  // Opening & Closing Hours
+  const [openingHours, setOpeningHours] = useState<WeekOpeningHours>(() => createDefaultWeekHours());
+  const [bulkOpenTime, setBulkOpenTime] = useState("08:00");
+  const [bulkCloseTime, setBulkCloseTime] = useState("22:00");
 
   // UPI Payments
   const [upiVpa, setUpiVpa] = useState("");
@@ -184,8 +200,9 @@ export default function StoreSettingsPage() {
       const store = res.store || res;
       setStoreName(store.name || "");
       setStorePhone(store.phone || "");
-      setStoreAddress(store.address || "");
+      setStoreAddress(store.address_line || store.address || "");
       setGstin(store.gstin || "");
+      setOpeningHours(parseOpeningHours(store.opening_hours));
 
       const s = store.settings || {};
       setUpiVpa(s.upi_vpa || "");
@@ -269,11 +286,19 @@ export default function StoreSettingsPage() {
         return;
       }
 
+      const hoursError = validateWeekHours(openingHours);
+      if (hoursError) {
+        toast.error(hoursError);
+        setSaving(false);
+        return;
+      }
+
       await platformApi.updateStore(storeId, {
         name: storeName.trim(),
         phone: storePhone.trim(),
         address: storeAddress.trim(),
         gstin: gstin.trim(),
+        opening_hours: serializeOpeningHours(openingHours),
         settings: {
           upi_vpa: upiVpa.trim(),
           upi_payee_name: upiPayeeName.trim(),
@@ -407,6 +432,116 @@ export default function StoreSettingsPage() {
                 className="text-xs font-mono"
               />
             </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 1b. Store Opening & Closing Timing */}
+      <Card className="border-slate-200 rounded-2xl shadow-sm">
+        <CardHeader className="pb-3 border-b border-slate-100">
+          <CardTitle className="text-base font-bold flex items-center gap-2">
+            <Clock className="w-4 h-4 text-teal-700" />
+            Opening &amp; Closing Timing
+          </CardTitle>
+          <CardDescription className="text-xs text-slate-500">
+            Set when your shop opens and closes each day for shoppers and scheduled delivery slots.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="pt-4 space-y-4 text-xs">
+          {isOwner && (
+            <div className="flex flex-wrap items-center gap-2 p-3 bg-slate-50 border border-slate-200 rounded-xl">
+              <span className="font-bold text-slate-700 mr-1">Set same for all days:</span>
+              <Input
+                type="time"
+                value={bulkOpenTime}
+                onChange={(e) => setBulkOpenTime(e.target.value)}
+                className="w-32 h-8 text-xs font-mono"
+              />
+              <span className="text-slate-400 font-medium">to</span>
+              <Input
+                type="time"
+                value={bulkCloseTime}
+                onChange={(e) => setBulkCloseTime(e.target.value)}
+                className="w-32 h-8 text-xs font-mono"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setOpeningHours(
+                    DAY_KEYS.reduce((acc, day) => {
+                      acc[day] = { closed: false, open: bulkOpenTime, close: bulkCloseTime };
+                      return acc;
+                    }, {} as WeekOpeningHours)
+                  )
+                }
+                className="h-8 text-xs font-bold border-teal-200 text-teal-900 hover:bg-teal-50"
+              >
+                Apply to all days
+              </Button>
+            </div>
+          )}
+
+          <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+            {DAY_KEYS.map((day: DayKey) => {
+              const row = openingHours[day];
+              return (
+                <div
+                  key={day}
+                  className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 px-3.5 py-2.5 bg-white"
+                >
+                  <div className="flex items-center gap-3 min-w-[140px]">
+                    <Switch
+                      checked={!row.closed}
+                      disabled={!isOwner}
+                      onCheckedChange={(openChecked) =>
+                        setOpeningHours((prev) => ({
+                          ...prev,
+                          [day]: { ...prev[day], closed: !openChecked },
+                        }))
+                      }
+                      className="data-[state=checked]:bg-teal-700"
+                    />
+                    <span className="font-bold text-slate-800 w-24">{DAY_LABELS[day]}</span>
+                  </div>
+
+                  {row.closed ? (
+                    <span className="text-xs font-semibold text-rose-600 bg-rose-50 px-2.5 py-1 rounded-md">
+                      Closed all day
+                    </span>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <Input
+                        type="time"
+                        value={row.open}
+                        disabled={!isOwner}
+                        onChange={(e) =>
+                          setOpeningHours((prev) => ({
+                            ...prev,
+                            [day]: { ...prev[day], open: e.target.value },
+                          }))
+                        }
+                        className="w-32 h-8 text-xs font-mono"
+                      />
+                      <span className="text-slate-400">to</span>
+                      <Input
+                        type="time"
+                        value={row.close}
+                        disabled={!isOwner}
+                        onChange={(e) =>
+                          setOpeningHours((prev) => ({
+                            ...prev,
+                            [day]: { ...prev[day], close: e.target.value },
+                          }))
+                        }
+                        className="w-32 h-8 text-xs font-mono"
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </CardContent>
       </Card>

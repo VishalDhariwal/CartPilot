@@ -16,12 +16,75 @@ from services.storeops.app.storeapp.brief import build_today_brief
 
 router = APIRouter(prefix="/api/stores/{store_id}", tags=["Store Today"])
 
-# 15s in-process cache per store
+# 15s in-process cache per store (stores full unmasked payload; masked per caller on read)
 _TODAY_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+
+_MONEY_ACTIVITY_ACTIONS = {"day_close", "expense", "supplier_payment"}
+_NON_MANAGER_HIDDEN_NEEDS = {"pending_approvals", "supplier_due"}
+_NON_MONEY_HIDDEN_NEEDS = {"pending_approvals", "supplier_due", "flagged_bills", "buying", "yesterday_unclosed"}
 
 
 def bust_today_cache(store_id: str) -> None:
     _TODAY_CACHE.pop(store_id, None)
+
+
+def _apply_viewer_mask(
+    raw_data: Dict[str, Any],
+    role: str,
+    user_name: Optional[str],
+    can_see_money: bool,
+) -> Dict[str, Any]:
+    """Returns a role- and money-permission-safe projection of cached Today data."""
+    data = dict(raw_data)
+    is_mgr = role in ("owner", "manager")
+
+    hidden_needs = set()
+    if not is_mgr:
+        hidden_needs |= _NON_MANAGER_HIDDEN_NEEDS
+    if not can_see_money:
+        hidden_needs |= _NON_MONEY_HIDDEN_NEEDS
+
+    if hidden_needs:
+        data["needs_you"] = [
+            it for it in raw_data.get("needs_you", []) if it.get("kind") not in hidden_needs
+        ]
+
+    raw_acts = raw_data.get("activity", [])
+    if not can_see_money:
+        data["today"] = {
+            **raw_data.get("today", {}),
+            "sales_paise": None,
+            "counter_paise": None,
+            "online_paise": None,
+            "refunds_paise": None,
+            "avg_bill_paise": None,
+            "profit_paise": None,
+            "profit_cost_coverage_pct": None,
+            "vs_same_weekday_pct": None,
+        }
+        data["stock"] = {
+            **raw_data.get("stock", {}),
+            "not_selling_value_paise": None,
+        }
+        data["not_selling"] = []
+        data["top_selling_today"] = [
+            {**it, "gross_sales_paise": None, "gross_sales_rupees": None}
+            for it in raw_data.get("top_selling_today", [])
+        ]
+        data["activity"] = [
+            {**act, "amount_paise": None}
+            for act in raw_acts
+            if (act.get("action") or "").lower() not in _MONEY_ACTIVITY_ACTIONS
+        ][:5]
+    else:
+        data["activity"] = raw_acts[:5]
+
+    data["viewer"] = {
+        "role": role,
+        "can_see_money": can_see_money,
+        "name": user_name or ("Owner" if role == "owner" else "Staff"),
+    }
+    return data
 
 
 def _format_qty_helper(qty: int, unit: str) -> str:
@@ -76,31 +139,7 @@ def get_store_today(
     cached = _TODAY_CACHE.get(store_id)
     now_ts = time.time()
     if not refresh and cached and (now_ts - cached[0]) < 15.0:
-        data = dict(cached[1])
-        # Mask money fields if viewer cannot see money
-        if not can_see_money:
-            data["today"] = {
-                **data.get("today", {}),
-                "sales_paise": None,
-                "counter_paise": None,
-                "online_paise": None,
-                "refunds_paise": None,
-                "avg_bill_paise": None,
-                "profit_paise": None,
-                "profit_cost_coverage_pct": None,
-                "vs_same_weekday_pct": None,
-            }
-            data["not_selling"] = []
-            data["top_selling_today"] = [
-                {**it, "gross_sales_paise": None, "gross_sales_rupees": None}
-                for it in data.get("top_selling_today", [])
-            ]
-        data["viewer"] = {
-            "role": store_ctx.role,
-            "can_see_money": can_see_money,
-            "name": store_ctx.user_name or ("Owner" if store_ctx.role == "owner" else "Staff"),
-        }
-        return data
+        return _apply_viewer_mask(cached[1], store_ctx.role, store_ctx.user_name, can_see_money)
 
     tz_name = store_ctx.store.get("timezone") or "Asia/Kolkata"
     try:
@@ -257,11 +296,12 @@ def get_store_today(
             cur.execute(
                 """
                 SELECT
-                    COUNT(*) FILTER (WHERE status IN ('CONFIRMED', 'RESERVED')) AS waiting,
+                    COUNT(*) FILTER (WHERE status IN ('CONFIRMED', 'RESERVED', 'PENDING_PAYMENT')) AS waiting,
                     COUNT(*) FILTER (WHERE status = 'PICKING') AS packing,
+                    COUNT(*) FILTER (WHERE status IN ('CONFIRMED', 'RESERVED', 'PENDING_PAYMENT', 'PICKING')) AS not_ready,
                     COUNT(*) FILTER (WHERE status IN ('READY_FOR_PICKUP', 'OUT_FOR_DELIVERY')) AS ready,
                     COUNT(*) FILTER (WHERE status = 'COMPLETED' AND (COALESCE(updated_at, created_at) AT TIME ZONE %s)::date = %s) AS done_today,
-                    MIN(created_at) FILTER (WHERE status IN ('CONFIRMED', 'RESERVED')) AS oldest_waiting_created
+                    MIN(created_at) FILTER (WHERE status IN ('CONFIRMED', 'RESERVED', 'PENDING_PAYMENT', 'PICKING')) AS oldest_waiting_created
                 FROM orders.v_orders
                 WHERE store_id = %s;
                 """,
@@ -276,7 +316,7 @@ def get_store_today(
                     """
                     SELECT id
                     FROM orders.v_orders
-                    WHERE store_id = %s AND status IN ('CONFIRMED', 'RESERVED')
+                    WHERE store_id = %s AND status IN ('CONFIRMED', 'RESERVED', 'PENDING_PAYMENT', 'PICKING')
                     ORDER BY created_at ASC
                     LIMIT 1;
                     """,
@@ -586,14 +626,14 @@ def get_store_today(
 
             urgent_suppliers.sort(key=lambda x: x["days_until_due"])
 
-            # 11. Recent Activity (last 5 rows)
+            # 11. Recent Activity (fetch up to 15 so non-money callers still get 5 after filtering)
             cur.execute(
                 """
                 SELECT id, actor_name, actor_role, action, summary, amount_paise, created_at
                 FROM storeops.store_activity
                 WHERE store_id = %s
                 ORDER BY created_at DESC
-                LIMIT 5;
+                LIMIT 15;
                 """,
                 (store_id,),
             )
@@ -619,8 +659,8 @@ def get_store_today(
                     "meta": {"count": w_count, "minutes": oldest_waiting_min, "order_id": oldest_waiting_id},
                 })
 
-            # Pending approvals
-            if approvals_pending > 0 and store_ctx.role in ("owner", "manager"):
+            # Pending approvals (cached full list; filtered per caller role in _apply_viewer_mask)
+            if approvals_pending > 0:
                 needs_you.append({
                     "kind": "pending_approvals",
                     "severity": "red",
@@ -669,8 +709,8 @@ def get_store_today(
                     "meta": {"count": neg_count},
                 })
 
-            # Supplier due <= 3 days / overdue
-            if urgent_suppliers and store_ctx.role in ("owner", "manager"):
+            # Supplier due <= 3 days / overdue (filtered per caller role in _apply_viewer_mask)
+            if urgent_suppliers:
                 us = urgent_suppliers[0]
                 sev = "red" if us["is_overdue"] else "amber"
                 status_str = "overdue" if us["is_overdue"] else f"due {us['due_day_label']}"
@@ -767,8 +807,8 @@ def get_store_today(
             top_selling_today = [
                 {
                     "name": r["product_name"],
-                    "gross_sales_paise": int(r["gross_sales_paise"]) if can_see_money else None,
-                    "gross_sales_rupees": round(int(r["gross_sales_paise"]) / 100.0, 2) if can_see_money else None,
+                    "gross_sales_paise": int(r["gross_sales_paise"]),
+                    "gross_sales_rupees": round(int(r["gross_sales_paise"]) / 100.0, 2),
                     "qty": int(r["total_qty"]),
                 }
                 for r in top_today_rows
@@ -778,13 +818,13 @@ def get_store_today(
             brief = build_today_brief(
                 waiting_orders_count=w_count,
                 oldest_waiting_minutes=oldest_waiting_min,
-                vs_same_weekday_pct=vs_same_weekday_pct if can_see_money else None,
+                vs_same_weekday_pct=vs_same_weekday_pct,
                 weekday_name=current_weekday_name,
                 running_out_top_seller=top_seller_running_out,
-                last_closing=last_closing_dict if can_see_money else None,
-                due_supplier=due_supplier_for_brief if can_see_money else None,
+                last_closing=last_closing_dict,
+                due_supplier=due_supplier_for_brief,
                 not_selling_count=stock_not_selling,
-                not_selling_value_paise=not_selling_val if can_see_money else 0,
+                not_selling_value_paise=not_selling_val,
             )
 
     result = {
@@ -801,19 +841,20 @@ def get_store_today(
             "name": store_ctx.user_name or ("Owner" if store_ctx.role == "owner" else "Staff"),
         },
         "today": {
-            "sales_paise": sales_today_paise if can_see_money else None,
-            "counter_paise": counter_paise if can_see_money else None,
-            "online_paise": online_paise if can_see_money else None,
-            "refunds_paise": refunds_paise if can_see_money else None,
+            "sales_paise": sales_today_paise,
+            "counter_paise": counter_paise,
+            "online_paise": online_paise,
+            "refunds_paise": refunds_paise,
             "bills": bills_count,
-            "avg_bill_paise": avg_bill_paise if can_see_money else None,
-            "profit_paise": gross_profit if can_see_money else None,
-            "profit_cost_coverage_pct": coverage_pct if can_see_money else None,
-            "vs_same_weekday_pct": vs_same_weekday_pct if can_see_money else None,
+            "avg_bill_paise": avg_bill_paise,
+            "profit_paise": gross_profit,
+            "profit_cost_coverage_pct": coverage_pct,
+            "vs_same_weekday_pct": vs_same_weekday_pct,
         },
         "orders": {
             "waiting": ord_counts["waiting"] or 0,
             "packing": ord_counts["packing"] or 0,
+            "not_ready": ord_counts["not_ready"] or 0,
             "ready": ord_counts["ready"] or 0,
             "done_today": ord_counts["done_today"] or 0,
             "oldest_waiting_minutes": oldest_waiting_min,
@@ -822,13 +863,13 @@ def get_store_today(
             "low": stock_low,
             "out": stock_out,
             "not_selling": stock_not_selling,
-            "not_selling_value_paise": not_selling_val if can_see_money else None,
+            "not_selling_value_paise": not_selling_val,
             "expiring_7d": expiring_7d,
         },
         "needs_you": needs_you,
         "brief": brief,
         "running_out": running_out_candidates[:5],
-        "not_selling": not_selling_candidates[:5] if can_see_money else [],
+        "not_selling": not_selling_candidates[:5],
         "top_selling_today": top_selling_today,
         "approvals_pending": approvals_pending,
         "activity": recent_acts,
@@ -841,4 +882,4 @@ def get_store_today(
     }
 
     _TODAY_CACHE[store_id] = (now_ts, result)
-    return result
+    return _apply_viewer_mask(result, store_ctx.role, store_ctx.user_name, can_see_money)

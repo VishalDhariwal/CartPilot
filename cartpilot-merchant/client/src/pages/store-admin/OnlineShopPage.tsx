@@ -5,7 +5,6 @@ import {
   Clock,
   Truck,
   ShoppingBag,
-  ExternalLink,
   Save,
   AlertTriangle,
   Layers,
@@ -114,8 +113,6 @@ export default function OnlineShopPage() {
     }
   };
 
-  const storeSlug = storeData?.slug || activeStore?.id || "";
-
   if (loading) {
     return (
       <div className="space-y-4">
@@ -139,17 +136,6 @@ export default function OnlineShopPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          {storeSlug && (
-            <a
-              href={`/s/${storeSlug}`}
-              target="_blank"
-              rel="noreferrer"
-              className="h-9 px-3.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              View storefront
-            </a>
-          )}
           {isOwnerOrManager && (
             <Button
               onClick={handleSave}

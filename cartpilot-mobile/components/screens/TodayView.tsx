@@ -43,8 +43,8 @@ function getActionLabel(item: { kind?: string; button_text?: string }): string {
 }
 
 function formatMoneyTwoDecimals(paise?: number | null): string {
-  if (paise == null || Number.isNaN(paise)) return '—';
-  return `₹${(paise / 100).toLocaleString('en-IN', {
+  const safePaise = paise == null || Number.isNaN(paise) ? 0 : paise;
+  return `₹${(safePaise / 100).toLocaleString('en-IN', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -56,14 +56,15 @@ export function TodayView() {
   const navigateToPage = useNavigateToPage();
   const [togglingShop, setTogglingShop] = useState(false);
 
-  const canSeeMoney = hasRole(activeStore?.role, 'manager');
-
   const { data, isLoading, isRefetching, refetch, error } = useQuery({
     queryKey: ['today', activeStoreId],
     queryFn: () => merchantApi.getToday(activeStoreId!),
     enabled: !!activeStoreId,
     refetchInterval: 30_000,
   });
+
+  const isOwnerOrManager = hasRole(activeStore?.role, 'manager');
+  const canSeeMoney = data?.viewer?.can_see_money ?? isOwnerOrManager;
 
   const approvalMutation = useMutation({
     mutationFn: ({ id, decision }: { id: string; decision: 'approved' | 'rejected' }) =>
@@ -80,7 +81,7 @@ export function TodayView() {
   const isOnlinePaused = Boolean(data?.store?.online_paused);
 
   const handleToggleOnlineShop = async () => {
-    if (!activeStoreId || !canSeeMoney || togglingShop) return;
+    if (!activeStoreId || !isOwnerOrManager || togglingShop) return;
     setTogglingShop(true);
     try {
       if (isOnlinePaused) {
@@ -102,9 +103,9 @@ export function TodayView() {
     if (kind === 'orders_waiting' || kind === 'pickup_uncollected' || kind === 'order_issue' || txt.includes('order')) {
       navigateToPage('orders');
     } else if (kind === 'supplier_due' || kind === 'running_out' || kind === 'buying' || txt.includes('due')) {
-      navigateToPage('purchase');
+      navigateToPage(isOwnerOrManager ? 'purchase' : 'stock');
     } else if (kind === 'flagged_bills' || txt.includes('bill')) {
-      navigateToPage('sales');
+      navigateToPage(canSeeMoney ? 'sales' : 'billing');
     } else {
       navigateToPage('stock');
     }
@@ -184,7 +185,7 @@ export function TodayView() {
         <View style={styles.statusRow}>
           <ScalePressable
             onPress={handleToggleOnlineShop}
-            disabled={!canSeeMoney || togglingShop}
+            disabled={!isOwnerOrManager || togglingShop}
             style={[
               styles.statusPill,
               isOnlinePaused ? styles.statusPaused : styles.statusOpen,
@@ -211,34 +212,58 @@ export function TodayView() {
 
       {/* 2. 2x2 KPI Grid */}
       <MotionCard index={1} style={styles.kpiGrid}>
-        <ScalePressable style={styles.kpiCard} onPress={() => navigateToPage('sales')}>
-          <View style={styles.kpiTopRow}>
-            <Text style={styles.kpiLabel}>{canSeeMoney ? 'Sales today' : 'Bills today'}</Text>
-            <View style={[styles.kpiIcon, { backgroundColor: '#ecfdf5' }]}>
-              <Ionicons name="cash-outline" size={14} color="#059669" />
-            </View>
-          </View>
-          <Text style={styles.kpiValue}>
-            {canSeeMoney
-              ? formatMoneyTwoDecimals(data?.today?.sales_paise)
-              : String(data?.today?.bills ?? 0)}
-          </Text>
-        </ScalePressable>
+        {canSeeMoney ? (
+          <>
+            <ScalePressable style={styles.kpiCard} onPress={() => navigateToPage('sales')}>
+              <View style={styles.kpiTopRow}>
+                <Text style={styles.kpiLabel}>Sales today</Text>
+                <View style={[styles.kpiIcon, { backgroundColor: '#ecfdf5' }]}>
+                  <Ionicons name="cash-outline" size={14} color="#059669" />
+                </View>
+              </View>
+              <Text style={styles.kpiValue}>
+                {formatMoneyTwoDecimals(data?.today?.sales_paise)}
+              </Text>
+            </ScalePressable>
 
-        <ScalePressable style={styles.kpiCard} onPress={() => navigateToPage('sales')}>
-          <View style={styles.kpiTopRow}>
-            <Text style={styles.kpiLabel}>Bills today</Text>
-            <View style={[styles.kpiIcon, { backgroundColor: '#eff6ff' }]}>
-              <Ionicons name="receipt-outline" size={14} color="#2563eb" />
-            </View>
-          </View>
-          <Text style={styles.kpiValue}>{String(data?.today?.bills ?? 0)}</Text>
-        </ScalePressable>
+            <ScalePressable style={styles.kpiCard} onPress={() => navigateToPage('sales')}>
+              <View style={styles.kpiTopRow}>
+                <Text style={styles.kpiLabel}>Bills today</Text>
+                <View style={[styles.kpiIcon, { backgroundColor: '#eff6ff' }]}>
+                  <Ionicons name="receipt-outline" size={14} color="#2563eb" />
+                </View>
+              </View>
+              <Text style={styles.kpiValue}>{String(data?.today?.bills ?? 0)}</Text>
+            </ScalePressable>
+          </>
+        ) : (
+          <>
+            <ScalePressable style={styles.kpiCard} onPress={() => navigateToPage('billing')}>
+              <View style={styles.kpiTopRow}>
+                <Text style={styles.kpiLabel}>Bills today</Text>
+                <View style={[styles.kpiIcon, { backgroundColor: '#eff6ff' }]}>
+                  <Ionicons name="receipt-outline" size={14} color="#2563eb" />
+                </View>
+              </View>
+              <Text style={styles.kpiValue}>{String(data?.today?.bills ?? 0)}</Text>
+            </ScalePressable>
+
+            <ScalePressable style={styles.kpiCard} onPress={() => navigateToPage('orders')}>
+              <View style={styles.kpiTopRow}>
+                <Text style={styles.kpiLabel}>Completed today</Text>
+                <View style={[styles.kpiIcon, { backgroundColor: '#ecfdf5' }]}>
+                  <Ionicons name="checkmark-done-outline" size={14} color="#059669" />
+                </View>
+              </View>
+              <Text style={styles.kpiValue}>{String(data?.orders?.done_today ?? 0)}</Text>
+            </ScalePressable>
+          </>
+        )}
 
         <ScalePressable style={styles.kpiCard} onPress={() => navigateToPage('orders')}>
           <View style={styles.kpiTopRow}>
             <Text style={styles.kpiLabel}>Online orders</Text>
-            {(data?.orders?.waiting || 0) > 0 ? (
+            {(data?.orders?.not_ready ?? ((data?.orders?.waiting || 0) + (data?.orders?.packing || 0))) > 0 ? (
               <View style={styles.alertDot} />
             ) : (
               <View style={[styles.kpiIcon, { backgroundColor: '#f5f3ff' }]}>
@@ -246,7 +271,9 @@ export function TodayView() {
               </View>
             )}
           </View>
-          <Text style={styles.kpiValue}>{String(data?.orders?.waiting ?? 0)}</Text>
+          <Text style={styles.kpiValue}>
+            {String(data?.orders?.not_ready ?? ((data?.orders?.waiting || 0) + (data?.orders?.packing || 0)))}
+          </Text>
         </ScalePressable>
 
         <ScalePressable style={styles.kpiCard} onPress={() => navigateToPage('stock')}>
@@ -313,7 +340,7 @@ export function TodayView() {
       ) : null}
 
       {/* 4. Pending Approvals */}
-      {canSeeMoney && approvals.length > 0 ? (
+      {isOwnerOrManager && approvals.length > 0 ? (
         <MotionCard index={3} style={styles.sectionCard}>
           <View style={styles.sectionHeaderRow}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
@@ -360,14 +387,18 @@ export function TodayView() {
               <Text style={styles.sectionTitle}>Top selling items today</Text>
               <Text style={styles.subCaption}>
                 {topSellingToday.length > 0
-                  ? `Top ${topSellingToday.length} gross sales today`
+                  ? canSeeMoney
+                    ? `Top ${topSellingToday.length} gross sales today`
+                    : `Top ${topSellingToday.length} fast-moving items (by qty)`
                   : 'No sales recorded yet today'}
               </Text>
             </View>
           </View>
-          <Pressable onPress={() => navigateToPage('sales')}>
-            <Text style={styles.seeAll}>Sales details →</Text>
-          </Pressable>
+          {canSeeMoney ? (
+            <Pressable onPress={() => navigateToPage('sales')}>
+              <Text style={styles.seeAll}>Sales details →</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {topSellingToday.length > 0 ? (
@@ -387,8 +418,8 @@ export function TodayView() {
       <MotionCard index={5} style={styles.sectionCard}>
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Running out soon</Text>
-          <Pressable onPress={() => navigateToPage('purchase')}>
-            <Text style={styles.seeAll}>Make shopping list →</Text>
+          <Pressable onPress={() => navigateToPage(isOwnerOrManager ? 'purchase' : 'stock')}>
+            <Text style={styles.seeAll}>{isOwnerOrManager ? 'Make shopping list →' : 'View stock →'}</Text>
           </Pressable>
         </View>
         {runningOut.length === 0 ? (
@@ -397,7 +428,7 @@ export function TodayView() {
           runningOut.slice(0, 5).map((item, idx) => (
             <Pressable
               key={item.product_id}
-              onPress={() => navigateToPage('purchase')}
+              onPress={() => navigateToPage(isOwnerOrManager ? 'purchase' : 'stock')}
               style={[
                 styles.stockRow,
                 idx === Math.min(4, runningOut.length - 1) && { borderBottomWidth: 0 },
@@ -426,7 +457,7 @@ export function TodayView() {
       <MotionCard index={6} style={styles.sectionCard}>
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Recent Activity</Text>
-          {canSeeMoney ? (
+          {isOwnerOrManager ? (
             <Pressable onPress={() => navigateToPage('staff')}>
               <Text style={styles.seeAll}>Staff trail →</Text>
             </Pressable>
@@ -453,7 +484,7 @@ export function TodayView() {
                 {act.summary}
               </Text>
               <View style={{ alignItems: 'flex-end' }}>
-                {act.amount_paise != null ? (
+                {canSeeMoney && act.amount_paise != null ? (
                   <Text style={styles.actAmount}>{formatRupees(act.amount_paise)}</Text>
                 ) : null}
                 <Text style={styles.actTime}>

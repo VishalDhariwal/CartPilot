@@ -147,6 +147,7 @@ export function OrdersView() {
       void queryClient.invalidateQueries({ queryKey: ['orders-paginated', activeStoreId] });
       void queryClient.invalidateQueries({ queryKey: ['today', activeStoreId] });
       void queryClient.invalidateQueries({ queryKey: ['inbox-summary', activeStoreId] });
+      void queryClient.invalidateQueries({ queryKey: ['approvals-badge', activeStoreId] });
     },
     onError: (err: any) => {
       Alert.alert('Order Update Failed', err?.message || 'Could not update order status.');

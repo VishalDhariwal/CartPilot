@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQuery } from '@tanstack/react-query';
 import React, { ComponentRef, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -14,7 +15,7 @@ import {
   View,
 } from 'react-native';
 import { THEME, cardShadow } from '@/constants/theme';
-import { useStaffAuth } from '@/contexts/StaffAuthContext';
+import { hasRole, useStaffAuth } from '@/contexts/StaffAuthContext';
 import { merchantApi } from '@/lib/api';
 
 const TAB_BAR_HEIGHT = 62;
@@ -34,7 +35,14 @@ type ChatTurn = {
   meta?: string;
 };
 
-const STARTER_PROMPTS = [
+const OPS_STARTER_PROMPTS = [
+  'Which items are running out of stock?',
+  'Which items are out of stock right now?',
+  'Summarize pending online orders',
+  'Which batches are expiring soon?',
+];
+
+const MONEY_STARTER_PROMPTS = [
   'How are sales doing today?',
   'Which items are running out of stock?',
   'Show top selling items this week',
@@ -52,6 +60,15 @@ function cleanMarkdown(text: string): string {
 export function CopilotView() {
   const { activeStoreId, activeStore } = useStaffAuth();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  const { data: todayData } = useQuery({
+    queryKey: ['today', activeStoreId],
+    queryFn: () => merchantApi.getToday(activeStoreId!),
+    enabled: !!activeStoreId,
+    staleTime: 30_000,
+  });
+  const canSeeMoney = todayData?.viewer?.can_see_money ?? hasRole(activeStore?.role, 'manager');
+  const starterPrompts = canSeeMoney ? MONEY_STARTER_PROMPTS : OPS_STARTER_PROMPTS;
 
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState('');
@@ -251,12 +268,13 @@ export function CopilotView() {
             </View>
             <Text style={styles.heroTitle}>Ask anything about your store</Text>
             <Text style={styles.heroSub}>
-              Get instant answers on sales, low stock, bills, and online orders for{' '}
-              {activeStore?.name || 'your shop'}.
+              {canSeeMoney
+                ? `Get instant answers on sales, low stock, bills, and online orders for ${activeStore?.name || 'your shop'}.`
+                : `Get instant answers on stock levels, expiry dates, and online orders for ${activeStore?.name || 'your shop'}.`}
             </Text>
 
             <View style={styles.starterGrid}>
-              {STARTER_PROMPTS.map((prompt) => (
+              {starterPrompts.map((prompt) => (
                 <Pressable
                   key={prompt}
                   onPress={() => void sendQuestion(prompt)}

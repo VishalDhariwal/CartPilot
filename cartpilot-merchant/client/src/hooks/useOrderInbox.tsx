@@ -7,6 +7,7 @@ import { formatOrderDisplayId } from "@/lib/order";
 
 export interface LatestOrderSummary {
   id: string;
+  status?: string;
   short_code: string;
   customer_name: string;
   customer_phone: string;
@@ -242,10 +243,16 @@ export function OrderInboxProvider({
       }
     };
 
+    const handleOrdersUpdated = () => {
+      fetchSummary();
+    };
+
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("cartpilot-orders-updated", handleOrdersUpdated);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("cartpilot-orders-updated", handleOrdersUpdated);
     };
   }, [storeId, fetchSummary]);
 
