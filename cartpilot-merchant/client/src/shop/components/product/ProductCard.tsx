@@ -20,9 +20,10 @@ interface ProductCardProps {
     item: any;
   }) => void;
   className?: string;
+  priority?: boolean;
 }
 
-export function ProductCard({ item, onConflict, className = "" }: ProductCardProps) {
+export function ProductCard({ item, onConflict, className = "", priority = false }: ProductCardProps) {
   const { cart, addToCart, updateQty } = useCart();
 
   // Find if this product is in active cart
@@ -95,6 +96,8 @@ export function ProductCard({ item, onConflict, className = "" }: ProductCardPro
           <ImageWithFallback
             src={item.image_url}
             alt={item.product_name || item.name}
+            loading={priority ? "eager" : "lazy"}
+            fetchPriority={priority ? "high" : undefined}
             className="w-full h-full object-cover shop-product-img transition-transform duration-300"
           />
           <div className="absolute top-2 left-2 z-10">

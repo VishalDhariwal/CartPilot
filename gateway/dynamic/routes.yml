@@ -119,6 +119,7 @@ http:
         - "strip-cp-headers"
         - "cors-headers"
         - "forward-auth"
+        - "compress-responses"
         - "ratelimit-public"
         - "max-body-size"
       priority: 90
@@ -133,6 +134,7 @@ http:
       middlewares:
         - "strip-cp-headers"
         - "cors-headers"
+        - "compress-responses"
         - "ratelimit-public"
         - "max-body-size"
       priority: 70
@@ -290,6 +292,7 @@ http:
       middlewares:
         - "strip-cp-headers"
         - "cors-headers"
+        - "compress-responses"
         - "ratelimit-public"
         - "max-body-size"
       priority: 10

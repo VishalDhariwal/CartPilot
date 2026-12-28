@@ -53,10 +53,16 @@ export function ProductPage() {
 
   if (loading) {
     return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 text-center text-slate-400">
-        <div className="animate-pulse space-y-4 max-w-2xl mx-auto">
-          <div className="h-6 w-48 bg-slate-200 rounded mx-auto" />
-          <div className="h-64 bg-slate-200 rounded-2xl" />
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-8 animate-pulse">
+        <div className="h-4 w-28 bg-slate-200 rounded" />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 lg:gap-12 bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 shadow-xs">
+          <div className="aspect-square rounded-2xl bg-slate-100" />
+          <div className="space-y-4">
+            <div className="h-5 w-24 bg-slate-200 rounded-md" />
+            <div className="h-8 w-3/4 bg-slate-200 rounded-lg" />
+            <div className="h-28 bg-slate-100 rounded-2xl" />
+            <div className="h-12 bg-slate-200 rounded-xl" />
+          </div>
         </div>
       </div>
     );

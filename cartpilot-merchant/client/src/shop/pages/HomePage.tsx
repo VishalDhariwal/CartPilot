@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import { Link } from "wouter";
+import { useQuery } from "@tanstack/react-query";
 import { MapPin, Bike, ShoppingBag, Sparkles, ChevronRight, X } from "lucide-react";
 import { getCategories, getNearbyStores, searchCatalog } from "../api/market";
 import { useCustomerLocation } from "../hooks/useCustomerLocation";
@@ -8,8 +9,9 @@ import { useAuth } from "@/contexts/AuthContext";
 import { LocationPicker } from "../components/store/LocationPicker";
 import { ProductCard } from "../components/product/ProductCard";
 import { ProductCardSkeleton } from "../components/common/Skeletons";
+import { LazyViewport } from "../components/common/LazyViewport";
 import { formatDistance, formatINR } from "../lib/format";
-import type { CategoryItem, StoreProfile, ListingCard } from "../api/types";
+import type { CategoryItem, ListingCard } from "../api/types";
 
 
 export function HomePage() {
@@ -18,113 +20,77 @@ export function HomePage() {
   const { selectedStore, selectStore, clearStore } = useStoreSelection();
   const storeSlug = selectedStore?.slug;
 
-  const [categories, setCategories] = useState<CategoryItem[]>([]);
-  const [stores, setStores] = useState<StoreProfile[]>([]);
-  const [popular, setPopular] = useState<ListingCard[]>([]);
-  const [rails, setRails] = useState<Array<{ category: CategoryItem; items: ListingCard[] }>>([]);
-  const [otherStoreRecs, setOtherStoreRecs] = useState<ListingCard[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingOtherRecs, setLoadingOtherRecs] = useState(false);
+  const locParams = isDefaultLocation ? {} : { lat: location.lat, lng: location.lng, radius_km: 25 };
 
-  // Clear stale store products immediately when switching store
-  useEffect(() => {
-    setPopular([]);
-    setRails([]);
-  }, [storeSlug]);
-
-  // Stores + categories depend on location and selected store filter
-  useEffect(() => {
-    let alive = true;
-    const locParams = isDefaultLocation ? {} : { lat: location.lat, lng: location.lng, radius_km: 25 };
-    Promise.all([
+  // Shared query key with CategoryStrip -> deduplicated into one request & cached across routes
+  const { data: catData } = useQuery({
+    queryKey: [
+      "market-categories",
+      isDefaultLocation,
+      isDefaultLocation ? null : location.lat,
+      isDefaultLocation ? null : location.lng,
+      storeSlug ?? null,
+    ],
+    queryFn: () =>
       getCategories({
         ...(isDefaultLocation ? {} : { lat: location.lat, lng: location.lng }),
         store: storeSlug,
       }),
-      getNearbyStores(locParams),
-    ])
-      .then(([catRes, storeRes]) => {
-        if (!alive) return;
-        setCategories(catRes.categories || []);
-        setStores(storeRes.stores || []);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [isDefaultLocation, location.lat, location.lng, storeSlug]);
+  });
 
-  // Products depend on location, the store filter and the top categories
+  const { data: storeData } = useQuery({
+    queryKey: [
+      "market-stores",
+      isDefaultLocation,
+      isDefaultLocation ? null : location.lat,
+      isDefaultLocation ? null : location.lng,
+    ],
+    queryFn: () => getNearbyStores(locParams),
+  });
+
+  const categories = catData?.categories || [];
+  const stores = storeData?.stores || [];
+
   const topCategories = useMemo(
     () => [...categories].sort((a, b) => b.product_count - a.product_count).slice(0, 3),
     [categories]
   );
 
-  useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    searchCatalog({ lat: location.lat, lng: location.lng, in_stock_only: true, store: storeSlug, page_size: 12, sort: "relevance" })
-      .then((res) => alive && setPopular(res.items || []))
-      .catch(() => alive && setPopular([]))
-      .finally(() => alive && setLoading(false));
-    return () => {
-      alive = false;
-    };
-  }, [location.lat, location.lng, storeSlug]);
-
-  useEffect(() => {
-    if (topCategories.length === 0) {
-      setRails([]);
-      return;
-    }
-    let alive = true;
-    const base = { lat: location.lat, lng: location.lng, in_stock_only: true, store: storeSlug, page_size: 12, sort: "relevance" as const };
-    Promise.all(topCategories.map((c) => searchCatalog({ ...base, category: c.id })))
-      .then((results) => {
-        if (!alive) return;
-        setRails(
-          topCategories
-            .map((c, i) => ({ category: c, items: results[i]?.items || [] }))
-            .filter((r) => r.items.length > 0)
-        );
-      })
-      .catch(() => alive && setRails([]));
-    return () => {
-      alive = false;
-    };
-  }, [location.lat, location.lng, storeSlug, topCategories]);
+  const { data: popularData, isLoading: loading } = useQuery({
+    queryKey: ["market-popular", location.lat, location.lng, storeSlug ?? null],
+    queryFn: () =>
+      searchCatalog({
+        lat: location.lat,
+        lng: location.lng,
+        in_stock_only: true,
+        store: storeSlug,
+        page_size: 12,
+        sort: "relevance",
+      }),
+  });
+  const popular = popularData?.items || [];
 
   // When shopping at a specific store, fetch recommendations from other nearby stores
-  useEffect(() => {
-    if (!storeSlug) {
-      setOtherStoreRecs([]);
-      return;
-    }
-    let alive = true;
-    setLoadingOtherRecs(true);
-    searchCatalog({
-      lat: location.lat,
-      lng: location.lng,
-      in_stock_only: true,
-      page_size: 16,
-      sort: "relevance",
-    })
-      .then((res) => {
-        if (!alive) return;
-        // Keep only items belonging to other stores
-        const others = (res.items || []).filter((item) => item.store_slug !== storeSlug);
-        setOtherStoreRecs(others);
-      })
-      .catch(() => alive && setOtherStoreRecs([]))
-      .finally(() => alive && setLoadingOtherRecs(false));
-    return () => {
-      alive = false;
-    };
-  }, [location.lat, location.lng, storeSlug]);
+  const { data: otherRecsData, isLoading: loadingOtherRecs } = useQuery({
+    queryKey: ["market-other-recs", location.lat, location.lng, storeSlug],
+    enabled: Boolean(storeSlug),
+    queryFn: () =>
+      searchCatalog({
+        lat: location.lat,
+        lng: location.lng,
+        in_stock_only: true,
+        page_size: 16,
+        sort: "relevance",
+      }),
+  });
+  const otherStoreRecs = useMemo(
+    () => (storeSlug ? (otherRecsData?.items || []).filter((item) => item.store_slug !== storeSlug) : []),
+    [otherRecsData, storeSlug]
+  );
 
   const openStores = stores.filter((s) => s.is_open);
   const activeStore = storeSlug ? stores.find((s) => s.slug === storeSlug) : undefined;
-  const storeHasItems = popular.length > 0 || rails.length > 0;
+  const storeHasItems = popular.length > 0 || topCategories.length > 0;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-10 sm:space-y-12">
@@ -285,10 +251,22 @@ export function HomePage() {
             href="/search"
             items={popular}
             loading={loading}
+            priorityCount={4}
           />
 
-          {rails.map((r) => (
-            <ProductRail key={r.category.id} title={r.category.name} href={`/c/${r.category.id}`} items={r.items} loading={false} />
+          {topCategories.map((cat) => (
+            <LazyViewport
+              key={`${cat.id}-${storeSlug ?? "all"}`}
+              rootMargin="200px"
+              placeholder={<ProductRail title={cat.name} href={`/c/${cat.id}`} items={[]} loading />}
+            >
+              <LazyCategoryRail
+                category={cat}
+                lat={location.lat}
+                lng={location.lng}
+                storeSlug={storeSlug}
+              />
+            </LazyViewport>
           ))}
 
           {!loading && !selectedStore && popular.length === 0 && (
@@ -319,6 +297,40 @@ export function HomePage() {
   );
 }
 
+function LazyCategoryRail({
+  category,
+  lat,
+  lng,
+  storeSlug,
+}: {
+  category: CategoryItem;
+  lat: number;
+  lng: number;
+  storeSlug?: string;
+}) {
+  const { data, isLoading } = useQuery({
+    queryKey: ["market-rail", category.id, lat, lng, storeSlug ?? null],
+    queryFn: () =>
+      searchCatalog({
+        lat,
+        lng,
+        in_stock_only: true,
+        store: storeSlug,
+        category: category.id,
+        page_size: 12,
+        sort: "relevance",
+      }),
+  });
+  return (
+    <ProductRail
+      title={category.name}
+      href={`/c/${category.id}`}
+      items={data?.items || []}
+      loading={isLoading}
+    />
+  );
+}
+
 function ProductRail({
   title,
   subtitle,
@@ -326,6 +338,7 @@ function ProductRail({
   href,
   items,
   loading,
+  priorityCount = 0,
 }: {
   title: string;
   subtitle?: string;
@@ -333,6 +346,7 @@ function ProductRail({
   href: string;
   items: ListingCard[];
   loading: boolean;
+  priorityCount?: number;
 }) {
   if (!loading && items.length === 0) return null;
   return (
@@ -356,9 +370,9 @@ function ProductRail({
                 <ProductCardSkeleton />
               </div>
             ))
-          : items.map((p) => (
+          : items.map((p, i) => (
               <div key={`${p.product_id}-${p.store_slug}`} className="w-[168px] sm:w-[208px] h-[340px] sm:h-[356px] shrink-0 snap-start">
-                <ProductCard item={p} />
+                <ProductCard item={p} priority={i < priorityCount} />
               </div>
             ))}
       </div>
