@@ -113,3 +113,19 @@
   background: #94a3b8;
 }
 
+/* Unified subtle KPI card tint across merchant pages */
+.kpi-card {
+  background: linear-gradient(180deg, rgba(240, 253, 250, 0.78) 0%, #f5faf9 100%);
+  border-color: rgba(15, 118, 110, 0.14);
+}
+.kpi-card:hover {
+  border-color: rgba(15, 118, 110, 0.28);
+}
+.kpi-card-featured {
+  background: linear-gradient(180deg, rgba(204, 251, 241, 0.52) 0%, rgba(240, 253, 250, 0.85) 100%);
+  border-color: rgba(15, 118, 110, 0.22);
+}
+.kpi-card-featured:hover {
+  border-color: rgba(15, 118, 110, 0.36);
+}
+

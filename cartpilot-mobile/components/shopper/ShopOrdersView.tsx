@@ -127,6 +127,11 @@ export function ShopOrdersView() {
           <ScalePressable onPress={() => router.push('/shop-login' as any)} style={styles.loginBtn}>
             <Text style={styles.loginBtnText}>Log in</Text>
           </ScalePressable>
+          <Pressable onPress={() => router.push('/shop-signup' as any)} style={{ marginTop: 6 }}>
+            <Text style={{ color: THEME.primary, fontWeight: '700', fontSize: 13 }}>
+              New shopper? Create an account
+            </Text>
+          </Pressable>
         </View>
       </View>
     );

@@ -629,15 +629,15 @@ export default function StockPage() {
           type="button"
           onClick={() => setActiveFilter(activeFilter === "in_stock" ? "all" : "in_stock")}
           className={`p-4 rounded-2xl border text-left transition-all ${activeFilter === "in_stock"
-              ? "bg-teal-50 border-teal-500 shadow-sm"
-              : "bg-white border-slate-200 hover:border-slate-300"
+              ? "kpi-card-featured border-teal-600 shadow-xs"
+              : "kpi-card"
             }`}
         >
-          <span className="text-xs font-semibold text-slate-500 block">In stock</span>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
+          <span className="text-xs font-semibold text-slate-600 block">In stock</span>
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
             {tiles.in_stock}
           </div>
-          <p className="text-[11px] text-slate-400 mt-0.5">Healthy supply</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">Healthy supply</p>
         </button>
 
         {/* Running low */}
@@ -645,15 +645,15 @@ export default function StockPage() {
           type="button"
           onClick={() => setActiveFilter(activeFilter === "low" ? "all" : "low")}
           className={`p-4 rounded-2xl border text-left transition-all ${activeFilter === "low"
-              ? "bg-amber-50 border-amber-500 shadow-sm"
-              : "bg-white border-slate-200 hover:border-slate-300"
+              ? "kpi-card-featured border-teal-600 shadow-xs"
+              : "kpi-card"
             }`}
         >
-          <span className="text-xs font-semibold text-amber-700 block">Running low</span>
-          <div className="text-2xl sm:text-3xl font-extrabold text-amber-900 mt-1">
+          <span className="text-xs font-semibold text-slate-600 block">Running low</span>
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
             {tiles.low}
           </div>
-          <p className="text-[11px] text-amber-600/80 mt-0.5">Below reorder point</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">Below reorder point</p>
         </button>
 
         {/* Out of stock */}
@@ -661,15 +661,15 @@ export default function StockPage() {
           type="button"
           onClick={() => setActiveFilter(activeFilter === "out" ? "all" : "out")}
           className={`p-4 rounded-2xl border text-left transition-all ${activeFilter === "out"
-              ? "bg-rose-50 border-rose-500 shadow-sm"
-              : "bg-white border-slate-200 hover:border-slate-300"
+              ? "kpi-card-featured border-teal-600 shadow-xs"
+              : "kpi-card"
             }`}
         >
-          <span className="text-xs font-semibold text-rose-700 block">Out of stock</span>
-          <div className="text-2xl sm:text-3xl font-extrabold text-rose-900 mt-1">
+          <span className="text-xs font-semibold text-slate-600 block">Out of stock</span>
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
             {tiles.out}
           </div>
-          <p className="text-[11px] text-rose-600/80 mt-0.5">Zero or negative</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">Zero or negative</p>
         </button>
 
         {/* Not selling */}
@@ -677,12 +677,12 @@ export default function StockPage() {
           type="button"
           onClick={() => setActiveFilter(activeFilter === "not_selling" ? "all" : "not_selling")}
           className={`p-4 rounded-2xl border text-left transition-all ${activeFilter === "not_selling"
-              ? "bg-slate-100 border-slate-500 shadow-sm"
-              : "bg-white border-slate-200 hover:border-slate-300"
+              ? "kpi-card-featured border-teal-600 shadow-xs"
+              : "kpi-card"
             }`}
         >
           <span className="text-xs font-semibold text-slate-600 block">Not selling</span>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
             {tiles.not_selling}
           </div>
           <p className="text-[11px] text-slate-500 mt-0.5">No sales in 30+ days</p>

@@ -164,8 +164,23 @@ export function StorePage() {
         </Link>
       </div>
 
-      {/* Store Header Banner */}
-      {profile && (
+      {/* Store Header Banner (reserved skeleton while loading prevents CLS) */}
+      {!profile ? (
+        <div className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 shadow-xs space-y-5 animate-pulse">
+          <div className="flex items-start gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-slate-200 shrink-0" />
+            <div className="flex-1 space-y-2">
+              <div className="h-7 w-52 bg-slate-200 rounded-lg" />
+              <div className="h-4 w-64 bg-slate-100 rounded" />
+              <div className="h-4 w-36 bg-slate-100 rounded" />
+            </div>
+          </div>
+          <div className="pt-4 border-t border-slate-100 flex gap-4">
+            <div className="h-4 w-28 bg-slate-100 rounded" />
+            <div className="h-4 w-28 bg-slate-100 rounded" />
+          </div>
+        </div>
+      ) : (
         <div className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 shadow-xs space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div className="flex items-start gap-4">

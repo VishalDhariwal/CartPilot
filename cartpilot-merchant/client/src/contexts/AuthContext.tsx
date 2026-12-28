@@ -69,6 +69,13 @@ export function useAuth() {
     return res.customer;
   }, []);
 
+  const signupCustomer = useCallback(async (name: string, phone: string, password: string) => {
+    const res: any = await platformApi.customerSignup({ name, phone, password });
+    if (!res?.customer) throw new Error("Sign-up failed. Please check your details.");
+    setCustomerSession({ customer: res.customer });
+    return res.customer;
+  }, []);
+
   const requestOtp = useCallback(async (phone: string) => {
     const res: any = await platformApi.requestOtp(phone);
     if (res?.customer) {
@@ -96,6 +103,7 @@ export function useAuth() {
     customer: session?.customer ?? null,
     isAuthenticated: !!session,
     loginCustomer,
+    signupCustomer,
     requestOtp,
     verifyOtp,
     logout,

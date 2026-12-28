@@ -8,8 +8,8 @@ self.addEventListener("push", (event) => {
     const title = data.title || "CartPilot Notification";
     const options = {
       body: data.body || "You have a new update in your store.",
-      icon: data.icon || "/favicon.ico",
-      badge: "/favicon.ico",
+      icon: data.icon || "/brand/favicon-32.png",
+      badge: "/brand/favicon-32.png",
       tag: data.tag || "cartpilot-notification",
       data: data.data || { url: "/store-admin/orders" },
       vibrate: [200, 100, 200],
@@ -22,7 +22,7 @@ self.addEventListener("push", (event) => {
     event.waitUntil(
       self.registration.showNotification("CartPilot Store Update", {
         body: event.data.text() || "New order update received",
-        icon: "/favicon.ico",
+        icon: "/brand/favicon-32.png",
       })
     );
   }

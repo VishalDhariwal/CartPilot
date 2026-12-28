@@ -10,6 +10,8 @@ export function ImageWithFallback({
   alt,
   className = "",
   fallbackClassName = "",
+  loading = "lazy",
+  decoding = "async",
   ...props
 }: ImageWithFallbackProps) {
   const [error, setError] = useState(false);
@@ -33,6 +35,8 @@ export function ImageWithFallback({
       <img
         src={src}
         alt={alt || "Product image"}
+        loading={loading}
+        decoding={decoding}
         className={`w-full h-full object-cover transition-opacity duration-200 ${
           loaded ? "opacity-100" : "opacity-0"
         }`}

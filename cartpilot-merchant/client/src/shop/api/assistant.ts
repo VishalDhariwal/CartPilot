@@ -18,6 +18,7 @@ export async function chatWithAssistant(
 ): Promise<AssistantChatResponse> {
   return apiRequest("/api/market/assistant/chat", {
     method: "POST",
+    auth: "customer",
     body: JSON.stringify(payload),
   });
 }

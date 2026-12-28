@@ -8,6 +8,7 @@ import { StoreHeader } from '@/components/StoreHeader';
 import { PAGE_MAP, PageId } from '@/constants/pages';
 import { THEME } from '@/constants/theme';
 import { useAppMode } from '@/contexts/AppModeContext';
+import { useCustomerAuth } from '@/contexts/CustomerAuthContext';
 import { useStaffAuth } from '@/contexts/StaffAuthContext';
 import { useTabConfig } from '@/contexts/TabConfigContext';
 import { merchantApi } from '@/lib/api';
@@ -29,6 +30,7 @@ const SHOPPER_TABS: Array<{
 
 export default function TabLayout() {
   const { appMode } = useAppMode();
+  const { isAuthenticated: isCustomerAuthenticated } = useCustomerAuth();
   const { activeStoreId } = useStaffAuth();
   const { effectiveTabs } = useTabConfig();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -151,6 +153,7 @@ export default function TabLayout() {
                   title: t.title,
                   tabBarLabel: t.title,
                   headerShown: false,
+                  href: t.name === 'slot3' && !isCustomerAuthenticated ? null : undefined,
                   tabBarIcon: ({ focused }) => (
                     <Ionicons
                       name={focused ? t.activeIcon : t.icon}

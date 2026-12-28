@@ -109,6 +109,21 @@ http:
         - "max-body-size"
       priority: 85
 
+    # 7a. Marketplace Service - Shopper AI Assistant (authenticated shoppers only)
+    market-assistant-router:
+      rule: "PathPrefix(`/api/market/assistant`)"
+      entryPoints:
+        - "web"
+      service: "market-svc"
+      middlewares:
+        - "strip-cp-headers"
+        - "cors-headers"
+        - "forward-auth"
+        - "compress-responses"
+        - "ratelimit-public"
+        - "max-body-size"
+      priority: 90
+
     # 7. Marketplace Service - Public Search, Catalogs, Stores, Assistant, MCP, Discovery
     # Covers: /api/market*, /mcp*, /.well-known/ucp, /llms.txt
     market-public-router:
@@ -119,6 +134,7 @@ http:
       middlewares:
         - "strip-cp-headers"
         - "cors-headers"
+        - "compress-responses"
         - "ratelimit-public"
         - "max-body-size"
       priority: 70
@@ -276,6 +292,7 @@ http:
       middlewares:
         - "strip-cp-headers"
         - "cors-headers"
+        - "compress-responses"
         - "ratelimit-public"
         - "max-body-size"
       priority: 10

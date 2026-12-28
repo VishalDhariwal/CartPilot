@@ -112,6 +112,15 @@ export function ShopAccountView() {
     <View style={[styles.screen, { paddingTop: Math.max(insets.top, 6) }]}>
       <View style={styles.headerBar}>
         <Text style={styles.headerTitle}>Account</Text>
+        {!isAuthenticated ? (
+          <Pressable
+            onPress={() => void setAppMode('merchant')}
+            style={styles.topMerchantPill}
+          >
+            <Ionicons name="storefront-outline" size={14} color={THEME.primary} />
+            <Text style={styles.topMerchantPillText}>Merchant</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
@@ -185,35 +194,18 @@ export function ShopAccountView() {
           <View style={styles.card}>
             <Text style={styles.name}>Welcome to CartPilot</Text>
             <Text style={styles.muted}>
-              Sign in with your mobile number to save addresses, track orders, and check out.
+              Sign in or create a shopper account with your mobile number to save addresses, track orders, and check out.
             </Text>
-            <ScalePressable onPress={() => router.push('/shop-login' as any)} style={styles.primaryBtn}>
-              <Text style={styles.primaryBtnText}>Log in / Create Account</Text>
-            </ScalePressable>
+            <View style={styles.authBtnsRow}>
+              <ScalePressable onPress={() => router.push('/shop-login' as any)} style={[styles.primaryBtn, { flex: 1 }]}>
+                <Text style={styles.primaryBtnText}>Log in</Text>
+              </ScalePressable>
+              <ScalePressable onPress={() => router.push('/shop-signup' as any)} style={[styles.outlinePrimaryBtn, { flex: 1 }]}>
+                <Text style={styles.outlinePrimaryBtnText}>Sign up</Text>
+              </ScalePressable>
+            </View>
           </View>
         )}
-
-        {/* Mode Switcher Card -> Merchant Store Portal */}
-        <View style={styles.switchCard}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <View style={styles.switchIcon}>
-              <Ionicons name="storefront" size={20} color={THEME.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.switchTitle}>Store Owner or Staff?</Text>
-              <Text style={styles.switchSub}>
-                Switch to Merchant Portal for Billing, Stock & Orders.
-              </Text>
-            </View>
-          </View>
-          <ScalePressable
-            onPress={() => void setAppMode('merchant')}
-            style={styles.switchBtn}
-          >
-            <Text style={styles.switchBtnText}>Switch to Merchant Mode</Text>
-            <Ionicons name="arrow-forward" size={15} color="#ffffff" />
-          </ScalePressable>
-        </View>
 
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Backend Server URL</Text>
@@ -318,8 +310,33 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: THEME.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   headerTitle: { fontSize: 19, fontWeight: '800', color: THEME.text },
+  topMerchantPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: THEME.primaryLight,
+    borderWidth: 1,
+    borderColor: THEME.primaryBorder,
+  },
+  topMerchantPillText: { fontSize: 12, fontWeight: '700', color: THEME.primary },
+  authBtnsRow: { flexDirection: 'row', gap: 10, marginTop: 2 },
+  outlinePrimaryBtn: {
+    borderWidth: 1,
+    borderColor: THEME.primary,
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+    backgroundColor: THEME.primaryLight,
+  },
+  outlinePrimaryBtnText: { color: THEME.primary, fontSize: 14, fontWeight: '800' },
   content: { padding: 14, gap: 14, paddingBottom: 36 },
   card: {
     backgroundColor: THEME.surface,
@@ -330,34 +347,6 @@ const styles = StyleSheet.create({
     gap: 10,
     ...cardShadow,
   },
-  switchCard: {
-    backgroundColor: THEME.primaryLight,
-    borderRadius: 16,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: THEME.primaryBorder,
-    gap: 12,
-  },
-  switchIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: THEME.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  switchTitle: { fontSize: 15, fontWeight: '800', color: THEME.text },
-  switchSub: { fontSize: 12, color: THEME.textSecondary, marginTop: 1 },
-  switchBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: THEME.primary,
-    borderRadius: 11,
-    paddingVertical: 11,
-  },
-  switchBtnText: { color: '#ffffff', fontSize: 13.5, fontWeight: '800' },
   profileRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatar: {
     width: 46,

@@ -12,7 +12,9 @@ export interface StoredStore {
 }
 
 export const LOCATION_KEY = "cartpilot_customer_location";
+export const RECENT_LOCATIONS_KEY = "cartpilot_recent_locations";
 export const STORE_KEY = "cartpilot_selected_store";
+const MAX_RECENT_LOCATIONS = 6;
 
 // Tiny pub/sub so every component reading location / selected store updates together
 // (same tab via notify(), other tabs via the browser "storage" event).
@@ -22,7 +24,9 @@ const storageListeners = new Set<StorageListener>();
 export function subscribeShopStorage(listener: StorageListener): () => void {
   storageListeners.add(listener);
   const onStorage = (e: StorageEvent) => {
-    if (!e.key || e.key === LOCATION_KEY || e.key === STORE_KEY) listener();
+    if (!e.key || e.key === LOCATION_KEY || e.key === RECENT_LOCATIONS_KEY || e.key === STORE_KEY) {
+      listener();
+    }
   };
   window.addEventListener("storage", onStorage);
   return () => {
@@ -64,6 +68,62 @@ export function getStoredLocation(): StoredLocation {
 export function setStoredLocation(loc: StoredLocation): void {
   try {
     localStorage.setItem(LOCATION_KEY, JSON.stringify(loc));
+  } catch {}
+  if (loc.address && loc.address !== "Current location") {
+    addRecentLocation(loc);
+    return;
+  }
+  notifyShopStorage();
+}
+
+export function getRecentLocations(): StoredLocation[] {
+  try {
+    const raw = localStorage.getItem(RECENT_LOCATIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addRecentLocation(loc: StoredLocation): void {
+  const norm = (v?: string) => (v || "").trim().toLowerCase();
+  try {
+    const existing = getRecentLocations().filter((item) => {
+      const sameText =
+        norm(item.address) === norm(loc.address) &&
+        norm(item.pincode) === norm(loc.pincode);
+      const sameCoords =
+        Math.abs(item.lat - loc.lat) < 0.002 &&
+        Math.abs(item.lng - loc.lng) < 0.002 &&
+        norm(item.area) === norm(loc.area);
+      return !(sameText || sameCoords);
+    });
+    const next = [loc, ...existing].slice(0, MAX_RECENT_LOCATIONS);
+    localStorage.setItem(RECENT_LOCATIONS_KEY, JSON.stringify(next));
+  } catch {}
+  notifyShopStorage();
+}
+
+export function removeRecentLocation(loc: StoredLocation): void {
+  const norm = (v?: string) => (v || "").trim().toLowerCase();
+  try {
+    const next = getRecentLocations().filter(
+      (item) =>
+        !(
+          norm(item.address) === norm(loc.address) &&
+          norm(item.pincode) === norm(loc.pincode)
+        )
+    );
+    localStorage.setItem(RECENT_LOCATIONS_KEY, JSON.stringify(next));
+  } catch {}
+  notifyShopStorage();
+}
+
+export function clearRecentLocations(): void {
+  try {
+    localStorage.removeItem(RECENT_LOCATIONS_KEY);
   } catch {}
   notifyShopStorage();
 }

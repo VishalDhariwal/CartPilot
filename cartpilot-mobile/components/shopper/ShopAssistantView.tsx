@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ProductCard } from '@/components/shopper/ProductCard';
 import { THEME, cardShadow } from '@/constants/theme';
 import { CartItem, useCart } from '@/contexts/CartContext';
+import { useCustomerAuth } from '@/contexts/CustomerAuthContext';
 import { useCustomerLocation } from '@/contexts/LocationContext';
 import { AssistantBlock, shopperApi } from '@/lib/shopperApi';
 import {
@@ -47,6 +48,7 @@ const STARTER_PROMPTS = [
 export function ShopAssistantView() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { isAuthenticated } = useCustomerAuth();
   const { location, selectedStore } = useCustomerLocation();
   const { cart, replaceItems } = useCart();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -160,6 +162,32 @@ export function ShopAssistantView() {
     const ok = replaceItems({ slug: block.store_slug, name: block.store_name }, cartItems);
     if (ok) router.push('/cart' as any);
   };
+
+  if (!isAuthenticated) {
+    return (
+      <View style={[styles.authGateScreen, { paddingTop: Math.max(insets.top, 6) }]}>
+        <View style={styles.authGateCard}>
+          <Ionicons name="sparkles-outline" size={44} color={THEME.primary} />
+          <Text style={styles.authGateTitle}>Sign in to use CartPilot Assistant</Text>
+          <Text style={styles.authGateSub}>
+            Log in to your shopper account to plan baskets, find substitutes, and shop with AI help.
+          </Text>
+          <Pressable
+            onPress={() => router.push('/shop-login' as any)}
+            style={styles.authLoginBtn}
+          >
+            <Text style={styles.authLoginBtnText}>Log in</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => router.push('/shop-signup' as any)}
+            style={styles.authSignupLink}
+          >
+            <Text style={styles.authSignupLinkText}>Create an account</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
 
   const isEmpty = messages.length === 0;
 
@@ -486,5 +514,53 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.primary,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  authGateScreen: {
+    flex: 1,
+    backgroundColor: THEME.bg,
+    justifyContent: 'center',
+    padding: 24,
+  },
+  authGateCard: {
+    backgroundColor: THEME.surface,
+    borderRadius: 18,
+    padding: 26,
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  authGateTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: THEME.text,
+    textAlign: 'center',
+  },
+  authGateSub: {
+    fontSize: 13,
+    color: THEME.textMuted,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  authLoginBtn: {
+    marginTop: 6,
+    backgroundColor: THEME.primary,
+    paddingHorizontal: 24,
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  authLoginBtnText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  authSignupLink: {
+    marginTop: 2,
+    paddingVertical: 4,
+  },
+  authSignupLinkText: {
+    color: THEME.primary,
+    fontWeight: '700',
+    fontSize: 13,
   },
 });

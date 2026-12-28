@@ -154,7 +154,8 @@ def main():
         uvicorn.run("services.vision.app.main:app", host="0.0.0.0", port=port, log_level="info")
 
     elif service == "frontend":
-        from fastapi import FastAPI
+        from fastapi import FastAPI, Request
+        from fastapi.middleware.gzip import GZipMiddleware
         from fastapi.staticfiles import StaticFiles
         from fastapi.responses import FileResponse
 
@@ -163,6 +164,20 @@ def main():
             static_root = PROJECT_ROOT / "cartpilot-merchant" / "dist"
 
         frontend_app = FastAPI(title="CartPilot Merchant Frontend")
+        frontend_app.add_middleware(GZipMiddleware, minimum_size=500)
+
+        @frontend_app.middleware("http")
+        async def cache_control_headers(request: Request, call_next):
+            response = await call_next(request)
+            path = request.url.path
+            if path.startswith("/assets/"):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            elif path.startswith("/brand/") or path.startswith("/sounds/"):
+                response.headers["Cache-Control"] = "public, max-age=86400"
+            elif path == "/sw.js" or path == "/" or "." not in path.rsplit("/", 1)[-1]:
+                response.headers["Cache-Control"] = "no-cache"
+            return response
+
         if (static_root / "assets").exists():
             frontend_app.mount("/assets", StaticFiles(directory=str(static_root / "assets")), name="assets")
 
@@ -175,7 +190,10 @@ def main():
             fpath = static_root / full_path
             if full_path and fpath.is_file():
                 return FileResponse(str(fpath))
-            return FileResponse(str(static_root / "index.html"))
+            return FileResponse(
+                str(static_root / "index.html"),
+                headers={"Cache-Control": "no-cache"},
+            )
 
         uvicorn.run(frontend_app, host="0.0.0.0", port=port, log_level="info")
 

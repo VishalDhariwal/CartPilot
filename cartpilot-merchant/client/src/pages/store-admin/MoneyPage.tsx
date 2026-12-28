@@ -696,21 +696,21 @@ export default function MoneyPage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-              <span className="text-xs font-semibold text-slate-400 block">Total Sales</span>
-              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
+            <div className="kpi-card border rounded-2xl p-5 transition-colors">
+              <span className="text-xs font-semibold text-slate-500 block">Total Sales</span>
+              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
                 {salesData ? rupees(salesData.totals?.sales_paise || 0) : "—"}
               </div>
             </div>
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-              <span className="text-xs font-semibold text-slate-400 block">Bills</span>
-              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
+            <div className="kpi-card border rounded-2xl p-5 transition-colors">
+              <span className="text-xs font-semibold text-slate-500 block">Bills</span>
+              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
                 {salesData?.totals?.bills ?? 0}
               </div>
             </div>
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-              <span className="text-xs font-semibold text-slate-400 block">Average Bill</span>
-              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
+            <div className="kpi-card border rounded-2xl p-5 transition-colors">
+              <span className="text-xs font-semibold text-slate-500 block">Average Bill</span>
+              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
                 {salesData?.totals?.avg_bill_paise != null
                   ? rupees(salesData.totals.avg_bill_paise)
                   : "—"}
@@ -771,17 +771,17 @@ export default function MoneyPage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-              <span className="text-xs font-semibold text-slate-400 block">Gross Profit</span>
-              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
+            <div className="kpi-card-featured border rounded-2xl p-5 transition-colors">
+              <span className="text-xs font-semibold text-slate-500 block">Gross Profit</span>
+              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
                 {profitData ? rupees(profitData.gross_profit_paise || 0) : "—"}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">Net revenue − actual cost snapshots</p>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-              <span className="text-xs font-semibold text-slate-400 block">Profit After Expenses</span>
-              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
+            <div className="kpi-card border rounded-2xl p-5 transition-colors">
+              <span className="text-xs font-semibold text-slate-500 block">Profit After Expenses</span>
+              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
                 {profitData ? rupees(profitData.net_profit_paise || 0) : "—"}
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">Approx net margin</p>

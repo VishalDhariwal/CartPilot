@@ -156,6 +156,14 @@ export const shopperApi = {
     });
   },
 
+  customerSignup(data: { name: string; phone: string; password: string }) {
+    return apiRequest<{ token: string; customer: CustomerUser }>('/api/auth/customer/signup', {
+      method: 'POST',
+      body: JSON.stringify(data),
+      skipAuth: true,
+    });
+  },
+
   getMe() {
     return apiRequest<{ kind: string; customer: CustomerUser }>('/api/auth/me', {
       tokenKind: 'customer',

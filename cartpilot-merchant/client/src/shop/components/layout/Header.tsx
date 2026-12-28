@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { ShoppingBag, User, Package, LogOut, ChevronDown, Store, HelpCircle } from "lucide-react";
 import { useCart } from "@/contexts/CartContext";
-import { useAuth, useStaffAuth } from "@/contexts/AuthContext";
+import { useAuth } from "@/contexts/AuthContext";
 import { SearchBox } from "../search/SearchBox";
 import { LocationPicker } from "../store/LocationPicker";
 import { CartPilotLogo } from "@/components/common/CartPilotLogo";
@@ -36,8 +36,6 @@ export function Header({ onOpenCart }: HeaderProps) {
       return () => clearTimeout(t);
     }
   }, [itemCount]);
-
-  const { isAuthenticated: isStaff } = useStaffAuth();
 
   return (
     <header className="sticky top-0 z-40 bg-white border-b border-slate-200">
@@ -97,11 +95,6 @@ export function Header({ onOpenCart }: HeaderProps) {
                     Help & FAQs
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => setLocation("/auth")} className="cursor-pointer text-sm text-teal-700 font-semibold">
-                    <Store className="w-4 h-4 mr-2 text-teal-600" />
-                    Store Owner Portal
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={logout} className="cursor-pointer text-sm text-rose-600">
                     <LogOut className="w-4 h-4 mr-2" />
                     Sign out
@@ -112,16 +105,23 @@ export function Header({ onOpenCart }: HeaderProps) {
               <div className="flex items-center gap-1.5">
                 <Link
                   href="/auth"
-                  className="hidden xl:inline-flex text-xs font-semibold text-slate-500 hover:text-teal-700 transition-colors px-2 py-1"
+                  className="hidden sm:inline-flex h-9 px-2.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200/80 text-xs font-bold items-center gap-1.5 transition-colors"
                 >
-                  Store Login
+                  <Store className="w-3.5 h-3.5" />
+                  Merchant
                 </Link>
                 <Link
                   href="/login"
-                  className="hidden md:inline-flex h-10 px-3 rounded-lg hover:bg-slate-100 text-slate-800 text-sm font-semibold items-center gap-2 transition-colors"
+                  className="hidden md:inline-flex h-10 px-3 rounded-lg hover:bg-slate-100 text-slate-800 text-sm font-semibold items-center gap-1.5 transition-colors"
                 >
                   <User className="w-4 h-4 text-slate-500" />
                   Log in
+                </Link>
+                <Link
+                  href="/signup"
+                  className="hidden md:inline-flex h-9 px-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold items-center transition-colors"
+                >
+                  Sign up
                 </Link>
               </div>
             )}

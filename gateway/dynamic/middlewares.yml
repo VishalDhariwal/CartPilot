@@ -71,3 +71,9 @@ http:
       replacePathRegex:
         regex: "^/internal/.*"
         replacement: "/404-not-found"
+
+    # 7. HTTP gzip/brotli compression (safe for SSE via excludedContentTypes)
+    compress-responses:
+      compress:
+        excludedContentTypes:
+          - "text/event-stream"

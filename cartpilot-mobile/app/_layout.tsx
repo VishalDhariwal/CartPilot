@@ -78,18 +78,19 @@ function RootLayoutNav() {
 
   useEffect(() => {
     if (!modeLoaded || staffLoading) return;
-    const onMerchantLogin = (segments[0] as string) === 'login';
-    const onShopperLogin = (segments[0] as string) === 'shop-login';
+    const seg = segments[0] as string;
+    const onMerchantAuth = seg === 'login' || seg === 'merchant-signup';
+    const onShopperAuth = seg === 'shop-login' || seg === 'shop-signup';
 
     if (appMode === 'merchant') {
-      if (!isStaffAuthenticated && !onMerchantLogin) {
+      if (!isStaffAuthenticated && !onMerchantAuth) {
         router.replace('/login');
-      } else if (isStaffAuthenticated && (onMerchantLogin || onShopperLogin)) {
+      } else if (isStaffAuthenticated && (onMerchantAuth || onShopperAuth)) {
         router.replace('/(tabs)');
       }
     } else {
-      // Shopper mode allows browsing freely without staff auth; clear merchant /login screen if active
-      if (onMerchantLogin) {
+      // Shopper mode allows browsing freely without staff auth; clear merchant auth screens if active
+      if (onMerchantAuth) {
         router.replace('/(tabs)');
       }
     }
@@ -107,7 +108,9 @@ function RootLayoutNav() {
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <Stack>
         <Stack.Screen name="login" options={{ headerShown: false }} />
-        <Stack.Screen name="shop-login" options={{ title: 'Log in' }} />
+        <Stack.Screen name="merchant-signup" options={{ headerShown: false }} />
+        <Stack.Screen name="shop-login" options={{ headerShown: false }} />
+        <Stack.Screen name="shop-signup" options={{ headerShown: false }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
 
         {/* Shopper Stack Screens */}

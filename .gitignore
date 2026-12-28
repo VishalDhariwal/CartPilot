@@ -38,3 +38,6 @@ Thumbs.db
 *.swp
 graphify-out
 PRODUCT.md
+
+# Local Performance Benchmarks
+benchmarks/

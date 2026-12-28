@@ -1,34 +1,37 @@
-import React, { useState, useEffect } from "react";
+import React from "react";
 import { Link, useLocation } from "wouter";
+import { useQuery } from "@tanstack/react-query";
 import { getCategories } from "../../api/market";
 import { useCustomerLocation } from "../../hooks/useCustomerLocation";
 import { useStoreSelection } from "../../hooks/useStoreSelection";
 import { StoreSelector } from "../store/StoreSelector";
-import type { CategoryItem } from "../../api/types";
 
 /**
  * Second header row: "Shop from" store filter, then browsable categories.
- * Scrolls horizontally on small screens; the store filter always stays visible on the left.
+ * Shares the ["market-categories", ...] query key with HomePage so categories
+ * are fetched only once per location/store combination.
  */
 export function CategoryStrip() {
-  const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [location] = useLocation();
   const { location: custLoc, isDefaultLocation } = useCustomerLocation();
   const { selectedStore } = useStoreSelection();
   const storeSlug = selectedStore?.slug;
 
-  useEffect(() => {
-    let alive = true;
-    getCategories({
-      ...(isDefaultLocation ? {} : { lat: custLoc.lat, lng: custLoc.lng }),
-      store: storeSlug,
-    })
-      .then((res) => alive && setCategories(res.categories || []))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [isDefaultLocation, custLoc.lat, custLoc.lng, storeSlug]);
+  const { data: catData } = useQuery({
+    queryKey: [
+      "market-categories",
+      isDefaultLocation,
+      isDefaultLocation ? null : custLoc.lat,
+      isDefaultLocation ? null : custLoc.lng,
+      storeSlug ?? null,
+    ],
+    queryFn: () =>
+      getCategories({
+        ...(isDefaultLocation ? {} : { lat: custLoc.lat, lng: custLoc.lng }),
+        store: storeSlug,
+      }),
+  });
+  const categories = catData?.categories || [];
 
   const onAllItems = location === "/search" && !window.location.search.includes("category=");
 

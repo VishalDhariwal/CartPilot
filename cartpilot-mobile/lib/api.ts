@@ -252,6 +252,21 @@ export const merchantApi = {
     });
   },
 
+  signup(data: {
+    name: string;
+    email: string;
+    password: string;
+    phone?: string;
+    business_name: string;
+    gstin?: string;
+  }) {
+    return apiRequest<{ token: string; user: StaffUser }>('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify(data),
+      skipAuth: true,
+    });
+  },
+
   getMe() {
     return apiRequest<{ kind: string; user: StaffUser; stores: StaffStore[] }>('/api/auth/me');
   },

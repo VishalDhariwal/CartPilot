@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { useLocation } from 'wouter';
 import { CheckCircle2, ShieldCheck, Lock, ArrowRight, Copy, Check, ExternalLink, RefreshCw, AlertCircle } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { loadRazorpayScript } from '@/lib/loadRazorpay';
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
@@ -82,6 +83,11 @@ export default function RazorpayCheckoutPage() {
         }
 
         if (!isCancelled) {
+          const sdkReady = await loadRazorpayScript();
+          if (isCancelled) return;
+          if (!sdkReady) {
+            throw new Error('Could not load Razorpay SDK. Please check your connection and retry.');
+          }
           setStep('ready');
           // Auto-trigger Razorpay modal
           triggerRazorpayModal(keyId, activeOrderId);

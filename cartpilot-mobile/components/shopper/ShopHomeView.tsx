@@ -19,6 +19,7 @@ import { ProductCard } from '@/components/shopper/ProductCard';
 import { THEME, cardShadow } from '@/constants/theme';
 import { useAppMode } from '@/contexts/AppModeContext';
 import { useCart } from '@/contexts/CartContext';
+import { useCustomerAuth } from '@/contexts/CustomerAuthContext';
 import { useCustomerLocation } from '@/contexts/LocationContext';
 import { shopperApi } from '@/lib/shopperApi';
 import { formatDistance, formatINR } from '@/lib/shopperFormat';
@@ -27,6 +28,7 @@ export function ShopHomeView() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { setAppMode } = useAppMode();
+  const { isAuthenticated: isShopperLoggedIn } = useCustomerAuth();
   const { location, selectedStore, selectStore } = useCustomerLocation();
   const { itemCount } = useCart();
   const [locOpen, setLocOpen] = useState(false);
@@ -98,13 +100,15 @@ export function ShopHomeView() {
         </Pressable>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Pressable
-            onPress={() => void setAppMode('merchant')}
-            style={styles.partnerPill}
-          >
-            <Ionicons name="storefront-outline" size={14} color={THEME.primary} />
-            <Text style={styles.partnerPillText}>Merchant</Text>
-          </Pressable>
+          {!isShopperLoggedIn ? (
+            <Pressable
+              onPress={() => void setAppMode('merchant')}
+              style={styles.partnerPill}
+            >
+              <Ionicons name="storefront-outline" size={14} color={THEME.primary} />
+              <Text style={styles.partnerPillText}>Merchant</Text>
+            </Pressable>
+          ) : null}
 
           <Pressable onPress={() => router.push('/cart' as any)} style={styles.cartHeaderBtn}>
             <Ionicons name="bag-handle-outline" size={21} color={THEME.text} />
@@ -173,14 +177,16 @@ export function ShopHomeView() {
             <Text style={styles.heroSub}>
               Order directly from nearby neighborhood kiranas for quick pickup or doorstep delivery.
             </Text>
-            <Pressable
-              onPress={() => router.push('/(tabs)/slot3' as any)}
-              style={styles.heroAiBtn}
-            >
-              <Ionicons name="sparkles" size={15} color={THEME.primary} />
-              <Text style={styles.heroAiText}>Plan my basket with AI Assistant</Text>
-              <Ionicons name="arrow-forward" size={14} color={THEME.primary} />
-            </Pressable>
+            {isShopperLoggedIn ? (
+              <Pressable
+                onPress={() => router.push('/(tabs)/slot3' as any)}
+                style={styles.heroAiBtn}
+              >
+                <Ionicons name="sparkles" size={15} color={THEME.primary} />
+                <Text style={styles.heroAiText}>Plan my basket with AI Assistant</Text>
+                <Ionicons name="arrow-forward" size={14} color={THEME.primary} />
+              </Pressable>
+            ) : null}
           </MotionCard>
         )}
 

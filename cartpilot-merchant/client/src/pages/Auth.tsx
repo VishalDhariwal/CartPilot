@@ -1,17 +1,18 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "wouter";
-import { Loader2 } from "lucide-react";
+import { ArrowLeft, Loader2, ShoppingBag } from "lucide-react";
 import { useStaffAuth } from "../contexts/AuthContext";
 import { setActiveStoreId } from "@/lib/activeStore";
 
 /**
- * Store management sign-in (owners, managers, staff) and business sign-up.
- * Shoppers use /login on the web store instead; the two accounts are separate.
+ * Store management authentication pages:
+ *  - MerchantLogin (/auth, /merchant/login) for owners, managers, and staff
+ *  - MerchantSignup (/auth/signup, /merchant/signup) for new business registration
+ * Shoppers use /login and /signup on the web store instead; the two entities are strictly separate.
  */
-export default function Auth() {
+function MerchantAuthView({ mode }: { mode: "login" | "signup" }) {
   const [, setLocation] = useLocation();
   const { login, signup } = useStaffAuth();
-  const [mode, setMode] = useState<"login" | "signup">("login");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,7 +30,6 @@ export default function Auth() {
     try {
       if (mode === "login") {
         const session = await login(email.trim(), password);
-        // If they have a live store (like Rajesh), go to dashboard; if setup is incomplete, continue onboarding.
         const hasLiveStore = session.stores.some((s) => s.status === "live");
         setLocation(hasLiveStore ? "/store-admin" : "/store-admin/onboarding");
       } else {
@@ -75,13 +75,28 @@ export default function Auth() {
             <li>Give staff their own logins with only the access they need.</li>
           </ul>
         </div>
-        <Link href="/" className="text-sm text-teal-100 hover:text-white">
-          Shopping instead? Go to the web store
+        <Link href="/" className="text-sm text-teal-100 hover:text-white inline-flex items-center gap-1.5">
+          <ArrowLeft className="w-4 h-4" />
+          Back to Web Store
         </Link>
       </div>
 
       <div className="flex items-center justify-center px-4 py-12">
         <div className="w-full max-w-sm space-y-6">
+          {/* Top navigation bar for Shopper / Merchant separation */}
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              {mode === "login" ? "Merchant Log in" : "Store Registration"}
+            </span>
+            <Link
+              href="/login"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold transition-colors"
+            >
+              <ShoppingBag className="w-3.5 h-3.5 text-teal-700" />
+              Shopper Login
+            </Link>
+          </div>
+
           <div className="space-y-1.5">
             <h2 className="font-display text-2xl font-extrabold tracking-tight text-slate-900">
               {mode === "login" ? "Log in to your store" : "Create your business account"}
@@ -135,22 +150,18 @@ export default function Auth() {
               className="w-full h-11 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-2"
             >
               {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-              {mode === "login" ? "Log in" : "Create account"}
+              {mode === "login" ? "Log in" : "Create business account"}
             </button>
           </form>
 
           <p className="text-sm text-slate-600">
-            {mode === "login" ? "New to CartPilot? " : "Already have an account? "}
-            <button
-              type="button"
-              onClick={() => {
-                setMode(mode === "login" ? "signup" : "login");
-                setError(null);
-              }}
-              className="font-semibold text-teal-700 hover:text-teal-900"
+            {mode === "login" ? "New store owner? " : "Already have a business account? "}
+            <Link
+              href={mode === "login" ? "/auth/signup" : "/auth"}
+              className="font-semibold text-teal-700 hover:text-teal-900 hover:underline"
             >
               {mode === "login" ? "Register your store" : "Log in"}
-            </button>
+            </Link>
           </p>
           <p className="text-xs text-slate-500">
             Staff accounts are created by the store owner from Team in store management.
@@ -159,6 +170,14 @@ export default function Auth() {
       </div>
     </div>
   );
+}
+
+export function MerchantSignup() {
+  return <MerchantAuthView mode="signup" />;
+}
+
+export default function Auth() {
+  return <MerchantAuthView mode="login" />;
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {

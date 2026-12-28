@@ -4,6 +4,7 @@ import { Store, MapPin, Sparkles, ShieldCheck, Truck, ArrowLeft, Plus } from "lu
 import { getProductDetails, getProductSubstitutes } from "../api/market";
 import { useCustomerLocation } from "../hooks/useCustomerLocation";
 import { useCart } from "@/contexts/CartContext";
+import { useAuth } from "@/contexts/AuthContext";
 import type { ProductDetailsResponse, ListingCard, ListingOffer } from "../api/types";
 import { PriceTag } from "../components/product/PriceTag";
 import { AvailabilityBadge } from "../components/product/AvailabilityBadge";
@@ -20,6 +21,7 @@ export function ProductPage() {
   const productId = params.productId;
   const { location: custLoc } = useCustomerLocation();
   const { cart, addToCart, updateQty } = useCart();
+  const { isAuthenticated } = useAuth();
 
   const [details, setDetails] = useState<ProductDetailsResponse | null>(null);
   const [substitutes, setSubstitutes] = useState<ListingCard[]>([]);
@@ -51,10 +53,16 @@ export function ProductPage() {
 
   if (loading) {
     return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 text-center text-slate-400">
-        <div className="animate-pulse space-y-4 max-w-2xl mx-auto">
-          <div className="h-6 w-48 bg-slate-200 rounded mx-auto" />
-          <div className="h-64 bg-slate-200 rounded-2xl" />
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-8 animate-pulse">
+        <div className="h-4 w-28 bg-slate-200 rounded" />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 lg:gap-12 bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 shadow-xs">
+          <div className="aspect-square rounded-2xl bg-slate-100" />
+          <div className="space-y-4">
+            <div className="h-5 w-24 bg-slate-200 rounded-md" />
+            <div className="h-8 w-3/4 bg-slate-200 rounded-lg" />
+            <div className="h-28 bg-slate-100 rounded-2xl" />
+            <div className="h-12 bg-slate-200 rounded-xl" />
+          </div>
         </div>
       </div>
     );
@@ -74,13 +82,15 @@ export function ProductPage() {
           >
             Browse Products
           </Link>
-          <Link
-            href="/assistant"
-            className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-            <span>Ask Assistant</span>
-          </Link>
+          {isAuthenticated && (
+            <Link
+              href="/assistant"
+              className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+              <span>Ask Assistant</span>
+            </Link>
+          )}
         </div>
       </div>
     );
@@ -257,13 +267,15 @@ export function ProductPage() {
                 ) : isOutOfStock ? (
                   <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center justify-between">
                     <span>Currently out of stock at this store.</span>
-                    <Link
-                      href={`/assistant?q=substitute for ${encodeURIComponent(prod.name)}`}
-                      className="font-bold underline text-teal-800 flex items-center gap-1"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                      <span>Find Alternative</span>
-                    </Link>
+                    {isAuthenticated && (
+                      <Link
+                        href={`/assistant?q=substitute for ${encodeURIComponent(prod.name)}`}
+                        className="font-bold underline text-teal-800 flex items-center gap-1"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                        <span>Find Alternative</span>
+                      </Link>
+                    )}
                   </div>
                 ) : qtyInCart > 0 ? (
                   <div className="flex items-center justify-between bg-white p-3 rounded-xl border border-teal-200">

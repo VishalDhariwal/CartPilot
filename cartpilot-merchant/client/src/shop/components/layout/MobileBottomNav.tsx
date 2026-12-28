@@ -12,12 +12,16 @@ export function MobileBottomNav() {
   const navItems = [
     { label: "Home", href: "/", icon: Home },
     { label: "Categories", href: "/search", icon: Layers },
-    {
-      label: "Assistant",
-      href: "/assistant",
-      icon: Sparkles,
-      highlight: true,
-    },
+    ...(isAuthenticated
+      ? [
+          {
+            label: "Assistant",
+            href: "/assistant",
+            icon: Sparkles,
+            highlight: true,
+          },
+        ]
+      : []),
     {
       label: "Cart",
       href: "/cart",
