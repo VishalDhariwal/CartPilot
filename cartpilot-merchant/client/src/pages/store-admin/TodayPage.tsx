@@ -525,98 +525,172 @@ export default function TodayPage() {
         </div>
       </div>
 
-      {/* 5.1 (2) TodayTiles (Max 4 tiles) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {/* Tile 1: Sales today (or Bills today for operational staff) */}
+      {/* 5.1 (2) TodayTiles — Asymmetric Bento Grid (Max 4 tiles, preserving role rules) */}
+      <div className="grid grid-cols-2 lg:grid-cols-12 gap-3 sm:gap-4 items-stretch">
+        {/* Featured Hero Tile (col-span-5): Sales today (or Bills today for operational staff) */}
         {canSeeMoney ? (
           <Link
             href="/store-admin/sales"
-            className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
+            className="col-span-2 lg:col-span-5 bg-[#115e59] hover:bg-[#0f514d] text-white rounded-2xl p-5 sm:p-6 shadow-sm transition-all flex flex-col justify-between gap-4 group relative overflow-hidden"
           >
-            <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
-              Sales today
-            </span>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
-              {rupees(data?.today?.sales_paise ?? 0)}
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="text-xs font-semibold text-teal-100/90 block">
+                  Sales today
+                </span>
+                <div className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight mt-1 tabular-nums">
+                  {rupees(data?.today?.sales_paise ?? 0)}
+                </div>
+              </div>
+              <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0 shadow-[inset_0_1px_1px_rgba(255,255,255,0.28)]">
+                <TrendingUp className="w-5 h-5 text-amber-300" />
+              </div>
+            </div>
+            <div className="flex items-center justify-between text-xs font-semibold text-teal-100 pt-2 border-t border-white/15">
+              <span>{data?.today?.bills ?? 0} bills recorded today</span>
+              <span className="inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
+                Sales <ArrowRight className="w-3.5 h-3.5" />
+              </span>
             </div>
           </Link>
         ) : (
           <Link
             href="/store-admin/pos"
-            className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
+            className="col-span-2 lg:col-span-5 bg-[#115e59] hover:bg-[#0f514d] text-white rounded-2xl p-5 sm:p-6 shadow-sm transition-all flex flex-col justify-between gap-4 group relative overflow-hidden"
           >
-            <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
-              Bills today
-            </span>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
-              {data?.today?.bills ?? 0}
-            </div>
-          </Link>
-        )}
-
-        {/* Tile 2: Bills today (managers/money-enabled) OR Completed today (operational staff) */}
-        {canSeeMoney ? (
-          <Link
-            href="/store-admin/sales"
-            className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
-          >
-            <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
-              Bills today
-            </span>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
-              {data?.today?.bills ?? 0}
-            </div>
-          </Link>
-        ) : (
-          <Link
-            href="/store-admin/orders"
-            className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
-          >
-            <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
-              Completed today
-            </span>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
-              {data?.orders?.done_today ?? 0}
-            </div>
-          </Link>
-        )}
-
-        {/* Tile 3: Online orders */}
-        {(() => {
-          const onlineNotReadyCount =
-            data?.orders?.not_ready ?? ((data?.orders?.waiting || 0) + (data?.orders?.packing || 0));
-          return (
-            <Link
-              href="/store-admin/orders"
-              className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
-                  Online orders
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="text-xs font-semibold text-teal-100/90 block">
+                  Bills today
                 </span>
-                {onlineNotReadyCount > 0 && (
-                  <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
-                )}
+                <div className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight mt-1 tabular-nums">
+                  {data?.today?.bills ?? 0}
+                </div>
               </div>
-              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
-                {onlineNotReadyCount}
+              <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0 shadow-[inset_0_1px_1px_rgba(255,255,255,0.28)]">
+                <CalendarCheck className="w-5 h-5 text-amber-300" />
+              </div>
+            </div>
+            <div className="flex items-center justify-between text-xs font-semibold text-teal-100 pt-2 border-t border-white/15">
+              <span>Open counter billing</span>
+              <span className="inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
+                Billing <ArrowRight className="w-3.5 h-3.5" />
+              </span>
+            </div>
+          </Link>
+        )}
+
+        {/* Companion 3-Tile Bento Cluster (col-span-7) */}
+        <div className="col-span-2 lg:col-span-7 grid grid-cols-3 gap-3 sm:gap-4">
+          {/* Tile 2: Bills today (managers/money-enabled) OR Completed today (operational staff) */}
+          {canSeeMoney ? (
+            <Link
+              href="/store-admin/sales"
+              className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all flex flex-col justify-between group"
+            >
+              <div className="w-8 h-8 rounded-xl bg-teal-50 border border-teal-100 flex items-center justify-center text-teal-700 shadow-[inset_0_1px_2px_rgba(255,255,255,0.9),0_4px_10px_-3px_rgba(15,118,110,0.16)]">
+                <CalendarCheck className="w-4 h-4" />
+              </div>
+              <div className="mt-3">
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-500 block group-hover:text-teal-700">
+                  Bills today
+                </span>
+                <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-0.5 tabular-nums">
+                  {data?.today?.bills ?? 0}
+                </div>
               </div>
             </Link>
-          );
-        })()}
+          ) : (
+            <Link
+              href="/store-admin/orders"
+              className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all flex flex-col justify-between group"
+            >
+              <div className="w-8 h-8 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-700 shadow-[inset_0_1px_2px_rgba(255,255,255,0.9),0_4px_10px_-3px_rgba(5,150,105,0.16)]">
+                <CheckCircle2 className="w-4 h-4" />
+              </div>
+              <div className="mt-3">
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-500 block group-hover:text-teal-700">
+                  Completed
+                </span>
+                <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-0.5 tabular-nums">
+                  {data?.orders?.done_today ?? 0}
+                </div>
+              </div>
+            </Link>
+          )}
 
-        {/* Tile 4: Stock alerts */}
-        <Link
-          href="/store-admin/stock?filter=low"
-          className="bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 sm:p-5 shadow-sm transition-all block group"
-        >
-          <span className="text-xs font-semibold text-slate-400 block group-hover:text-teal-700">
-            Stock alerts
-          </span>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
-            {(data?.stock?.low || 0) + (data?.stock?.out || 0)}
-          </div>
-        </Link>
+          {/* Tile 3: Online orders */}
+          {(() => {
+            const onlineNotReadyCount =
+              data?.orders?.not_ready ?? ((data?.orders?.waiting || 0) + (data?.orders?.packing || 0));
+            return (
+              <Link
+                href="/store-admin/orders"
+                className={`rounded-2xl p-4 sm:p-5 shadow-sm transition-all flex flex-col justify-between group border ${
+                  onlineNotReadyCount > 0
+                    ? "bg-rose-50/40 border-rose-200 hover:border-rose-400"
+                    : "bg-white border-slate-200 hover:border-teal-500"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <div
+                    className={`w-8 h-8 rounded-xl border flex items-center justify-center shadow-[inset_0_1px_2px_rgba(255,255,255,0.9),0_4px_10px_-3px_rgba(225,29,72,0.14)] ${
+                      onlineNotReadyCount > 0
+                        ? "bg-rose-100/80 border-rose-200 text-rose-700"
+                        : "bg-slate-100 border-slate-200/70 text-slate-600"
+                    }`}
+                  >
+                    <ShoppingBag className="w-4 h-4" />
+                  </div>
+                  {onlineNotReadyCount > 0 && (
+                    <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
+                  )}
+                </div>
+                <div className="mt-3">
+                  <span className="text-[11px] sm:text-xs font-semibold text-slate-500 block group-hover:text-teal-700">
+                    Online orders
+                  </span>
+                  <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-0.5 tabular-nums">
+                    {onlineNotReadyCount}
+                  </div>
+                </div>
+              </Link>
+            );
+          })()}
+
+          {/* Tile 4: Stock alerts */}
+          {(() => {
+            const stockAlertCount = (data?.stock?.low || 0) + (data?.stock?.out || 0);
+            return (
+              <Link
+                href="/store-admin/stock?filter=low"
+                className={`rounded-2xl p-4 sm:p-5 shadow-sm transition-all flex flex-col justify-between group border ${
+                  stockAlertCount > 0
+                    ? "bg-amber-50/40 border-amber-200 hover:border-amber-400"
+                    : "bg-white border-slate-200 hover:border-teal-500"
+                }`}
+              >
+                <div
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center shadow-[inset_0_1px_2px_rgba(255,255,255,0.9),0_4px_10px_-3px_rgba(217,119,6,0.16)] ${
+                    stockAlertCount > 0
+                      ? "bg-amber-100/80 border-amber-200 text-amber-700"
+                      : "bg-slate-100 border-slate-200/70 text-slate-600"
+                  }`}
+                >
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <div className="mt-3">
+                  <span className="text-[11px] sm:text-xs font-semibold text-slate-500 block group-hover:text-teal-700">
+                    Stock alerts
+                  </span>
+                  <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-0.5 tabular-nums">
+                    {stockAlertCount}
+                  </div>
+                </div>
+              </Link>
+            );
+          })()}
+        </div>
       </div>
 
       {/* 5.1 (3) NeedsYouNow: Priority Action List */}
@@ -780,8 +854,8 @@ export default function TodayPage() {
         </div>
       )}
 
-      {/* 5.1 (6) Running out and Not selling side-by-side */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {/* 5.1 (6) Running out and Top selling — Asymmetric Bento Split */}
+      <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-4">
         {/* Running Out */}
         <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
           <div className="flex items-center justify-between">

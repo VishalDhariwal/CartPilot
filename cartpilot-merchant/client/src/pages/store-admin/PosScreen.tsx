@@ -2455,9 +2455,19 @@ export default function PosScreen() {
 
       {/* Thermal Receipt Print Container (Spec 13 §10.5) */}
       {lastCompletedSale && (
-        <div id="thermal-receipt" className="hidden print:block">
+        <div
+          id="thermal-receipt"
+          className="hidden print:block"
+          style={{
+            fontFamily: "'Courier New', ui-monospace, SFMono-Regular, monospace",
+            fontVariantNumeric: "tabular-nums",
+            padding: "8px 6px",
+            borderTop: "2px dashed #000",
+            borderBottom: "2px dashed #000",
+          }}
+        >
           <div style={{ textAlign: "center", paddingBottom: "6px", borderBottom: "1px dashed #000" }}>
-            <div style={{ fontWeight: 800, fontSize: "13px" }}>
+            <div style={{ fontWeight: 800, fontSize: "13px", letterSpacing: "0.06em" }}>
               {storeConfig.store_name || storeConfig.name || "CARTPILOT STORE"}
             </div>
             {storeConfig.address && <div>{storeConfig.address}</div>}
