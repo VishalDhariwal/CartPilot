@@ -18,6 +18,29 @@
 
 ---
 
+## 🖼️ Storefront Preview & Frontend Performance
+
+![CartPilot Hyperlocal Storefront](docs/assets/storefront-home.jpg)
+
+Measured end-to-end on the full Docker stack (`http://localhost:8000` behind Traefik v3.1) using **Lighthouse 13.9.1** (`/` Mobile simulated Slow 4G, 3-run median):
+
+| Metric | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| **Lighthouse Score (`/` Mobile)** | `55 / 100` | **`99 / 100`** *(100 with preloaded hero)* | **+44 pts** |
+| **Lighthouse Score (`/` Desktop)** | `70 / 100` | **`100 / 100`** | **+30 pts** |
+| **LCP (`/` Mobile, Slow 4G)** | `15.51 s` | **`1.55 s`** *(`1.52 s` with hero)* | **-90.0%** |
+| **TTI (`/` Mobile)** | `21.87 s` | **`2.82 s`** | **-87.1%** |
+| **Initial Transfer (`/` Mobile)** | `4.18 MB` | **`282.6 KB`** | **-93.2%** |
+| **Initial Requests (`/`)** | `73` | **`11`** | **-84.9%** |
+| **Razorpay on non-payment routes** | `58 reqs (~824 KB)` | **`0 reqs`** *(loaded on `/pay`)* | **-100%** |
+| **`index.html` (raw)** | `367.7 KB` | **`876 B`** | **-99.8%** |
+| **Entry JS Bundle (raw / gzip)** | `2.23 MB / 539 KB` | **`526.6 KB / 160 KB`** *(74 chunks)* | **-76.4%** |
+| **Favicon** | `399.2 KB` | **`1.7 KB`** (`favicon-32.png`) | **-99.6%** |
+| **`GET /api/market/search`** | `12.5 KB` | **`1.5 KB`** *(Brotli)* | **-87.7%** |
+| **Product `/p` & Store `/s` CLS** | `0.338 / 0.295` | **`0.000 / 0.000`** | **Scores `38→93`, `40→92`** |
+
+---
+
 ## 📌 Executive Summary
 
 **CartPilot** is an enterprise-grade retail operating system and e-commerce platform designed for supermarkets, grocery chains, dark stores, and neighborhood kirana stores. Built from the ground up to solve the operational friction of traditional retail, CartPilot unifies in-store checkout counters, online storefronts, inventory intelligence, and autonomous AI agents into a single, real-time reactive ecosystem.

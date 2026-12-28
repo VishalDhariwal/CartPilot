@@ -539,45 +539,45 @@ export default function SalesPage() {
       {/* 3. KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total Sales */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm">
-          <div className="flex items-center justify-between text-slate-400 mb-1">
+        <div className="kpi-card border rounded-2xl p-5 transition-colors">
+          <div className="flex items-center justify-between text-slate-500 mb-1">
             <span className="text-xs font-bold uppercase tracking-wider">Total Sales</span>
-            <TrendingUp className="w-4 h-4 text-emerald-500" />
+            <TrendingUp className="w-4 h-4 text-teal-700/70" />
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">
             {salesData ? rupees(totals.sales_paise || 0) : "—"}
           </div>
         </div>
 
         {/* Bills Count */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm">
-          <div className="flex items-center justify-between text-slate-400 mb-1">
+        <div className="kpi-card border rounded-2xl p-5 transition-colors">
+          <div className="flex items-center justify-between text-slate-500 mb-1">
             <span className="text-xs font-bold uppercase tracking-wider">Bills & Orders</span>
-            <Receipt className="w-4 h-4 text-blue-500" />
+            <Receipt className="w-4 h-4 text-teal-700/70" />
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">
             {totals.bills ?? 0}
           </div>
         </div>
 
         {/* Average Bill */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm">
-          <div className="flex items-center justify-between text-slate-400 mb-1">
+        <div className="kpi-card border rounded-2xl p-5 transition-colors">
+          <div className="flex items-center justify-between text-slate-500 mb-1">
             <span className="text-xs font-bold uppercase tracking-wider">Average Basket</span>
-            <ShoppingBag className="w-4 h-4 text-violet-500" />
+            <ShoppingBag className="w-4 h-4 text-teal-700/70" />
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">
             {totals.avg_bill_paise != null ? rupees(totals.avg_bill_paise) : "—"}
           </div>
         </div>
 
         {/* Digital vs Cash */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm">
-          <div className="flex items-center justify-between text-slate-400 mb-1">
+        <div className="kpi-card border rounded-2xl p-5 transition-colors">
+          <div className="flex items-center justify-between text-slate-500 mb-1">
             <span className="text-xs font-bold uppercase tracking-wider">Payment Channels</span>
-            <CreditCard className="w-4 h-4 text-amber-500" />
+            <CreditCard className="w-4 h-4 text-teal-700/70" />
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">
             {rupees((byMode.upi || 0) + (byMode.card || 0))}
           </div>
         </div>
